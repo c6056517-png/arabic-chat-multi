@@ -20,6 +20,7 @@ try {
 const { buildRegistry, capabilityStatus } = require('./providers');
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback } = require('./lib/pipeline');
+const reminders = require('./lib/reminders');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -85,6 +86,28 @@ app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
 
+// ---------- التذكيرات ----------
+
+app.get('/api/reminders', (_req, res) => {
+  res.json({ reminders: reminders.pending() });
+});
+
+app.get('/api/reminders/due', (req, res) => {
+  const now = Number(req.query.now) || Date.now();
+  res.json({ reminders: reminders.takeDue(now), now });
+});
+
+app.post('/api/reminders', (req, res) => {
+  const body = req.body || {};
+  const text = String(body.text || '').trim();
+  const parsed = reminders.parseWhen(text, body.nowMs, body.tzOffsetMinutes);
+  if (!parsed) {
+    throw new ApiError(400, 'محتاج أعرف الوقت: اكتب مثلاً «فكرني بكرة الساعة ٧» أو «فكرني بعد ساعة».');
+  }
+  const item = reminders.add({ text, dueAt: parsed.dueAt, label: parsed.label, nowMs: body.nowMs });
+  res.json({ reminder: item, reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.' });
+});
+
 app.post('/api/chat', asyncRoute(async (req, res) => {
   const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
   const attachments = cleanAttachments(req.body && req.body.attachments);
@@ -100,6 +123,35 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
   if (usable[usable.length - 1].role !== 'user') {
     throw new ApiError(400, 'آخر رسالة لازم تكون من المستخدم.');
+  }
+
+  const lastUserText = usable[usable.length - 1].content;
+  const reminderIntent = reminders.parseRequest(lastUserText, {
+    nowMs: req.body && req.body.nowMs,
+    tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
+  });
+  if (reminderIntent) {
+    if (!reminderIntent.ok) {
+      return res.json({
+        reply: reminderIntent.reply,
+        provider: 'reminders',
+        provider_name: 'التذكيرات',
+        model: 'rules',
+      });
+    }
+    const item = reminders.add({
+      text: reminderIntent.subject || lastUserText,
+      dueAt: reminderIntent.dueAt,
+      label: reminderIntent.label,
+      nowMs: req.body && req.body.nowMs,
+    });
+    return res.json({
+      reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.',
+      provider: 'reminders',
+      provider_name: 'التذكيرات',
+      model: 'rules',
+      reminder: item,
+    });
   }
 
   const outcome = await runWithFallback({
