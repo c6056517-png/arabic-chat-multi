@@ -450,6 +450,44 @@
     });
   }
 
+  // ---------- التذكيرات ----------
+
+  var notifBtn = document.getElementById('notif');
+  if (notifBtn && 'Notification' in window) {
+    if (Notification.permission === 'default') notifBtn.hidden = false;
+    notifBtn.addEventListener('click', function () {
+      Notification.requestPermission().then(function (perm) {
+        notifBtn.hidden = true;
+        toast(perm === 'granted' ? 'الإشعارات اتفعّلت.' : 'الإشعارات مقفولة من إعدادات المتصفح.');
+      });
+    });
+  }
+
+  var seenReminders = {};
+
+  function showReminder(item) {
+    if (seenReminders[item.id]) return;
+    seenReminders[item.id] = true;
+    var late = Date.now() - item.dueAt > 120000;
+    var body = '⏰ تذكير: ' + item.text + (late ? ' — فات وقته (كان ' + item.label + ')' : '');
+    if (log.querySelector('.empty')) log.innerHTML = '';
+    addBubble('assistant', body, { provider: 'تذكير' });
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('تذكير', { body: item.text }); } catch (e) {}
+    }
+  }
+
+  async function checkReminders() {
+    try {
+      var res = await fetch('/api/reminders/due?now=' + Date.now());
+      if (!res.ok) return;
+      var data = await res.json();
+      (data.reminders || []).forEach(showReminder);
+    } catch (e) {}
+  }
+
+  setInterval(checkReminders, 20000);
+
   // ---------- القدرات ----------
 
   function renderCaps() {
@@ -590,45 +628,7 @@
       clearTimeout(wakeNote);
       setBusy(false);
       input.focus();
-      // ---------- التذكيرات ----------
-
-  var notifBtn = document.getElementById('notif');
-  if (notifBtn && 'Notification' in window) {
-    if (Notification.permission === 'default') notifBtn.hidden = false;
-    notifBtn.addEventListener('click', function () {
-      Notification.requestPermission().then(function (perm) {
-        notifBtn.hidden = true;
-        toast(perm === 'granted' ? 'الإشعارات اتفعّلت.' : 'الإشعارات مقفولة من إعدادات المتصفح.');
-      });
-    });
-  }
-
-  var seenReminders = {};
-
-  function showReminder(item) {
-    if (seenReminders[item.id]) return;
-    seenReminders[item.id] = true;
-    var late = Date.now() - item.dueAt > 120000;
-    var body = '⏰ تذكير: ' + item.text + (late ? ' — فات وقته (كان ' + item.label + ')' : '');
-    if (log.querySelector('.empty')) log.innerHTML = '';
-    addBubble('assistant', body, { provider: 'تذكير' });
-    if ('Notification' in window && Notification.permission === 'granted') {
-      try { new Notification('تذكير', { body: item.text }); } catch (e) {}
-    }
-  }
-
-  async function checkReminders() {
-    try {
-      var res = await fetch('/api/reminders/due?now=' + Date.now());
-      if (!res.ok) return;
-      var data = await res.json();
-      (data.reminders || []).forEach(showReminder);
-    } catch (e) {}
-  }
-
-  setInterval(checkReminders, 20000);
-
-  loadCaps();
+      loadCaps();
     }
   }
 
