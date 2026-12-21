@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0f172a" />
+<title>شات عربي</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #17233d;
+    --panel-2: #1e2c4a;
+    --me: #2563eb;
+    --bot: #22314f;
+    --text: #eef2ff;
+    --muted: #93a1c0;
+    --ok: #22c55e;
+    --off: #64748b;
+    --error: #fecaca;
+    --error-bg: #4c1d1d;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", Tahoma, "Noto Naskh Arabic", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  header {
+    padding: 12px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+  }
+  header .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px rgba(34,197,94,.18);
+  }
+  header .dot.off { background: var(--off); box-shadow: 0 0 0 3px rgba(100,116,139,.18); }
+  header .titles { display: flex; flex-direction: column; gap: 2px; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .sub { font-size: 11px; color: var(--muted); }
+
+  .caps {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 6px;
+    padding: 8px 12px;
+    overflow-x: auto;
+    background: var(--panel);
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    scrollbar-width: none;
+  }
+  .caps::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.12);
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .chip .mark { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .chip.off { color: var(--muted); border-style: dashed; }
+  .chip.off .mark { background: var(--off); }
+
+  #log {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px 14px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    scroll-behavior: smooth;
+  }
+  .row { display: flex; flex-direction: column; gap: 4px; }
+  .row.me { align-items: flex-start; }
+  .row.bot { align-items: flex-end; }
+  .bubble {
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 15px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    overflow-wrap: anywhere;
+  }
+  .me .bubble { background: var(--me); border-bottom-right-radius: 5px; }
+  .bot .bubble { background: var(--bot); border-bottom-left-radius: 5px; }
+  .row.error .bubble {
+    background: var(--error-bg);
+    color: var(--error);
+    border: 1px solid rgba(254,202,202,.25);
+    font-size: 14px;
+  }
+  .meta {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .meta button {
+    background: none;
+    border: 0;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  .tag {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+  .bubble img { max-width: 100%; border-radius: 10px; display: block; margin-top: 6px; }
+
+  .typing { display: inline-flex; gap: 4px; align-items: center; }
+  .typing i {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--muted);
+    animation: b 1.2s infinite ease-in-out;
+  }
+  .typing i:nth-child(2) { animation-delay: .15s; }
+  .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes b { 0%,80%,100% { opacity:.25; transform: translateY(0); } 40% { opacity:1; transform: translateY(-3px); } }
+
+  .empty {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.9;
+    padding: 0 24px;
+  }
+  .empty b { color: var(--text); font-weight: 600; }
+
+  .files {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px 0;
+  }
+  .files[hidden] { display: none; }
+  .file {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    background: var(--panel-2);
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 10px;
+    padding: 4px 8px;
+    color: var(--text);
+  }
+  .file button { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; }
+
+  form {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 6px;
+    align-items: flex-end;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    border-top: 1px solid rgba(255,255,255,.06);
+  }
+  textarea {
+    flex: 1 1 auto;
+    resize: none;
+    min-height: 46px;
+    max-height: 120px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(255,255,255,.1);
+    background: var(--panel-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    outline: none;
+  }
+  textarea:focus { border-color: #3b82f6; }
+  textarea:disabled { opacity: .6; }
+  button.tool, button.send {
+    flex: 0 0 auto;
+    width: 42px;
+    height: 46px;
+    border: 0;
+    border-radius: 14px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+  }
+  button.tool { background: var(--panel-2); color: var(--text); border: 1px solid rgba(255,255,255,.1); }
+  button.tool.busy { opacity: .5; }
+  button.send { background: var(--me); color: #fff; width: 48px; font-size: 20px; }
+  button.send:disabled, button.tool:disabled { opacity: .5; cursor: default; }
+  .clear {
+    margin-inline-start: auto;
+    background: transparent;
+    border: 1px solid rgba(255,255,255,.14);
+    color: var(--muted);
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+
+  .toast {
+    position: fixed;
+    inset-inline: 16px;
+    bottom: 84px;
+    background: #0b1220;
+    border: 1px solid rgba(255,255,255,.14);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.6;
+    padding: 10px 14px;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    z-index: 10;
+  }
+  .toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot" aria-hidden="true"></span>
+    <div class="titles">
+      <h1>شات عربي</h1>
+      <span class="sub" id="status">بيحمّل القدرات…</span>
+    </div>
+    <button class="clear" id="clear" type="button">مسح المحادثة</button>
+  </header>
+
+  <nav class="caps" id="caps" aria-label="القدرات المتاحة"></nav>
+
+  <main id="log" aria-live="polite"></main>
+
+  <div class="files" id="files" hidden></div>
+
+  <form id="form">
+    <button class="tool" id="attach" type="button" aria-label="ارفع صورة أو PDF" title="صورة أو PDF">📎</button>
+    <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
+    <textarea id="input" rows="1" placeholder="اكتب رسالتك هنا…" autocomplete="off"></textarea>
+    <button class="tool" id="paint" type="button" aria-label="ولّد صورة" title="ولّد صورة">🎨</button>
+    <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
+  </form>
+
+  <input type="file" id="pickFile" accept="image/*,application/pdf" multiple hidden />
+  <input type="file" id="pickAudio" accept="audio/*" hidden />
+  <div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  var STORAGE_KEY = 'arabic-chat-history-v2';
+  var MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+  var log = document.getElementById('log');
+  var form = document.getElementById('form');
+  var input = document.getElementById('input');
+  var sendBtn = document.getElementById('send');
+  var clearBtn = document.getElementById('clear');
+  var capsBar = document.getElementById('caps');
+  var statusEl = document.getElementById('status');
+  var dot = document.getElementById('dot');
+  var filesBar = document.getElementById('files');
+  var pickFile = document.getElementById('pickFile');
+  var pickAudio = document.getElementById('pickAudio');
+  var attachBtn = document.getElementById('attach');
+  var micBtn = document.getElementById('mic');
+  var paintBtn = document.getElementById('paint');
+  var toastEl = document.getElementById('toast');
+
+  var history = load();
+  var pending = [];
+  var busy = false;
+  var caps = [];
+  var toastTimer = null;
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter(function (m) {
+        return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
+      }) : [];
+    } catch (e) { return []; }
+  }
+
+  function save() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(-60))); } catch (e) {}
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function toast(message) {
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.hidden = true; }, 5000);
+  }
+
+  function scrollDown() {
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function addBubble(role, text, opts) {
+    var options = opts || {};
+    var row = el('div', 'row ' + (role === 'user' ? 'me' : 'bot') + (options.error ? ' error' : ''));
+    var bubble = el('div', 'bubble');
+    if (options.image) {
+      bubble.appendChild(el('div', null, text));
+      var img = el('img');
+      img.src = options.image;
+      img.alt = 'صورة مولّدة';
+      bubble.appendChild(img);
+    } else {
+      bubble.textContent = text;
+    }
+    row.appendChild(bubble);
+
+    if (role === 'assistant' && !options.error) {
+      var meta = el('div', 'meta');
+      if (options.provider) meta.appendChild(el('span', null, options.provider));
+      var speak = el('button', null, '🔊 اسمع');
+      speak.type = 'button';
+      speak.addEventListener('click', function () { speakText(text, speak); });
+      meta.appendChild(speak);
+      row.appendChild(meta);
+    }
+
+    if (options.files && options.files.length) {
+      row.appendChild(el('div', 'tag', '📎 ' + options.files.join('، ')));
+    }
+
+    log.appendChild(row);
+    scrollDown();
+    return row;
+  }
+
+  function addTyping() {
+    var row = el('div', 'row bot');
+    var bubble = el('div', 'bubble');
+    var typing = el('span', 'typing');
+    typing.innerHTML = '<i></i><i></i><i></i>';
+    bubble.appendChild(typing);
+    row.appendChild(bubble);
+    log.appendChild(row);
+    scrollDown();
+    return row;
+  }
+
+  function renderEmpty() {
+    log.innerHTML = '';
+    var box = el('div', 'empty');
+    var lines = [
+      'اكتب أي حاجة وابعت، أو ارفع صورة أو PDF وخلّيه يشرحها.',
+      'كل قدرة بتشتغل لوحدها: الشات، قراءة الملفات، التفريغ الصوتي، الصوت، وتوليد الصور.'
+    ];
+    box.appendChild(el('b', null, lines[0]));
+    box.appendChild(el('div', null, lines[1]));
+    log.appendChild(box);
+  }
+
+  function render() {
+    log.innerHTML = '';
+    if (history.length === 0) { renderEmpty(); return; }
+    history.forEach(function (item) {
+      addBubble(item.role, item.content, {
+        provider: item.provider,
+        image: item.image,
+        files: item.files
+      });
+    });
+    scrollDown();
+  }
+
+  function setBusy(value) {
+    busy = value;
+    sendBtn.disabled = value;
+    input.disabled = value;
+    attachBtn.disabled = value;
+    micBtn.disabled = value;
+    paintBtn.disabled = value;
+  }
+
+  function autoGrow() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  }
+
+  function readFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = String(reader.result || '');
+        var comma = result.indexOf(',');
+        resolve(comma >= 0 ? result.slice(comma + 1) : '');
+      };
+      reader.onerror = function () { reject(new Error('مقدرتش أقرا الملف')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function kindOf(mimeType) {
+    if (mimeType === 'application/pdf') return 'pdf';
+    if (String(mimeType).indexOf('image/') === 0) return 'image';
+    return 'other';
+  }
+
+  function renderFiles() {
+    filesBar.innerHTML = '';
+    if (pending.length === 0) { filesBar.hidden = true; return; }
+    filesBar.hidden = false;
+    pending.forEach(function (file, index) {
+      var chip = el('span', 'file');
+      chip.appendChild(el('span', null, (file.kind === 'pdf' ? '📄 ' : '🖼 ') + file.name));
+      var remove = el('button', null, '✕');
+      remove.type = 'button';
+      remove.addEventListener('click', function () {
+        pending.splice(index, 1);
+        renderFiles();
+      });
+      chip.appendChild(remove);
+      filesBar.appendChild(chip);
+    });
+  }
+
+  // ---------- القدرات ----------
+
+  function renderCaps() {
+    capsBar.innerHTML = '';
+    var ready = caps.filter(function (cap) { return cap.available; }).length;
+    statusEl.textContent = caps.length
+      ? ready + ' من ' + caps.length + ' قدرات شغالة'
+      : 'بيحمّل القدرات…';
+    dot.className = 'dot' + (ready > 0 ? '' : ' off');
+
+    caps.forEach(function (cap) {
+      var chip = el('button', 'chip' + (cap.available ? '' : ' off'));
+      chip.type = 'button';
+      chip.appendChild(el('span', 'mark'));
+      chip.appendChild(el('span', null, cap.label));
+      chip.title = cap.available ? 'شغالة عبر: ' + cap.providers.join(', ') : (cap.reason || '');
+      chip.addEventListener('click', function () {
+        if (cap.available) {
+          toast(cap.label + ': شغالة عبر ' + cap.providers.join('، '));
+        } else {
+          toast(cap.label + ': مقفولة. ' + (cap.reason || 'محتاجة مفتاح.'));
+        }
+      });
+      capsBar.appendChild(chip);
+    });
+  }
+
+  function loadCaps() {
+    return fetch('/api/capabilities')
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        caps = (data && data.capabilities) || [];
+        renderCaps();
+        return caps;
+      })
+      .catch(function () {
+        statusEl.textContent = 'مقدرتش أقرا حالة القدرات';
+      });
+  }
+
+  function hasCap(id) {
+    return caps.some(function (cap) { return cap.id === id && cap.available; });
+  }
+
+  // ---------- الإرسال ----------
+
+  async function send(text) {
+    var clean = String(text || '').trim();
+    if (busy) return;
+    if (!clean && pending.length === 0) return;
+
+    var message = clean || 'اشرح اللي في الملف ده بالتفصيل.';
+    var files = pending.slice();
+    var fileNames = files.map(function (file) { return file.name; });
+
+    if (log.querySelector('.empty')) log.innerHTML = '';
+    addBubble('user', message, { files: fileNames });
+    history.push({ role: 'user', content: message, files: fileNames.length ? fileNames : undefined });
+    save();
+
+    input.value = '';
+    pending = [];
+    renderFiles();
+    autoGrow();
+    setBusy(true);
+    var typingRow = addTyping();
+
+    try {
+      var res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: history.map(function (item) { return { role: item.role, content: item.content }; }).slice(-20),
+          attachments: files.map(function (file) {
+            return { name: file.name, mimeType: file.mimeType, data: file.data };
+          })
+        })
+      });
+      var data = await res.json().catch(function () { return null; });
+      typingRow.remove();
+
+      if (!res.ok || !data || !data.reply) {
+        var message2 = (data && data.error) ? data.error : 'حصلت مشكلة ومقدرتش أجيب الرد. جرّب تاني.';
+        if (data && data.attempts && data.attempts.length) {
+          message2 += '\n' + data.attempts.map(function (attempt) {
+            return '• ' + attempt.provider + ': ' + (attempt.error || 'فشل');
+          }).join('\n');
+        }
+        addBubble('assistant', message2, { error: true });
+        if (data && data.attempts && data.attempts.length) {
+          data.attempts.forEach(function (attempt) {
+            if (attempt.status === 429) toast('المزوّد ' + attempt.provider + ' وصل حد الاستخدام المجاني. جرّب بعد شوية أو ضيف مفتاح تاني.');
+          });
+        }
+      } else {
+        var label = data.provider_name || data.provider;
+        addBubble('assistant', data.reply, { provider: label });
+        history.push({ role: 'assistant', content: data.reply, provider: label });
+        save();
+      }
+    } catch (err) {
+      typingRow.remove();
+      addBubble('assistant', 'مش قادر أوصل للسيرفر. اتأكد إن النت شغال وجرّب تاني.', { error: true });
+    } finally {
+      setBusy(false);
+      input.focus();
+      loadCaps();
+    }
+  }
+
+  async function speakText(text, button) {
+    if (!hasCap('tts')) {
+      toast('تحويل النص لصوت مقفول دلوقتي. ' + reasonFor('tts'));
+      return;
+    }
+    var original = button.textContent;
+    button.textContent = '…';
+    try {
+      var res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text.slice(0, 2000) })
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.audio) {
+        toast((data && data.error) || 'مقدرتش أعمل الصوت دلوقتي.');
+        return;
+      }
+      var audio = new Audio('data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio);
+      audio.play();
+    } catch (err) {
+      toast('مقدرتش أشغّل الصوت.');
+    } finally {
+      button.textContent = original;
+    }
+  }
+
+  function reasonFor(id) {
+    var cap = caps.filter(function (item) { return item.id === id; })[0];
+    return cap && cap.reason ? cap.reason : '';
+  }
+
+  async function makeImage() {
+    var prompt = input.value.trim();
+    if (!prompt) { toast('اكتب وصف الصورة الأول، وبعدين اضغط 🎨'); return; }
+    if (!hasCap('image')) { toast('توليد الصور مقفول. ' + reasonFor('image')); return; }
+
+    if (log.querySelector('.empty')) log.innerHTML = '';
+    addBubble('user', '🎨 ' + prompt);
+    history.push({ role: 'user', content: '🎨 ' + prompt });
+    save();
+    input.value = '';
+    autoGrow();
+    setBusy(true);
+    var typingRow = addTyping();
+
+    try {
+      var res = await fetch('/api/image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: prompt })
+      });
+      var data = await res.json().catch(function () { return null; });
+      typingRow.remove();
+      if (!res.ok || !data || !data.image) {
+        addBubble('assistant', (data && data.error) || 'مقدرتش أولّد صورة دلوقتي.', { error: true });
+      } else {
+        addBubble('assistant', 'الصورة جاهزة.', { provider: data.provider_name || data.provider, image: data.image });
+        history.push({ role: 'assistant', content: 'الصورة جاهزة.', provider: data.provider_name || data.provider, image: data.image });
+        save();
+      }
+    } catch (err) {
+      typingRow.remove();
+      addBubble('assistant', 'مش قادر أوصل للسيرفر.', { error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------- الأحداث ----------
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    send(input.value);
+  });
+
+  input.addEventListener('input', autoGrow);
+  input.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send(input.value);
+    }
+  });
+
+  clearBtn.addEventListener('click', function () {
+    if (!history.length && !pending.length) return;
+    history = [];
+    pending = [];
+    renderFiles();
+    save();
+    render();
+    input.focus();
+  });
+
+  attachBtn.addEventListener('click', function () {
+    if (!hasCap('vision')) { toast('قراءة الصور والـPDF مقفولة. ' + reasonFor('vision')); return; }
+    pickFile.click();
+  });
+
+  pickFile.addEventListener('change', async function () {
+    var files = Array.prototype.slice.call(pickFile.files || []);
+    pickFile.value = '';
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      if (file.size > MAX_FILE_BYTES) { toast('الملف أكبر من 8 ميجا. صغّره وجرّب تاني.'); continue; }
+      var kind = kindOf(file.type);
+      if (kind === 'other') { toast('الملف ده مش صورة ولا PDF.'); continue; }
+      if (pending.length >= 3) { toast('٣ ملفات في الرسالة الواحدة كفاية.'); break; }
+      try {
+        var data = await readFile(file);
+        pending.push({ name: file.name, mimeType: file.type || 'image/jpeg', kind: kind, data: data });
+      } catch (err) {
+        toast('مقدرتش أقرا الملف.');
+      }
+    }
+    renderFiles();
+  });
+
+  micBtn.addEventListener('click', function () {
+    if (!hasCap('transcribe')) { toast('التفريغ الصوتي مقفول. ' + reasonFor('transcribe')); return; }
+    pickAudio.click();
+  });
+
+  pickAudio.addEventListener('change', async function () {
+    var file = (pickAudio.files || [])[0];
+    pickAudio.value = '';
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) { toast('التسجيل أكبر من 8 ميجا. قصّره وجرّب تاني.'); return; }
+    micBtn.classList.add('busy');
+    toast('بفرّغ التسجيل…');
+    try {
+      var data = await readFile(file);
+      var res = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio: data, mimeType: file.type || 'audio/webm' })
+      });
+      var payload = await res.json().catch(function () { return null; });
+      if (!res.ok || !payload || !payload.text) {
+        toast((payload && payload.error) || 'مقدرتش أفرّغ التسجيل.');
+        return;
+      }
+      input.value = (input.value ? input.value + ' ' : '') + payload.text;
+      autoGrow();
+      toast('التفريغ جاهز — ' + (payload.provider_name || payload.provider));
+      input.focus();
+    } catch (err) {
+      toast('مقدرتش أفرّغ التسجيل.');
+    } finally {
+      micBtn.classList.remove('busy');
+    }
+  });
+
+  paintBtn.addEventListener('click', makeImage);
+
+  render();
+  renderFiles();
+  loadCaps();
+  input.focus();
+})();
+</script>
+</body>
+</html>

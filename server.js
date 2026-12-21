@@ -1,0 +1,245 @@
+'use strict';
+
+// شات عربي — سيرفر Express.
+// المفاتيح بتتقرأ من process.env بس (أو من ملف .env محلي مش بيتنشر).
+// كل مسار بيشتغل لو فيه مزوّد متاح، وإلا بيرجّع رسالة عربية واضحة من غير كراش.
+
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+
+// تحميل .env لو موجود (من غير أي مكتبة زيادة). الملف ده مش بيتنشر.
+try {
+  if (fs.existsSync(path.join(__dirname, '.env'))) {
+    process.loadEnvFile(path.join(__dirname, '.env'));
+  }
+} catch (error) {
+  console.warn('تنبيه: ملف .env موجود بس مقدرتش أقراه:', error.message);
+}
+
+const { buildRegistry, capabilityStatus } = require('./providers');
+const adapters = require('./lib/adapters');
+const { ApiError, runWithFallback } = require('./lib/pipeline');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json({ limit: '30mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const registry = buildRegistry(process.env);
+let edgeTtsReady = false;
+
+// ---------- مساعدات ----------
+
+function classifyAttachment(file) {
+  const mimeType = String((file && file.mimeType) || '').toLowerCase();
+  if (mimeType === 'application/pdf') return 'pdf';
+  if (mimeType.startsWith('image/')) return 'image';
+  return 'other';
+}
+
+function cleanAttachments(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((file) => file && typeof file.data === 'string' && file.data.length > 0)
+    .slice(0, 4)
+    .map((file) => {
+      const mimeType = String(file.mimeType || 'image/jpeg');
+      return {
+        name: String(file.name || 'ملف').slice(0, 120),
+        mimeType,
+        kind: classifyAttachment({ mimeType }),
+        data: file.data,
+      };
+    });
+}
+
+function capabilitiesPayload() {
+  return {
+    capabilities: capabilityStatus(registry, { edgeTts: edgeTtsReady }),
+    providers: registry.map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      configured: provider.configured,
+      capabilities: provider.capabilities,
+      model: provider.model,
+    })),
+    edgeTts: edgeTtsReady,
+  };
+}
+
+function asyncRoute(handler) {
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+}
+
+// ---------- المسارات ----------
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
+});
+
+app.get('/api/capabilities', (_req, res) => {
+  res.json(capabilitiesPayload());
+});
+
+app.post('/api/chat', asyncRoute(async (req, res) => {
+  const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
+  const attachments = cleanAttachments(req.body && req.body.attachments);
+
+  const badType = attachments.find((file) => file.kind === 'other');
+  if (badType) {
+    throw new ApiError(400, 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF.');
+  }
+
+  const usable = adapters.normalizeMessages(messages);
+  if (usable.length === 0) {
+    throw new ApiError(400, 'مفيش رسالة مبعوتة.');
+  }
+  if (usable[usable.length - 1].role !== 'user') {
+    throw new ApiError(400, 'آخر رسالة لازم تكون من المستخدم.');
+  }
+
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments,
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: usable.slice(-20),
+        attachments,
+        system: process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM,
+      }),
+    emptyMessage: attachments.length
+      ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
+      : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY أو OPENROUTER_API_KEY (أو DeepSeek / Anthropic / OpenAI) وشغّل السيرفر تاني.',
+    allFailedMessage: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.',
+  });
+
+  res.json({
+    reply: outcome.result,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    model: outcome.model,
+    attempts: outcome.attempts,
+  });
+}));
+
+app.post('/api/transcribe', asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  if (!body.audio || typeof body.audio !== 'string') {
+    throw new ApiError(400, 'مفيش ملف صوتي مبعوت.');
+  }
+
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'transcribe',
+    run: (provider) =>
+      adapters.transcribe(provider, {
+        audio: body.audio,
+        mimeType: body.mimeType || 'audio/webm',
+        language: body.language || 'ar',
+      }),
+    emptyMessage: 'التفريغ الصوتي محتاج مفتاح Groq. ضيف GROQ_API_KEY وشغّل السيرفر تاني.',
+    allFailedMessage: 'مقدرتش أفرّغ التسجيل دلوقتي. جرّب تاني بعد شوية.',
+  });
+
+  res.json({
+    text: outcome.result,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    model: outcome.model,
+    attempts: outcome.attempts,
+  });
+}));
+
+app.post('/api/tts', asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) {
+    throw new ApiError(400, 'مفيش نص اتحوّل لصوت.');
+  }
+
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'tts',
+    run: (provider) =>
+      adapters.tts(provider, { text: text.slice(0, 4000), voice: body.voice }),
+    emptyMessage:
+      'تحويل النص لصوت محتاج مفتاح ElevenLabs، أو edge-tts يكون متسطّب على السيرفر (pip install edge-tts).',
+    allFailedMessage: 'مقدرتش أحوّل النص لصوت دلوقتي. جرّب تاني بعد شوية.',
+  });
+
+  res.json({
+    audio: outcome.result.data,
+    mimeType: outcome.result.mimeType,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    model: outcome.model,
+    attempts: outcome.attempts,
+  });
+}));
+
+app.post('/api/image', asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  if (!prompt) {
+    throw new ApiError(400, 'اكتب وصف الصورة الأول.');
+  }
+
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'image',
+    run: (provider) => adapters.image(provider, { prompt }),
+    emptyMessage: 'توليد الصور محتاج مفتاح fal أو OpenAI. ضيف FAL_API_KEY أو OPENAI_API_KEY.',
+    allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
+  });
+
+  res.json({
+    image: outcome.result.url || outcome.result.dataUrl,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    model: outcome.provider === 'fal' ? registry.find((p) => p.id === 'fal').model : undefined,
+    attempts: outcome.attempts,
+  });
+}));
+
+// أي مسار تاني = 404 بشكل واضح.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'المسار ده مش موجود.' });
+});
+
+// معالج أخطاء واحد: بيرجّع رسالة عربية دايمًا، ومن غير ما يفضح أي مفتاح.
+app.use((error, _req, res, _next) => {
+  const status = error instanceof ApiError ? error.status : 500;
+  const message =
+    error instanceof ApiError
+      ? error.message
+      : 'حصل خطأ في السيرفر. جرّب تاني.';
+  if (!(error instanceof ApiError)) {
+    console.error('server error:', error && error.message);
+  }
+  res.status(status).json({
+    error: message,
+    ...(error && error.extra ? error.extra : {}),
+  });
+});
+
+async function start() {
+  edgeTtsReady = await adapters.detectEdgeTts();
+  const server = app.listen(PORT, () => {
+    const ready = registry.filter((provider) => provider.configured).map((p) => p.id);
+    console.log('الصفحة شغالة على http://localhost:' + PORT);
+    console.log('مزوّدين متاحين: ' + (ready.length ? ready.join(', ') : 'مفيش ولا واحد'));
+    console.log('edge-tts: ' + (edgeTtsReady ? 'متاح' : 'مش متسطّب (اختياري)'));
+  });
+  return server;
+}
+
+if (require.main === module) {
+  start();
+}
+
+module.exports = { app, start, registry };

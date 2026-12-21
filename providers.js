@@ -1,0 +1,212 @@
+'use strict';
+
+// سجل المزوّدين (registry).
+// كل مزوّد ليه: معرّف، اسم، متغير المفتاح، القدرات اللي بيشغّلها، والموديل الافتراضي.
+// المفاتيح بتتقرأ من process.env بس. أي مفتاح ناقص = القدرة بتاعته مقفولة، والباقي شغال عادي.
+
+const PROVIDERS = [
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    keyEnv: 'GEMINI_API_KEY',
+    capabilities: ['chat', 'vision'],
+    defaultModel: 'gemini-helium',
+    modelEnv: 'GEMINI_MODEL',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    baseUrlEnv: 'GEMINI_BASE_URL',
+    kind: 'gemini',
+    handles: ['image', 'pdf'],
+  },
+  {
+    id: 'groq',
+    name: 'Groq (Whisper)',
+    keyEnv: 'GROQ_API_KEY',
+    capabilities: ['transcribe'],
+    defaultModel: 'whisper-large-v3-turbo',
+    modelEnv: 'GROQ_MODEL',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    baseUrlEnv: 'GROQ_BASE_URL',
+    kind: 'openai-audio',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    keyEnv: 'OPENROUTER_API_KEY',
+    capabilities: ['chat'],
+    defaultModel: 'prime-intellect/intellect-4:free',
+    modelEnv: 'OPENROUTER_MODEL',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    baseUrlEnv: 'OPENROUTER_BASE_URL',
+    kind: 'openai-chat',
+    handles: [],
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    keyEnv: 'DEEPSEEK_API_KEY',
+    capabilities: ['chat'],
+    defaultModel: 'deepseek-flash',
+    modelEnv: 'DEEPSEEK_MODEL',
+    baseUrl: 'https://api.deepseek.com',
+    baseUrlEnv: 'DEEPSEEK_BASE_URL',
+    kind: 'openai-chat',
+    handles: [],
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    keyEnv: 'ANTHROPIC_API_KEY',
+    capabilities: ['chat'],
+    defaultModel: 'claude-sonnet-5-6',
+    modelEnv: 'ANTHROPIC_MODEL',
+    baseUrl: 'https://api.anthropic.com',
+    baseUrlEnv: 'ANTHROPIC_BASE_URL',
+    kind: 'anthropic',
+    handles: [],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    keyEnv: 'OPENAI_API_KEY',
+    capabilities: ['chat', 'vision', 'image'],
+    defaultModel: 'gpt-6-luna',
+    modelEnv: 'OPENAI_MODEL',
+    imageModel: 'gpt-image-2.5-flare',
+    imageModelEnv: 'OPENAI_IMAGE_MODEL',
+    baseUrl: 'https://api.openai.com/v1',
+    baseUrlEnv: 'OPENAI_BASE_URL',
+    kind: 'openai-chat',
+    handles: ['image'],
+  },
+  {
+    id: 'elevenlabs',
+    name: 'ElevenLabs',
+    keyEnv: 'ELEVENLABS_API_KEY',
+    capabilities: ['tts'],
+    defaultModel: 'eleven_v4',
+    modelEnv: 'ELEVENLABS_MODEL',
+    defaultVoice: '21m00Tcm4TlvDq8ikWAM',
+    voiceEnv: 'ELEVENLABS_VOICE_ID',
+    baseUrl: 'https://api.elevenlabs.io/v1',
+    baseUrlEnv: 'ELEVENLABS_BASE_URL',
+    kind: 'elevenlabs',
+  },
+  {
+    id: 'fal',
+    name: 'fal.ai',
+    keyEnv: 'FAL_API_KEY',
+    capabilities: ['image'],
+    defaultModel: 'fal-ai/flux/schnell',
+    modelEnv: 'FAL_MODEL',
+    baseUrl: 'https://fal.run',
+    baseUrlEnv: 'FAL_BASE_URL',
+    kind: 'fal',
+  },
+  {
+    id: 'edge-tts',
+    name: 'edge-tts (مجاني، من غير مفتاح)',
+    keyEnv: null,
+    capabilities: ['tts'],
+    defaultModel: 'ar-EG-SalmaNeural',
+    modelEnv: 'EDGE_TTS_VOICE',
+    kind: 'edge-tts',
+  },
+];
+
+// القدرات اللي الصفحة بتعرضها، وسبب قفل كل واحدة لو مقفولة.
+const CAPABILITIES = [
+  {
+    id: 'chat',
+    label: 'شات',
+    hint: 'محتاج مفتاح واحد على الأقل من: Gemini أو OpenRouter أو DeepSeek أو Anthropic أو OpenAI.',
+  },
+  {
+    id: 'vision',
+    label: 'قراءة صور و PDF',
+    hint: 'محتاج مفتاح Gemini أو OpenAI (دول اللي بيقروا صور و PDF).',
+  },
+  {
+    id: 'transcribe',
+    label: 'تفريغ صوتي',
+    hint: 'محتاج مفتاح Groq (Whisper).',
+  },
+  {
+    id: 'tts',
+    label: 'نص لصوت',
+    hint: 'محتاج مفتاح ElevenLabs، أو edge-tts يكون متسطّب على السيرفر.',
+  },
+  {
+    id: 'image',
+    label: 'توليد صور',
+    hint: 'محتاج مفتاح fal أو OpenAI.',
+  },
+];
+
+function readEnv(env, name, fallback) {
+  if (!name) return fallback;
+  const raw = env[name];
+  const value = raw === undefined || raw === null ? '' : String(raw).trim();
+  return value || fallback;
+}
+
+function buildRegistry(env = process.env) {
+  return PROVIDERS.map((provider) => {
+    const needsKey = Boolean(provider.keyEnv);
+    const key = needsKey ? readEnv(env, provider.keyEnv, '') : '';
+    return {
+      ...provider,
+      key,
+      configured: needsKey ? Boolean(key) : true,
+      model: readEnv(env, provider.modelEnv, provider.defaultModel),
+      imageModel: provider.imageModel
+        ? readEnv(env, provider.imageModelEnv, provider.imageModel)
+        : null,
+      voice: provider.defaultVoice
+        ? readEnv(env, provider.voiceEnv, provider.defaultVoice)
+        : null,
+      baseUrl: readEnv(env, provider.baseUrlEnv, provider.baseUrl),
+    };
+  });
+}
+
+// حالة كل قدرة: شغالة ولا مقفولة، ومين المزوّدين المتاحين ليها.
+function capabilityStatus(registry, { edgeTts = false } = {}) {
+  return CAPABILITIES.map((capability) => {
+    const usable = registry.filter((provider) => {
+      if (!provider.capabilities.includes(capability.id)) return false;
+      if (provider.id === 'edge-tts') return edgeTts;
+      return provider.configured;
+    });
+    return {
+      id: capability.id,
+      label: capability.label,
+      available: usable.length > 0,
+      providers: usable.map((provider) => provider.id),
+      reason: usable.length ? null : capability.hint,
+    };
+  });
+}
+
+// المزوّدين المناسبين لمهمة معيّنة، بالترتيب اللي هيتم التجربة بيه.
+function candidatesFor(registry, capability, { attachments = [] } = {}) {
+  const needsVision = attachments.length > 0;
+  return registry.filter((provider) => {
+    if (!provider.configured) return false;
+    if (!provider.capabilities.includes(capability)) return false;
+    if (needsVision) {
+      if (!provider.capabilities.includes('vision')) return false;
+      const handles = provider.handles || [];
+      const unsupported = attachments.some((file) => !handles.includes(file.kind));
+      if (unsupported) return false;
+    }
+    return true;
+  });
+}
+
+module.exports = {
+  PROVIDERS,
+  CAPABILITIES,
+  buildRegistry,
+  capabilityStatus,
+  candidatesFor,
+};

@@ -1,0 +1,386 @@
+'use strict';
+
+// اختبارات السيرفر: بتشتغل من غير أي مفتاح حقيقي، ضد سيرفر وهمي (mock) لكل المزوّدين.
+// التشغيل: npm test
+
+const assert = require('assert');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const MOCK_PORT = 4599;
+const MOCK = 'http://127.0.0.1:' + MOCK_PORT;
+
+const KEYS = {
+  GEMINI_API_KEY: 'test-gemini-key',
+  GROQ_API_KEY: 'test-groq-key',
+  OPENROUTER_API_KEY: 'test-openrouter-key',
+  DEEPSEEK_API_KEY: 'test-deepseek-key',
+  ANTHROPIC_API_KEY: 'test-anthropic-key',
+  OPENAI_API_KEY: 'test-openai-key',
+  ELEVENLABS_API_KEY: 'test-elevenlabs-key',
+  FAL_API_KEY: 'test-fal-key',
+};
+
+const MOCK_URLS = {
+  GEMINI_BASE_URL: MOCK + '/gemini',
+  GROQ_BASE_URL: MOCK + '/groq',
+  OPENROUTER_BASE_URL: MOCK + '/openrouter',
+  DEEPSEEK_BASE_URL: MOCK + '/deepseek',
+  ANTHROPIC_BASE_URL: MOCK + '/anthropic',
+  OPENAI_BASE_URL: MOCK + '/openai',
+  ELEVENLABS_BASE_URL: MOCK + '/elevenlabs',
+  FAL_BASE_URL: MOCK + '/fal',
+};
+
+const results = [];
+
+function check(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      results.push({ name, ok: true });
+      console.log('  ✓ ' + name);
+    })
+    .catch((error) => {
+      results.push({ name, ok: false, error });
+      console.log('  ✗ ' + name + ' — ' + error.message);
+    });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(url, tries = 80) {
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return true;
+    } catch (error) {
+      /* لسه بيقوم */
+    }
+    await sleep(150);
+  }
+  throw new Error('الخدمة مش قامت: ' + url);
+}
+
+function startProcess(script, env) {
+  const child = spawn(process.execPath, [script], {
+    cwd: ROOT,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', () => {});
+  child.stderr.on('data', (data) => process.stderr.write(String(data)));
+  return child;
+}
+
+function stopProcess(child) {
+  return new Promise((resolve) => {
+    if (!child || child.killed) return resolve();
+    child.on('exit', () => resolve());
+    child.kill('SIGTERM');
+    setTimeout(() => {
+      if (!child.killed) child.kill('SIGKILL');
+      resolve();
+    }, 2000);
+  });
+}
+
+async function api(base, pathname, options = {}) {
+  const res = await fetch(base + pathname, {
+    method: options.method || 'GET',
+    headers: { 'content-type': 'application/json' },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (error) { json = null; }
+  return { status: res.status, body: json, text };
+}
+
+async function control(payload) {
+  const res = await fetch(MOCK + '/__control', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+async function mockState() {
+  const res = await fetch(MOCK + '/__state');
+  return res.json();
+}
+
+const TINY_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+async function main() {
+  console.log('> بشغّل السيرفر الوهمي…');
+  const mock = startProcess('test/mock-upstream.js', { ...process.env, MOCK_PORT: String(MOCK_PORT) });
+  await waitFor(MOCK + '/__state');
+
+  // ---------- ١. من غير أي مفتاح ----------
+  console.log('\n[١] سيرفر من غير أي مفتاح');
+  const appNoKeys = startProcess('server.js', {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    PORT: '4310',
+  });
+  const noKeys = 'http://127.0.0.1:4310';
+  await waitFor(noKeys + '/api/health');
+
+  await check('الصفحة نفسها بتفتح', async () => {
+    const res = await fetch(noKeys + '/');
+    assert.strictEqual(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('شات عربي'), 'الصفحة مش عربية');
+  });
+
+  await check('كل القدرات مقفولة ومن غير كراش', async () => {
+    const res = await api(noKeys, '/api/capabilities');
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.capabilities.length, 5);
+    assert.ok(res.body.capabilities.every((cap) => cap.available === false));
+    assert.ok(res.body.capabilities.every((cap) => cap.reason && cap.reason.length > 10));
+  });
+
+  await check('الشات بيرفض برسالة عربية واضحة', async () => {
+    const res = await api(noKeys, '/api/chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'سلام' }] },
+    });
+    assert.strictEqual(res.status, 503);
+    assert.ok(res.body.error.includes('مفتاح'), res.body.error);
+  });
+
+  await check('التفريغ الصوتي بيرفض برسالة عربية', async () => {
+    const res = await api(noKeys, '/api/transcribe', {
+      method: 'POST',
+      body: { audio: 'AAAA', mimeType: 'audio/webm' },
+    });
+    assert.strictEqual(res.status, 503);
+    assert.ok(res.body.error.includes('Groq'), res.body.error);
+  });
+
+  await check('الصوت بيرفض ويذكر ElevenLabs و edge-tts', async () => {
+    const res = await api(noKeys, '/api/tts', { method: 'POST', body: { text: 'سلام' } });
+    assert.strictEqual(res.status, 503);
+    assert.ok(res.body.error.includes('ElevenLabs'), res.body.error);
+    assert.ok(res.body.error.includes('edge-tts'), res.body.error);
+  });
+
+  await check('توليد الصور بيرفض برسالة عربية', async () => {
+    const res = await api(noKeys, '/api/image', { method: 'POST', body: { prompt: 'قطة' } });
+    assert.strictEqual(res.status, 503);
+    assert.ok(res.body.error.includes('fal'), res.body.error);
+  });
+
+  await check('رسالة فاضية = 400 عربي', async () => {
+    const res = await api(noKeys, '/api/chat', { method: 'POST', body: { messages: [] } });
+    assert.strictEqual(res.status, 400);
+    assert.ok(res.body.error.includes('مفيش رسالة'), res.body.error);
+  });
+
+  await stopProcess(appNoKeys);
+
+  // ---------- ٢. كل المفاتيح موجودة ----------
+  console.log('\n[٢] سيرفر بكل المفاتيح (ضد السيرفر الوهمي)');
+  await control({ reset: true });
+  const appFull = startProcess('server.js', {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    PORT: '4311',
+    ...KEYS,
+    ...MOCK_URLS,
+  });
+  const full = 'http://127.0.0.1:4311';
+  await waitFor(full + '/api/health');
+
+  await check('الخمس قدرات شغالة', async () => {
+    const res = await api(full, '/api/capabilities');
+    assert.strictEqual(res.status, 200);
+    const available = res.body.capabilities.filter((cap) => cap.available).map((cap) => cap.id);
+    assert.deepStrictEqual(available.sort(), ['chat', 'image', 'transcribe', 'tts', 'vision']);
+  });
+
+  await check('المفاتيح مش ظاهرة في أي رد', async () => {
+    const res = await api(full, '/api/capabilities');
+    const dump = JSON.stringify(res.body);
+    Object.values(KEYS).forEach((key) => {
+      assert.ok(!dump.includes(key), 'المفتاح ظهر في الرد: ' + key);
+    });
+  });
+
+  await check('الشات بيرد من Gemini (أول مزوّد)', async () => {
+    const res = await api(full, '/api/chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'سلام عليكم' }] },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'gemini');
+    assert.strictEqual(res.body.reply, 'رد تجريبي من Gemini');
+  });
+
+  await check('صورة بتوصل Gemini كـinline_data', async () => {
+    const res = await api(full, '/api/chat', {
+      method: 'POST',
+      body: {
+        messages: [{ role: 'user', content: 'اشرح الصورة' }],
+        attachments: [{ name: 'a.png', mimeType: 'image/png', data: TINY_PNG }],
+      },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'gemini');
+    const state = await mockState();
+    const parts = state.last.gemini.body.contents.slice(-1)[0].parts;
+    assert.ok(parts.some((part) => part.inline_data && part.inline_data.mime_type === 'image/png'));
+  });
+
+  await check('fallback: Gemini فشل → OpenRouter رد', async () => {
+    await control({ fail: { gemini: 500 } });
+    const res = await api(full, '/api/chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'سلام' }] },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'openrouter');
+    const failed = res.body.attempts.filter((attempt) => !attempt.ok);
+    assert.strictEqual(failed.length, 1);
+    assert.strictEqual(failed[0].provider, 'gemini');
+    await control({ reset: true });
+  });
+
+  await check('fallback: رد مش JSON من Gemini → OpenRouter', async () => {
+    await control({ garbage: ['gemini'] });
+    const res = await api(full, '/api/chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'سلام' }] },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'openrouter');
+    await control({ reset: true });
+  });
+
+  await check('fallback: مفتاح غلط (401) من كل المزوّدين → 502 عربي', async () => {
+    await control({
+      fail: { gemini: 401, openrouter: 401, deepseek: 401, anthropic: 401, openai: 401 },
+    });
+    const res = await api(full, '/api/chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'سلام' }] },
+    });
+    assert.strictEqual(res.status, 502);
+    assert.ok(res.body.error.includes('كل مزوّدين'), res.body.error);
+    assert.strictEqual(res.body.attempts.length, 5);
+    await control({ reset: true });
+  });
+
+  await check('التفريغ الصوتي بيرد نص', async () => {
+    const res = await api(full, '/api/transcribe', {
+      method: 'POST',
+      body: { audio: Buffer.from('fake-audio').toString('base64'), mimeType: 'audio/webm' },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'groq');
+    assert.ok(res.body.text.includes('تجريبي'), res.body.text);
+  });
+
+  await check('نص لصوت بيرجّع ملف صوتي من ElevenLabs', async () => {
+    const res = await api(full, '/api/tts', { method: 'POST', body: { text: 'أهلاً بيك' } });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'elevenlabs');
+    assert.ok(res.body.audio && res.body.audio.length > 4);
+    assert.strictEqual(res.body.mimeType, 'audio/mpeg');
+  });
+
+  await check('توليد صورة بيرجّع رابط من fal', async () => {
+    const res = await api(full, '/api/image', { method: 'POST', body: { prompt: 'قطة بتقرا' } });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'fal');
+    assert.strictEqual(res.body.image, 'https://example.test/generated.png');
+  });
+
+  await check('fallback للصور: fal فشل → OpenAI', async () => {
+    await control({ fail: { fal: 500 } });
+    const res = await api(full, '/api/image', { method: 'POST', body: { prompt: 'قطة' } });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'openai');
+    assert.ok(res.body.image.startsWith('data:image/png;base64,'));
+    await control({ reset: true });
+  });
+
+  await check('مسار مش موجود = 404 عربي', async () => {
+    const res = await api(full, '/api/nothing');
+    assert.strictEqual(res.status, 404);
+    assert.ok(res.body.error.includes('مش موجود'));
+  });
+
+  await stopProcess(appFull);
+
+  // ---------- ٣. مفتاح OpenAI لوحده ----------
+  console.log('\n[٣] مفتاح OpenAI لوحده (قراءة الصور)');
+  await control({ reset: true });
+  const appOpenai = startProcess('server.js', {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    PORT: '4312',
+    OPENAI_API_KEY: 'test-openai-key',
+    OPENAI_BASE_URL: MOCK + '/openai',
+  });
+  const openaiApp = 'http://127.0.0.1:4312';
+  await waitFor(openaiApp + '/api/health');
+
+  await check('صورة + OpenAI = شغال', async () => {
+    const res = await api(openaiApp, '/api/chat', {
+      method: 'POST',
+      body: {
+        messages: [{ role: 'user', content: 'اشرح الصورة' }],
+        attachments: [{ name: 'a.png', mimeType: 'image/png', data: TINY_PNG }],
+      },
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.provider, 'openai');
+  });
+
+  await check('PDF + OpenAI بس = رسالة عربية واضحة (مش كراش)', async () => {
+    const res = await api(openaiApp, '/api/chat', {
+      method: 'POST',
+      body: {
+        messages: [{ role: 'user', content: 'اشرح الـPDF' }],
+        attachments: [{ name: 'a.pdf', mimeType: 'application/pdf', data: 'JVBERi0=' }],
+      },
+    });
+    assert.strictEqual(res.status, 503);
+    assert.ok(res.body.error.includes('Gemini'), res.body.error);
+  });
+
+  await check('ملف مش صورة ولا PDF = 400 عربي', async () => {
+    const res = await api(openaiApp, '/api/chat', {
+      method: 'POST',
+      body: {
+        messages: [{ role: 'user', content: 'خد الملف' }],
+        attachments: [{ name: 'a.txt', mimeType: 'text/plain', data: 'aGVsbG8=' }],
+      },
+    });
+    assert.strictEqual(res.status, 400);
+    assert.ok(res.body.error.includes('صورة'), res.body.error);
+  });
+
+  await stopProcess(appOpenai);
+  await stopProcess(mock);
+
+  const failed = results.filter((item) => !item.ok);
+  console.log('\n' + (results.length - failed.length) + '/' + results.length + ' اختبار نجح');
+  if (failed.length) {
+    failed.forEach((item) => console.log('  - فشل: ' + item.name + ' :: ' + item.error.message));
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error('الاختبارات وقعت:', error);
+  process.exitCode = 1;
+});
