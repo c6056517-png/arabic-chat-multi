@@ -454,9 +454,7 @@
   function renderCaps() {
     capsBar.innerHTML = '';
     var ready = caps.filter(function (cap) { return cap.available; }).length;
-    statusEl.textContent = caps.length
-      ? ready + ' من ' + caps.length + ' قدرات شغالة'
-      : 'بيحمّل القدرات…';
+    statusEl.textContent = '';
     dot.className = 'dot' + (ready > 0 ? '' : ' off');
 
     caps.forEach(function (cap) {
@@ -476,6 +474,28 @@
     });
   }
 
+  // السيرفر المجاني بينام بعد فترة خمول، وأول طلب بياخد وقت لحد ما يصحى.
+  // فبندي مهلة طويلة (٩٠ ثانية) ونحاول تاني مرة واحدة لو الاتصال قطع.
+  async function apiFetch(url, options, timeoutMs) {
+    var limit = timeoutMs || 90000;
+    var lastError = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, limit);
+      try {
+        var opts = Object.assign({}, options || {}, { signal: controller.signal });
+        var res = await fetch(url, opts);
+        clearTimeout(timer);
+        return res;
+      } catch (err) {
+        clearTimeout(timer);
+        lastError = err;
+        if (attempt === 0) await new Promise(function (r) { setTimeout(r, 1500); });
+      }
+    }
+    throw lastError || new Error('network');
+  }
+
   function loadCaps() {
     return fetch('/api/capabilities')
       .then(function (res) { return res.json(); })
@@ -485,7 +505,7 @@
         return caps;
       })
       .catch(function () {
-        statusEl.textContent = 'مقدرتش أقرا حالة القدرات';
+        statusEl.textContent = '';
       });
   }
 
@@ -515,9 +535,18 @@
     autoGrow();
     setBusy(true);
     var typingRow = addTyping();
+    var wakeNote = setTimeout(function () {
+      if (!typingRow.isConnected) return;
+      var bubble = typingRow.querySelector('.bubble');
+      if (bubble && !bubble.querySelector('.wake')) {
+        var note = el('span', 'wake', ' السيرفر بيصحى، استنى شوية…');
+        bubble.appendChild(note);
+        scrollDown();
+      }
+    }, 7000);
 
     try {
-      var res = await fetch('/api/chat', {
+      var res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -526,8 +555,9 @@
             return { name: file.name, mimeType: file.mimeType, data: file.data };
           })
         })
-      });
+      }, 90000);
       var data = await res.json().catch(function () { return null; });
+      clearTimeout(wakeNote);
       typingRow.remove();
 
       if (!res.ok || !data || !data.reply) {
@@ -550,9 +580,11 @@
         save();
       }
     } catch (err) {
+      clearTimeout(wakeNote);
       typingRow.remove();
-      addBubble('assistant', 'مش قادر أوصل للسيرفر. اتأكد إن النت شغال وجرّب تاني.', { error: true });
+      addBubble('assistant', 'السيرفر كان بيدور وما ردّش في الوقت. استنى نص دقيقة وجرّب تاني.', { error: true });
     } finally {
+      clearTimeout(wakeNote);
       setBusy(false);
       input.focus();
       loadCaps();
