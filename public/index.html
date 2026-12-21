@@ -627,7 +627,6 @@
   }
 
   setInterval(checkReminders, 20000);
-  checkReminders();
 
   loadCaps();
     }
@@ -791,6 +790,7 @@
   render();
   renderFiles();
   loadCaps();
+  setTimeout(checkReminders, 800);
   input.focus();
 })();
 </script>
