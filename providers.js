@@ -10,7 +10,7 @@ const PROVIDERS = [
     name: 'Google Gemini',
     keyEnv: 'GEMINI_API_KEY',
     capabilities: ['chat', 'vision'],
-    defaultModel: 'gemini-flash-lite-latest',
+    defaultModel: 'gemini-3.1-flash-lite',
     modelEnv: 'GEMINI_MODEL',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     baseUrlEnv: 'GEMINI_BASE_URL',
