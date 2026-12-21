@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0f172a" />
-<title>شات عربي</title>
+<title>ميكي</title>
 <style>
   :root {
     --bg: #0f172a;
@@ -244,7 +244,7 @@
   <header>
     <span class="dot" id="dot" aria-hidden="true"></span>
     <div class="titles">
-      <h1>شات عربي</h1>
+      <h1>ميكي</h1>
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
@@ -577,7 +577,7 @@
           });
         }
       } else {
-        var label = data.provider_name || data.provider;
+        var label = 'ميكي';
         addBubble('assistant', data.reply, { provider: label });
         history.push({ role: 'assistant', content: data.reply, provider: label });
         save();
@@ -690,7 +690,7 @@
       if (!res.ok || !data || !data.image) {
         addBubble('assistant', (data && data.error) || 'مقدرتش أولّد صورة دلوقتي.', { error: true });
       } else {
-        addBubble('assistant', 'الصورة جاهزة.', { provider: data.provider_name || data.provider, image: data.image });
+        addBubble('assistant', 'الصورة جاهزة.', { provider: 'ميكي', image: data.image });
         history.push({ role: 'assistant', content: 'الصورة جاهزة.', provider: data.provider_name || data.provider, image: data.image });
         save();
       }
@@ -777,7 +777,7 @@
       }
       input.value = (input.value ? input.value + ' ' : '') + payload.text;
       autoGrow();
-      toast('التفريغ جاهز — ' + (payload.provider_name || payload.provider));
+      toast('التفريغ جاهز.');
       input.focus();
     } catch (err) {
       toast('مقدرتش أفرّغ التسجيل.');
