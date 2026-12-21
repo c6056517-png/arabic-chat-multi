@@ -86,6 +86,25 @@ app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
 
+function systemPromptFor() {
+  const base = process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM;
+  const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
+  const ready = caps.filter((cap) => cap.available).map((cap) => cap.label);
+  const off = caps.filter((cap) => !cap.available).map((cap) => cap.label);
+  const lines = [
+    base,
+    ready.length
+      ? 'القدرات الشغالة عندك دلوقتي: ' + ready.join('، ') + '.'
+      : 'مفيش قدرات شغالة دلوقتي غير الشات العادي.',
+    off.length
+      ? 'والقدرات دي مقفولة دلوقتي (متوعدش بيها): ' + off.join('، ') + '.'
+      : '',
+    'لو المستخدم سأل بأي صياغة — «بتعرف تعمل إيه»، «إمكانياتك إيه»، «تقدر تساعدني في إيه»، «انت بتعمل إيه»، أو أي سؤال بنفس المعنى — افهم إنه بيسأل عن قدراتك ورد بقايمة القدرات الشغالة دي بالعامية وباختصار.',
+    'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
+  ];
+  return lines.filter(Boolean).join(' ');
+}
+
 // ---------- التذكيرات ----------
 
 app.get('/api/reminders', (_req, res) => {
@@ -162,7 +181,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM,
+        system: systemPromptFor(),
       }),
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
