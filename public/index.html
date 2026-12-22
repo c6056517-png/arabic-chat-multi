@@ -2042,7 +2042,9 @@
   render();
   renderFiles();
   bootAuth();
-  loadConversations().then(function () { return loadServerHistory(); });
+  loadConversations()
+    .then(function () { return loadServerHistory(); })
+    .then(function () { return loadProgressFor(currentConversationId); });
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
