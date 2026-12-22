@@ -103,6 +103,19 @@ const PROVIDERS = [
     kind: 'fal',
   },
   {
+    id: 'gemini-tts',
+    name: 'Gemini TTS',
+    keyEnv: 'GEMINI_API_KEY',
+    capabilities: ['tts'],
+    defaultModel: 'gemini-2.5-flash-preview-tts',
+    modelEnv: 'GEMINI_TTS_MODEL',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    baseUrlEnv: 'GEMINI_BASE_URL',
+    kind: 'gemini-tts',
+    defaultVoice: 'Algenib',
+    voiceEnv: 'GEMINI_TTS_VOICE',
+  },
+  {
     id: 'edge-tts',
     name: 'edge-tts (مجاني، من غير مفتاح)',
     keyEnv: null,
@@ -133,7 +146,7 @@ const CAPABILITIES = [
   {
     id: 'tts',
     label: 'نص لصوت',
-    hint: 'محتاج مفتاح ElevenLabs، أو edge-tts يكون متسطّب على السيرفر.',
+    hint: 'محتاج مفتاح Gemini أو ElevenLabs، أو edge-tts يكون متسطّب على السيرفر.',
   },
   {
     id: 'image',
