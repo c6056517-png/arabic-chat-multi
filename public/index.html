@@ -762,6 +762,8 @@
     replyTo = { id: mid, text: text.slice(0, 160), role: role };
     var bar = document.getElementById('replyBar');
     if (bar) {
+      var who = bar.querySelector('b');
+      if (who) who.textContent = role === 'user' ? 'رد على رسالتك' : 'رد على ميكي';
       bar.querySelector('.rtext').textContent = text.slice(0, 90);
       bar.hidden = false;
     }
@@ -780,16 +782,35 @@
   var pressTimer = null;
   var pressStart = null;
 
+  function endSwipe(event) {
+    if (!swipeStart) return;
+    var dx = (event.clientX || 0) - swipeStart.x;
+    var dy = Math.abs((event.clientY || 0) - swipeStart.y);
+    var bubble = swipeStart.bubble;
+    var armed = dx > 55 && dy < 40;
+    swipeStart = null;
+    if (armed && bubble) {
+      clearPress();
+      startReply(bubble);
+    }
+  }
+
+  log.addEventListener('pointerup', endSwipe);
+  log.addEventListener('pointercancel', function () { swipeStart = null; });
+
   function clearPress() {
     if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
     pressStart = null;
   }
+
+  var swipeStart = null;
 
   log.addEventListener('pointerdown', function (event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     var media = event.target.closest ? event.target.closest('img, audio, video, a.filecard') : null;
     var bubble = event.target.closest ? event.target.closest('.bubble') : null;
     if (!media && !bubble) return;
+    if (bubble) swipeStart = { x: event.clientX, y: event.clientY, bubble: bubble, used: false };
     pressStart = { x: event.clientX, y: event.clientY };
     var px = event.clientX;
     var py = event.clientY;
@@ -843,7 +864,7 @@
     var bubble = el('div', 'bubble');
     if (options.quote) {
       var q = el('div', 'quote');
-      q.appendChild(el('b', null, options.quote.role === 'user' ? 'انت' : 'ميكي'));
+      q.appendChild(el('b', null, options.quote.role === 'user' ? 'رد على رسالتك' : 'رد على ميكي'));
       q.appendChild(document.createTextNode(String(options.quote.text || '').slice(0, 160)));
       q.addEventListener('click', function () {
         var target = log.querySelector('[data-mid="' + options.quote.id + '"]');
