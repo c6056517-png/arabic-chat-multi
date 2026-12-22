@@ -302,7 +302,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (res.flushHeaders) res.flushHeaders();
 
   let closed = false;
-  req.on('close', () => { closed = true; });
+  res.on('close', () => { closed = true; });
   const send = (event) => {
     if (closed) return;
     try { res.write('data: ' + JSON.stringify(event) + '\n\n'); } catch (error) { closed = true; }
@@ -357,42 +357,45 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  const candidates = candidatesFor(registry, 'chat', { attachments });
-  if (!candidates.length) {
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments,
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: usable.slice(-20),
+        attachments,
+        system: systemPromptFor(),
+      }),
+    emptyMessage: attachments.length
+      ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
+      : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY وشغّل السيرفر تاني.',
+    allFailedMessage: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.',
+  }).catch((error) => ({ error }));
+
+  if (outcome.error) {
     return finish({
-      error: attachments.length
-        ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
-        : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY وشغّل السيرفر تاني.',
+      error: (outcome.error && outcome.error.message) || 'حصلت مشكلة ومقدرتش أجيب الرد.',
+      attempts: (outcome.error && outcome.error.extra && outcome.error.extra.attempts) || [],
     });
   }
 
-  const attempts = [];
-  for (const provider of candidates) {
-    let started = false;
-    try {
-      const reply = await adapters.chatStream(
-        provider,
-        { messages: usable.slice(-20), attachments, system: systemPromptFor() },
-        (piece) => {
-          started = true;
-          send({ delta: piece });
-        }
-      );
-      attempts.push({ provider: provider.id, ok: true });
-      return finish({
-        done: true,
-        reply,
-        provider: provider.id,
-        provider_name: provider.name,
-        model: provider.model,
-        attempts,
-      });
-    } catch (error) {
-      attempts.push({ provider: provider.id, ok: false, status: (error && error.status) || 0, error: String((error && error.message) || '').slice(0, 300) });
-      if (started) return finish({ error: 'الرد اتقطع في النص. جرّب تاني.' });
-    }
+  // الرد بيتبعت للصفحة على أجزاء صغيرة عشان يظهر وهو بيتكتب.
+  const full = String(outcome.result || '');
+  const pieces = full.match(/\S+\s*/g) || [full];
+  for (const piece of pieces) {
+    if (closed) break;
+    send({ delta: piece });
+    await new Promise((resolve) => setTimeout(resolve, 18));
   }
-  finish({ error: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.', attempts });
+  finish({
+    done: true,
+    reply: full,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    model: outcome.model,
+    attempts: outcome.attempts,
+  });
 }));
 
 app.post('/api/transcribe', asyncRoute(async (req, res) => {
