@@ -78,6 +78,8 @@ app.use((req, _res, next) => {
 store.init().catch((error) => console.warn('قاعدة البيانات مش جاهزة:', error.message));
 
 const registry = buildRegistry(process.env);
+// آخر سؤال اتسأل عن مواصفات جدول، عشان الرد اللي بعده يكمّل عليه.
+const progressPending = new Map();
 let edgeTtsReady = false;
 
 // ---------- مساعدات ----------
@@ -207,14 +209,16 @@ function progressIntent(text) {
   const wantsBars = BAR_WORDS.test(t);
   const wantsTable = CHECK_WORDS.test(t);
   if (!wantsBars && !wantsTable) return null;
-  const kind = wantsBars && !wantsTable ? 'bars' : 'checklist';
+  const barWord = /(شريط|شرايط|بار)/.test(t);
+  const kind = barWord || (wantsBars && !wantsTable) ? 'bars' : 'checklist';
   let days = 7;
-  if (/شهر|٣٠ يوم|30 يوم/.test(t)) days = 30;
-  else if (/أسبوعين|اسبوعين|14 يوم/.test(t)) days = 14;
-  else if (/أسبوع|اسبوع|7 أيام|٧ أيام/.test(t)) days = 7;
-  const num = t.match(/(\d{1,2})\s*(يوم|أيام|ايام)/);
-  if (num) days = Math.min(60, Math.max(1, parseInt(num[1], 10)));
-  return { kind: kind, days: days, text: String(text || '') };
+  let daysGiven = false;
+  if (/شهر|٣٠ يوم|30 يوم/.test(t)) { days = 30; daysGiven = true; }
+  else if (/أسبوعين|اسبوعين|14 يوم/.test(t)) { days = 14; daysGiven = true; }
+  else if (/أسبوع|اسبوع|7 أيام|٧ أيام/.test(t)) { days = 7; daysGiven = true; }
+  const num = t.match(/([\d٠-٩]{1,2})\s*(يوم|أيام|ايام)/);
+  if (num) { days = Math.min(60, Math.max(1, parseInt(num[1].replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)), 10))); daysGiven = true; }
+  return { kind: kind, days: days, daysGiven: daysGiven, text: String(text || '') };
 }
 
 function parseJsonArray(raw) {
@@ -228,6 +232,187 @@ function parseJsonArray(raw) {
   } catch (error) {
     return null;
   }
+}
+
+// ---------- الجدول التفاعلي: بنود المستخدم بتتكتب بالحرف ----------
+
+const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+
+function toWesternDigits(value) {
+  return String(value || '').replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)));
+}
+
+const DAY_LABELS = [
+  [/أول|اول/, 'الأول'],
+  [/تاني|ثاني/, 'الثاني'],
+  [/تالت|ثالث/, 'الثالث'],
+  [/رابع/, 'الرابع'],
+  [/خامس/, 'الخامس'],
+  [/سادس/, 'السادس'],
+  [/سابع/, 'السابع'],
+  [/ثامن/, 'الثامن'],
+  [/تاسع/, 'التاسع'],
+  [/عاشر/, 'العاشر'],
+];
+const WEEKDAYS = ['السبت', 'الأحد', 'الاتنين', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+
+function dayLabelOf(chunk) {
+  for (let i = 0; i < DAY_LABELS.length; i++) {
+    if (DAY_LABELS[i][0].test(chunk)) return { label: 'اليوم ' + DAY_LABELS[i][1], pattern: DAY_LABELS[i][0] };
+  }
+  for (let i = 0; i < WEEKDAYS.length; i++) {
+    if (chunk.indexOf(WEEKDAYS[i]) > -1) return { label: WEEKDAYS[i], pattern: new RegExp(WEEKDAYS[i]) };
+  }
+  return null;
+}
+
+// بيقرا الصفوف اللي المستخدم كتبها بنفسه ويرجّعها بكلماته من غير أي تغيير.
+function parseExplicitRows(rawText, kind) {
+  let text = String(rawText || '').replace(/\r/g, ' ').trim();
+  if (!text) return null;
+  const colon = text.indexOf(':');
+  if (colon > 0 && /(جدول|خطة|خطه|روتين|شرايط|شريط|بار|تقدم|مهام)/.test(text.slice(0, colon))) {
+    text = text.slice(colon + 1).trim();
+  }
+  let chunks = text
+    .split(/[\n،,؛;]+|(?:\s+-\s+)/)
+    .map((part) => String(part || '').replace(/^[\s\-•*·]+/, '').replace(/[\s.]+$/, '').trim())
+    .filter((part) => part.length >= 2 && !/^(و?بعدين|و|ثم)$/.test(part));
+  if (chunks.length < 2) return null;
+
+  if (kind === 'bars') {
+    const bars = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const west = toWesternDigits(chunks[i]);
+      const match = west.match(/\d{1,3}(?:\.\d+)?/);
+      if (!match) {
+        if (!/(ساعة|ساعه|ساعات|ساعتين)/.test(west)) return null;
+        bars.push({
+          name: west.replace(/(ساعة|ساعه|ساعات|ساعتين)/g, ' ').replace(/\s+/g, ' ').trim() || 'بند ' + (i + 1),
+          value: /ساعتين/.test(west) ? 2 : 1,
+          max: 0,
+        });
+        continue;
+      }
+      const name = west
+        .replace(match[0], ' ')
+        .replace(/\d+/g, ' ')
+        .replace(/(ساعات|ساعة|ساعه|دقايق|دقيقه|دقيقة)/g, ' ')
+        .replace(/^(يوم|أيام)\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      bars.push({ name: name || 'بند ' + (i + 1), value: Number(match[0]), max: 0 });
+    }
+    const top = Math.max.apply(null, bars.map((item) => item.value).concat([1]));
+    bars.forEach((item) => { item.max = top; });
+    return { kind: 'bars', items: bars };
+  }
+
+  const items = chunks.map((chunk, index) => {
+    const found = dayLabelOf(chunk);
+    let task = chunk;
+    if (found) {
+      task = chunk
+        .replace(found.pattern, ' ')
+        .replace(/يوم/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    const fallbackDay = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر'][index];
+    return { day: found ? found.label : 'اليوم ' + (fallbackDay || index + 1), task: task || chunk, done: false };
+  });
+  return { kind: 'checklist', items: items };
+}
+
+const PROGRESS_EDIT_WORDS = /(عدّل|عدل|تعديل|غيّر|غير|زوّد|زود|ضيف|أضف|اضف|شيل|اشيل|امسح|احذف|خلّي|خلي|بدّل|بدل|رجع)/;
+const PROGRESS_EDIT_TARGETS = /(جدول|شرايط|شريط|بار|تقدم|بند|بنود|صف|صفوف|مهمة|مهمه|يوم|أيام)/;
+
+function isProgressEdit(text) {
+  const t = reminders.normalize(text);
+  if (!t) return false;
+  if (PROGRESS_EDIT_TARGETS.test(t) === false) return false;
+  if (!PROGRESS_EDIT_WORDS.test(t)) return false;
+  // «اعمل جدول» مش تعديل، ده جدول جديد.
+  if (/^(اعمل|اعملي|جهز|جهزلي|عايز جدول|عاوز جدول)/.test(t.trim())) return false;
+  return true;
+}
+
+function progressAsk(intent) {
+  if (intent.kind === 'bars') {
+    return 'تمام، الشرايط لإيه بالظبط؟ اكتب لي البنود والوقت لكل بند وأنا أجهزها.';
+  }
+  if (intent.daysGiven) {
+    const daysLabel = intent.days > 2 ? intent.days + ' أيام' : intent.days + ' يوم';
+    return 'تمام، ' + daysLabel + '. إيه الصفوف أو المهام اللي عايزها في الجدول؟';
+  }
+  return 'الجدول لمدة قد إيه، وإيه الصفوف اللي عايزها؟';
+}
+
+let progressReplyTick = 0;
+
+function progressReplyFor(kind, table, edited) {
+  const items = Array.isArray(table.items) ? table.items : [];
+  const count = items.length;
+  const first = items[0] || {};
+  const label = kind === 'bars' ? 'الشرايط' : 'الجدول';
+  const options = edited
+    ? [
+        'ظبطت ' + label + ' زي ما قلت: بقى ' + count + ' بنود.',
+        'عدّلت ' + label + '، وبقى ' + count + ' بند. شوف لو تمام كده.',
+        'ال' + label + ' اتعدّل (' + count + ' بند). أي تعديل تاني قولي.',
+      ]
+    : [
+        'كتبت ' + label + ' ببنودك زي ما هي (' + count + ' بنود)، أولها «' + (first.task || first.name || '') + '». علّم على اللي خلصته.',
+        'جهزت ' + label + ' بنفس الصفوف اللي كتبتها (' + count + '). دوس على الدايرة لما تخلص بند.',
+        'تمام، ' + label + ' جاهز (' + count + ' بند). التقدم بيتحفظ لوحده حتى لو قفلت الصفحة.',
+      ];
+  progressReplyTick = (progressReplyTick + 1) % options.length;
+  return options[progressReplyTick];
+}
+
+function mergeExplicitItems(existing, fresh) {
+  const old = Array.isArray(existing) ? existing : [];
+  return fresh.map((item, index) => {
+    const match = old.find((prev) => String(prev.task || '').trim() === String(item.task || '').trim());
+    if (match) return { day: item.day, task: item.task, done: !!match.done };
+    if (old[index] && String(old[index].day || '') === String(item.day || '')) {
+      return { day: item.day, task: item.task, done: !!old[index].done };
+    }
+    return item;
+  });
+}
+
+async function editProgressItems(table, instruction) {
+  const current = Array.isArray(table.items) ? table.items : [];
+  const shape = table.kind === 'bars'
+    ? 'كل عنصر: {"name":"اسم البند","value":رقم,"max":رقم}'
+    : 'كل عنصر: {"day":"اليوم","task":"المهمة","done":true أو false}';
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: [
+          {
+            role: 'user',
+            content:
+              'الجدول الحالي:\n' +
+              JSON.stringify(current) +
+              '\n\nطلب التعديل: ' +
+              String(instruction || '') +
+              '\n\nرجّع الجدول بعد التعديل بس، مصفوفة JSON بنفس الشكل. ' +
+              shape +
+              ' سيب البنود اللي مش مطلوب تغييرها زي ما هي، وحافظ على done.',
+          },
+        ],
+        attachments: [],
+        system: 'انت بتعدّل جدول موجود. رد بمصفوفة JSON بس، من غير أي كلام تاني.',
+      }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  return parseJsonArray(outcome && outcome.result);
 }
 
 async function buildProgress(intent) {
@@ -1254,28 +1439,91 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ done: true, reply: reply, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
-  const progressReq = progressIntent(lastUserText);
-  if (progressReq && !attachments.length) {
-    send({ status: 'بجهز الجدول…' });
-    const items = await buildProgress(progressReq);
-    if (items && items.length) {
-      const table = {
-        id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        conversationId: String((req.body && req.body.conversationId) || '').trim() || null,
-        kind: progressReq.kind,
-        title: progressReq.kind === 'bars' ? 'توزيع الوقت' : 'جدول المهام',
-        items: items,
+  // الجدول التفاعلي: بنود المستخدم بتتكتب بالحرف، والناقص بنسأل عليه سؤال واحد.
+  const progressConvId = String((req.body && req.body.conversationId) || '').trim() || null;
+  const pendingKey = store.ownerOf(req) + '|' + (progressConvId || '');
+  const pendingProgress = progressPending.get(pendingKey);
+  const pendingAlive = pendingProgress && Date.now() - pendingProgress.at < 10 * 60 * 1000;
+  if (pendingProgress && !pendingAlive) progressPending.delete(pendingKey);
+
+  let progressReq = progressIntent(lastUserText);
+  let progressFromPending = false;
+  if (!progressReq && pendingAlive) {
+    const pendingSpec = parseExplicitRows(lastUserText, pendingProgress.kind);
+    if (pendingSpec) {
+      progressReq = {
+        kind: pendingProgress.kind,
+        days: pendingProgress.days || 7,
+        daysGiven: pendingProgress.daysGiven || false,
+        text: lastUserText,
       };
-      await store.saveProgress(store.ownerOf(req), table).catch(() => {});
+      progressFromPending = true;
+    }
+  }
+
+  if (progressReq && !attachments.length) {
+    const explicit = parseExplicitRows(lastUserText, progressReq.kind);
+    const editing = !progressFromPending && isProgressEdit(lastUserText);
+    let lastTable = null;
+    if (editing && store.enabled()) {
+      const saved = await store.listProgress(store.ownerOf(req), progressConvId).catch(() => []);
+      lastTable = saved && saved.length ? saved[saved.length - 1] : null;
+    }
+
+    // المواصفات ناقصة: سؤال واحد قصير، ومنخترعش صفوف من عندنا.
+    if (!explicit && !(editing && lastTable)) {
+      progressPending.set(pendingKey, {
+        at: Date.now(),
+        kind: progressReq.kind,
+        days: progressReq.days,
+        daysGiven: progressReq.daysGiven,
+      });
+      return finish({ done: true, reply: progressAsk(progressReq), provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    progressPending.delete(pendingKey);
+
+    // تعديل جدول موجود: بنعدّل نفسه مش بنعمل واحد جديد.
+    if (editing && lastTable) {
+      send({ status: 'بعدّل الجدول…' });
+      const editedItems = explicit && explicit.items.length
+        ? mergeExplicitItems(lastTable.items, explicit.items)
+        : await editProgressItems(lastTable, lastUserText);
+      if (!editedItems || !editedItems.length) {
+        return finish({ error: 'مقدرتش أعدّل الجدول. اكتب لي البنود الجديدة بالظبط وأنا أظبطه.' });
+      }
+      await store.updateProgressItems(store.ownerOf(req), lastTable.id, editedItems).catch(() => {});
+      const updated = {
+        id: lastTable.id,
+        conversationId: lastTable.conversationId || progressConvId,
+        kind: lastTable.kind || progressReq.kind,
+        title: lastTable.title || (progressReq.kind === 'bars' ? 'توزيع الوقت' : 'جدول المهام'),
+        items: editedItems,
+      };
       return finish({
         done: true,
-        reply: progressReq.kind === 'bars' ? 'جاهز، دي شرايط التقدم.' : 'جاهز، ده الجدول. علّم على اللي خلصته.',
+        reply: progressReplyFor(updated.kind, updated, true),
         provider: 'ميكي',
         provider_name: 'ميكي',
-        progress: table,
+        progress: updated,
       });
     }
-    return finish({ error: 'مقدرتش أجهز الجدول دلوقتي، جرّب تاني.' });
+
+    send({ status: 'بجهز الجدول…' });
+    const table = {
+      id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: explicit.kind || progressReq.kind,
+      title: (explicit.kind || progressReq.kind) === 'bars' ? 'توزيع الوقت' : 'جدول المهام',
+      items: explicit.items,
+    };
+    await store.saveProgress(store.ownerOf(req), table).catch(() => {});
+    return finish({
+      done: true,
+      reply: progressReplyFor(table.kind, table, false),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      progress: table,
+    });
   }
 
   const reminderIntent = reminders.parseRequest(lastUserText, {
