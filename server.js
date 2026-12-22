@@ -30,14 +30,10 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '30mb' }));
 
-// ممنوع أي نداء أو لقب: بنشيله من الرد قبل ما يوصل للمستخدم، مهما كان الموديل كتبه.
-const VOCATIVE = /(?:^|[\s،,.!؟\n])(?:يا\s+(?:غالي|غالية|غاليه|سيدي|سيدنا|باشا|صديقي|صديقى|فندم|كبير|نجم|حبيبي|حبيبى|اخويا|أخويا|صاحبي|صاحبى|معلم|كابتن|أستاذ|استاذ|حضرتك|عزيزي|عزيزى|عمرو))[\s،,.!؟]*/g;
+// الاسم مسموح دلوقتي: مفيش شيل للألقاب. بننضّف بس المسارات والروابط الوهمية.
 function sanitizeReply(text) {
   if (typeof text !== 'string' || !text) return text;
-  let out = text.replace(VOCATIVE, (match, offset) => {
-    const atStart = match.search(/[\s،,.!؟\n]/) === 0;
-    return atStart && offset === 0 ? '' : match.startsWith(' ') ? ' ' : '';
-  });
+  let out = text;
   out = out.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
   out = out.replace(/\s+([،,.!؟])/g, '$1').replace(/([،,])\s*([،,.!؟])/g, '$2');
   out = out.replace(/[ \t]+$/gm, '').replace(/[،,][ \t]*$/gm, '');
@@ -918,39 +914,10 @@ app.get('/api/countries', (_req, res) => {
 // وضع التسجيل: هل فيه بريد مربوط ولا لأ؟ الواجهة بتقرأ ده عشان تعرف
 // تعرض خطوة كود ولا تسجّل على طول.
 app.get('/api/signup-mode', (_req, res) => {
-  res.json({ verification: (process.env.BREVO_API_KEY || process.env.RESEND_API_KEY) ? 'email' : 'none' });
+  res.json({ verification: process.env.RESEND_API_KEY ? 'email' : 'none' });
 });
 
-async function sendViaBrevo(email, code) {
-  const key = process.env.BREVO_API_KEY;
-  const from = process.env.MAIL_FROM || 'c6056517@gmail.com';
-  const fromName = process.env.MAIL_FROM_NAME || 'ميكي';
-  const html = '<div dir="rtl" style="font-family:system-ui,Tahoma,Arial,sans-serif;text-align:right">'
-    + '<p style="font-size:16px;margin:0 0 12px">أهلاً بيك في ميكي.</p>'
-    + '<p style="font-size:15px;margin:0 0 8px">كود التسجيل بتاعك:</p>'
-    + '<p style="font-size:32px;font-weight:700;letter-spacing:6px;direction:ltr;text-align:center;margin:0 0 16px">' + code + '</p>'
-    + '<p style="font-size:13px;color:#666;margin:0">الكود صالح ١٠ دقايق. لو مش انت اللي طلبت التسجيل، تجاهل الرسالة دي.</p>'
-    + '</div>';
-  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: from, name: fromName },
-      to: [{ email }],
-      subject: 'كود التسجيل في ميكي: ' + code,
-      htmlContent: html,
-      textContent: 'كود التسجيل بتاعك: ' + code + '\nصالح ١٠ دقايق.\nلو مش انت اللي طلبت التسجيل، تجاهل الرسالة دي.',
-    }),
-  });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    console.error('brevo send failed', response.status, String(detail).slice(0, 300));
-  }
-  return response.ok;
-}
-
 async function sendSignupEmail(email, code) {
-  if (process.env.BREVO_API_KEY) return sendViaBrevo(email, code);
   const key = process.env.RESEND_API_KEY;
   if (!key) return false;
   const from = process.env.RESEND_FROM || 'ميكي <onboarding@resend.dev>';
@@ -974,7 +941,7 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw new ApiError(400, 'اكتب إيميل صحيح.');
   if (phone.replace(/\D/g, '').length < 8) throw new ApiError(400, 'اكتب رقم تليفون صحيح.');
   if (!COUNTRIES.some((item) => item.code === country)) throw new ApiError(400, 'اختار البلد من القايمة.');
-  const mailer = Boolean(process.env.BREVO_API_KEY || process.env.RESEND_API_KEY);
+  const mailer = Boolean(process.env.RESEND_API_KEY);
   // مفيش بريد مربوط: بنعمل الحساب على طول، ومن غير أي كود على الشاشة
   // ومن غير ما نقول إن الإيميل اتأكد.
   if (!mailer) {
@@ -1001,15 +968,8 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
   if (!saved) throw new ApiError(503, 'التسجيل مش جاهز دلوقتي، جرّب تاني.');
   // الكود بيتبعت على الإيميل بس. مش بيظهر على الشاشة أبدًا.
   const sentOk = await sendSignupEmail(email, code).catch(() => false);
-  // لو الإرسال فشل لأي سبب، الكود يظهر على الشاشة عشان المستخدم مايتعلقش.
-  res.json({
-    ok: true,
-    sent: sentOk,
-    verification: 'email',
-    expiresIn: 600,
-    code: sentOk ? undefined : code,
-    mailFallback: !sentOk,
-  });
+  if (!sentOk) throw new ApiError(502, 'مقدرتش أبعت الكود على الإيميل، جرّب تاني.');
+  res.json({ ok: true, sent: true, verification: 'email', expiresIn: 600 });
 }));
 
 app.post('/api/verify', asyncRoute(async (req, res) => {
