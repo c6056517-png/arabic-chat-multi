@@ -22,12 +22,21 @@ const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers'
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback } = require('./lib/pipeline');
 const reminders = require('./lib/reminders');
+const store = require('./lib/store');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '30mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// بنربط كل طلب بصاحبه (لو داخل بحساب)، وبنجهّز قاعدة البيانات مرة واحدة.
+app.use((req, _res, next) => {
+  req.mikiUser = currentUser(req);
+  next();
+});
+
+store.init().catch((error) => console.warn('قاعدة البيانات مش جاهزة:', error.message));
 
 const registry = buildRegistry(process.env);
 let edgeTtsReady = false;
@@ -465,6 +474,18 @@ app.get('/api/search', asyncRoute(async (req, res) => {
   res.json({ query: query, results: results });
 }));
 
+app.get('/api/history', asyncRoute(async (req, res) => {
+  const owner = store.ownerOf(req);
+  if (!store.enabled()) return res.json({ enabled: false, messages: [] });
+  const messages = await store.recentMessages(owner, 60);
+  res.json({ enabled: true, owner: owner, messages: messages });
+}));
+
+app.post('/api/history/clear', asyncRoute(async (req, res) => {
+  if (store.enabled()) await store.clearMessages(store.ownerOf(req));
+  res.json({ ok: true });
+}));
+
 app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
@@ -873,6 +894,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     send({ delta: piece });
     await new Promise((resolve) => setTimeout(resolve, 18));
   }
+  store
+    .addMessage(store.ownerOf(req), 'user', lastUserText)
+    .then(() => store.addMessage(store.ownerOf(req), 'assistant', full))
+    .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
+
   finish({
     done: true,
     reply: full,
