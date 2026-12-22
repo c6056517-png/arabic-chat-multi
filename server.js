@@ -914,44 +914,10 @@ app.get('/api/countries', (_req, res) => {
 // وضع التسجيل: هل فيه بريد مربوط ولا لأ؟ الواجهة بتقرأ ده عشان تعرف
 // تعرض خطوة كود ولا تسجّل على طول.
 app.get('/api/signup-mode', (_req, res) => {
-  res.json({ verification: (process.env.MAIL_WEBHOOK_URL || process.env.RESEND_API_KEY) ? 'email' : 'none' });
+  res.json({ verification: process.env.RESEND_API_KEY ? 'email' : 'none' });
 });
 
-function signupEmailHtml(code) {
-  return '<div dir="rtl" style="font-family:system-ui,Tahoma,Arial,sans-serif;text-align:right">'
-    + '<p style="font-size:16px;margin:0 0 12px">أهلاً بيك في ميكي.</p>'
-    + '<p style="font-size:15px;margin:0 0 8px">كود التسجيل بتاعك:</p>'
-    + '<p style="font-size:32px;font-weight:700;letter-spacing:6px;direction:ltr;text-align:center;margin:0 0 16px">' + code + '</p>'
-    + '<p style="font-size:13px;color:#666;margin:0">الكود صالح ١٠ دقايق. لو مش انت اللي طلبت التسجيل، تجاهل الرسالة دي.</p>'
-    + '</div>';
-}
-
-// الإرسال من جيميل عمرو عن طريق Apps Script (HTTPS، من غير SMTP).
-async function sendViaAppsScript(email, code) {
-  const url = process.env.MAIL_WEBHOOK_URL;
-  if (!url) return false;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    redirect: 'follow',
-    body: JSON.stringify({
-      secret: process.env.MAIL_SECRET || '',
-      to: email,
-      subject: 'كود التسجيل في ميكي: ' + code,
-      text: 'كود التسجيل بتاعك: ' + code + '\nصالح ١٠ دقايق.\nلو مش انت اللي طلبت التسجيل، تجاهل الرسالة دي.',
-      html: signupEmailHtml(code),
-    }),
-  });
-  const body = await response.text().catch(() => '');
-  if (!response.ok || !/^ok$/i.test(String(body).trim())) {
-    console.error('apps script mail failed', response.status, String(body).slice(0, 200));
-    return false;
-  }
-  return true;
-}
-
 async function sendSignupEmail(email, code) {
-  if (process.env.MAIL_WEBHOOK_URL) return sendViaAppsScript(email, code);
   const key = process.env.RESEND_API_KEY;
   if (!key) return false;
   const from = process.env.RESEND_FROM || 'ميكي <onboarding@resend.dev>';
@@ -975,7 +941,7 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw new ApiError(400, 'اكتب إيميل صحيح.');
   if (phone.replace(/\D/g, '').length < 8) throw new ApiError(400, 'اكتب رقم تليفون صحيح.');
   if (!COUNTRIES.some((item) => item.code === country)) throw new ApiError(400, 'اختار البلد من القايمة.');
-  const mailer = Boolean(process.env.MAIL_WEBHOOK_URL || process.env.RESEND_API_KEY);
+  const mailer = Boolean(process.env.RESEND_API_KEY);
   // مفيش بريد مربوط: بنعمل الحساب على طول، ومن غير أي كود على الشاشة
   // ومن غير ما نقول إن الإيميل اتأكد.
   if (!mailer) {
@@ -1002,15 +968,8 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
   if (!saved) throw new ApiError(503, 'التسجيل مش جاهز دلوقتي، جرّب تاني.');
   // الكود بيتبعت على الإيميل بس. مش بيظهر على الشاشة أبدًا.
   const sentOk = await sendSignupEmail(email, code).catch(() => false);
-  // لو الإرسال فشل لأي سبب، الكود يظهر على الشاشة كخط أخير عشان المستخدم مايتعلقش.
-  res.json({
-    ok: true,
-    sent: sentOk,
-    verification: 'email',
-    expiresIn: 600,
-    code: sentOk ? undefined : code,
-    mailFallback: !sentOk,
-  });
+  if (!sentOk) throw new ApiError(502, 'مقدرتش أبعت الكود على الإيميل، جرّب تاني.');
+  res.json({ ok: true, sent: true, verification: 'email', expiresIn: 600 });
 }));
 
 app.post('/api/verify', asyncRoute(async (req, res) => {
@@ -1071,6 +1030,7 @@ app.get('/api/me', asyncRoute(async (req, res) => {
       phone: profile.phone,
       country: profile.country,
       dialect: country.dialect,
+      userName: safeName(profile.display_name),
     },
   });
 }));
@@ -1544,9 +1504,25 @@ function crisisReply(text, countryCode) {
 function safeName(value) {
   const name = String(value || '').trim();
   if (!name || name.length > 20) return '';
-  const bad = ['ايه', 'إيه', 'ايش', 'إيش', 'مين', 'شنو', 'ليه', 'ازاي', 'فين', 'امتى', 'كام', 'هل', 'ميكي', 'مساعد'];
+  const bad = ['ايه', 'إيه', 'اي', 'أي', 'ايش', 'إيش', 'مين', 'شنو', 'ليه', 'ازاي', 'فين', 'امتى', 'كام', 'هل', 'ميكي', 'مساعد', 'باسمي', 'بسمي'];
   if (bad.includes(name)) return '';
   return name;
+}
+
+// سؤال عن اسمه مش تسمية.
+function asksAboutUserName(text) {
+  const t = reminders.normalize(text);
+  const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(?:انا\s+)?اسمي\s+(?:ايه|اي|إيه|ايش|إيش|مين|شنو)$/.test(bare)) return true;
+  if (/^(?:انت\s+)?(?:تعرف|فاكر|عرفت|متذكر)\s+(?:اسمي|أسمي|اسامي)\s*$/.test(bare)) return true;
+  if (/^(?:ايه|اي|إيه)\s+اسمي$/.test(bare)) return true;
+  return false;
+}
+
+function isGreeting(text) {
+  const t = reminders.normalize(text);
+  const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:اهلا|أهلا|هاي|هلا|السلام عليكم|سلام عليكم|صباح الخير|مساء الخير|ازيك|ازيك يا|هاي يا|hello|hi)$/.test(bare);
 }
 
 // اسم المستخدم من كلامه: «اسمي X»، «ناديني X»، «أنا X».
@@ -1555,7 +1531,7 @@ function userRenameRequest(text) {
   const m = t.match(/(?:^|\s)(?:اسمي|انا\s+اسمي|ناديني|نادوني|قوليلي)\s+([\u0600-\u06FF]{2,15})/);
   if (!m || !m[1]) return '';
   const name = m[1].replace(/[.،!؟]/g, '').trim();
-  const bad = ['ايه', 'إيه', 'ايش', 'مين', 'باسمي', 'بأسمي', 'بسمي', 'مش', 'كده'];
+  const bad = ['ايه', 'إيه', 'اي', 'أي', 'ايش', 'إيش', 'مين', 'شنو', 'باسمي', 'بأسمي', 'بسمي', 'مش', 'كده', 'لسه'];
   if (!name || bad.includes(name)) return '';
   if (/[؟?]/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 2))) return '';
   return name;
@@ -1757,6 +1733,16 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       openVoicePanel: true,
     });
   }
+  // ترحيب: رد قصير جدًا، من غير تعداد قدرات.
+  if (isGreeting(lastUserText)) {
+    return finish({
+      done: true,
+      reply: knownUserName ? ('أهلاً يا ' + knownUserName + '! اسأل براحتك.') : 'أهلاً! أنادي عليك إيه؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
       done: true,
@@ -2377,9 +2363,30 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // اسم المستخدم الحالي: من المتصفح أو من الداتا بيز (يفضل بعد الريفريش).
+  let knownUserName = safeName(userPrefs && userPrefs.userName);
+  if (!knownUserName && req.mikiUser && req.mikiUser.sub) {
+    const prof = await store.getUser(req.mikiUser.sub).catch(() => null);
+    knownUserName = safeName(prof && prof.display_name);
+  }
+  if (knownUserName) userPrefs.userName = knownUserName;
+
+  // سؤال عن الاسم: «اسمي ايه؟» و«تعرف اسمي؟» و«فاكر اسمي؟» — رد مش تسمية.
+  if (asksAboutUserName(lastUserText)) {
+    return finish({
+      done: true,
+      reply: knownUserName ? ('اسمك ' + knownUserName + '.') : 'متعرفش اسمك لسه. أنادي عليك إيه؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // اسم المستخدم: «اسمي عمرو» أو «ناديني عمرو».
   const userWantedName = userRenameRequest(lastUserText);
   if (userWantedName) {
+    if (req.mikiUser && req.mikiUser.sub) {
+      await store.setUserName(req.mikiUser.sub, userWantedName).catch(() => {});
+    }
     return finish({
       done: true,
       reply: 'تمام يا ' + userWantedName + '.',
