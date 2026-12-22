@@ -1032,8 +1032,12 @@
   function renderVoices() {
     if (!voicesData || !voiceListEl) return;
     voiceListEl.innerHTML = '';
+    var chosenLabel = '';
+    (voicesData.voices || []).forEach(function (voice) {
+      if (voice.id === chosenVoice) chosenLabel = voice.label;
+    });
     voiceHintEl.textContent = voicesData.ttsAvailable
-      ? (chosenVoice ? 'صوتك الرسمي: ' + chosenVoice + ' — دوس 🔊 تسمع أي صوت قبل ما تختار.' : '')
+      ? (chosenVoice ? 'صوتك الرسمي: ' + (chosenLabel || 'الصوت اللي اخترته') + ' — دوس 🔊 تسمع أي صوت قبل ما تختار.' : 'دوس 🔊 تسمع أي صوت قبل ما تختار.')
       : 'الصوت مقفول دلوقتي.';
     (voicesData.voices || []).forEach(function (voice) {
       var wrap = el('span', 'vwrap');
@@ -1045,7 +1049,7 @@
         chosenVoice = voice.id;
         localStorage.setItem('miki_voice', chosenVoice);
         renderVoices();
-        toast('تمام، ' + voice.id + ' بقى صوتك الرسمي.');
+        toast('تمام، ' + voice.label + ' بقى صوتك الرسمي.');
       });
       wrap.appendChild(btn);
       var pick = el('button', 'vitem' + (voice.id === chosenVoice ? ' on' : ''), 'اختار');
