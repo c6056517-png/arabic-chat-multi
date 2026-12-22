@@ -236,6 +236,12 @@
   .vitem.on { background: #2563eb; border-color: #2563eb; }
   .vitem:disabled { opacity: .45; cursor: not-allowed; }
   .vwrap { display: inline-flex; align-items: center; gap: 4px; }
+  .quote { border-right: 3px solid var(--me); background: rgba(255,255,255,.06); border-radius: 8px; padding: 5px 8px; margin-bottom: 6px; font-size: 12.5px; opacity: .85; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .row.flash .bubble { box-shadow: 0 0 0 2px var(--me); }
+  .quote b { display: block; font-weight: 600; font-size: 11.5px; opacity: .8; margin-bottom: 2px; }
+  #replyBar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin: 0 8px 6px; border-right: 3px solid var(--me); background: rgba(255,255,255,.07); border-radius: 10px; font-size: 12.5px; }
+  #replyBar .rtext { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+  #replyBar button { background: transparent; border: 0; color: inherit; font-size: 16px; cursor: pointer; }
   .vsample { font-size: 12px; padding: 5px 8px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
   .vsample:disabled { opacity: .4; cursor: not-allowed; }
   .notice { font-size: 12px; opacity: .7; margin-top: 10px; }
@@ -438,6 +444,7 @@
     <button class="tool" id="attach" type="button" aria-label="ارفع صورة أو PDF" title="صورة أو PDF">📎</button>
     <textarea id="input" rows="1" placeholder="اسأل عن أي شيء" autocomplete="off"></textarea>
     <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
+    <div id="replyBar" hidden><b>رد على</b><span class="rtext"></span><button type="button" id="replyCancel" aria-label="إلغاء الرد">×</button></div>
     <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
   </form>
 
@@ -718,6 +725,13 @@
     selectBubble(bubble);
     openLongMenu(x, y, [
       {
+        label: '↩ رد',
+        run: function () {
+          try { window.getSelection().removeAllRanges(); } catch (error) { /* خلاص */ }
+          startReply(bubble);
+        }
+      },
+      {
         label: '📋 نسخ',
         run: function () {
           var selection = window.getSelection ? window.getSelection().toString() : '';
@@ -735,6 +749,32 @@
       }
     ]);
   }
+
+  var replyTo = null;
+
+  function startReply(bubble) {
+    var row = bubble.closest('.row');
+    var mid = row && row.dataset ? row.dataset.mid : '';
+    var role = row && row.classList.contains('me') ? 'user' : 'assistant';
+    var text = (bubble.innerText || bubble.textContent || '').trim();
+    if (!mid || !text) return;
+    replyTo = { id: mid, text: text.slice(0, 160), role: role };
+    var bar = document.getElementById('replyBar');
+    if (bar) {
+      bar.querySelector('.rtext').textContent = text.slice(0, 90);
+      bar.hidden = false;
+    }
+    input.focus();
+  }
+
+  function clearReply() {
+    replyTo = null;
+    var bar = document.getElementById('replyBar');
+    if (bar) bar.hidden = true;
+  }
+
+  var replyCancelBtn = document.getElementById('replyCancel');
+  if (replyCancelBtn) replyCancelBtn.addEventListener('click', clearReply);
 
   var pressTimer = null;
   var pressStart = null;
@@ -792,10 +832,28 @@
     return hour12 + ':' + String(date.getMinutes()).padStart(2, '0') + ' ' + suffix;
   }
 
+  var msgSeq = 0;
+
   function addBubble(role, text, opts) {
     var options = opts || {};
     var row = el('div', 'row ' + (role === 'user' ? 'me' : 'bot') + (options.error ? ' error' : ''));
+    var mid = options.mid || ('m' + (++msgSeq) + '-' + Date.now().toString(36));
+    row.dataset.mid = mid;
     var bubble = el('div', 'bubble');
+    if (options.quote) {
+      var q = el('div', 'quote');
+      q.appendChild(el('b', null, options.quote.role === 'user' ? 'انت' : 'ميكي'));
+      q.appendChild(document.createTextNode(String(options.quote.text || '').slice(0, 160)));
+      q.addEventListener('click', function () {
+        var target = log.querySelector('[data-mid="' + options.quote.id + '"]');
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.add('flash');
+          setTimeout(function () { target.classList.remove('flash'); }, 1200);
+        }
+      });
+      bubble.appendChild(q);
+    }
     if (options.image) {
       bubble.appendChild(el('div', null, text));
       var img = el('img');
@@ -905,7 +963,9 @@
         provider: (item.provider === 'ميكي' || item.provider === 'تذكير') ? item.provider : undefined,
         image: item.image,
         files: item.files,
-        at: item.at
+        at: item.at,
+        mid: item.mid,
+        quote: item.quote
       });
     });
     renderProgressCards();
@@ -1562,7 +1622,13 @@
       settings: Object.assign({}, settings, { voice: chosenVoice || '', userName: settings.userName || '', name: settings.name || '' }),
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
-      messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
+      messages: history.map(function (entry) {
+        var content = entry.content;
+        if (entry.quote && entry.role === 'user') {
+          content = '(ردًا على رسالة سابقة: ' + String(entry.quote.text).slice(0, 200) + ')\n' + content;
+        }
+        return { role: entry.role, content: content };
+      }).slice(-20),
       attachments: item.files.map(function (file) {
         return { name: file.name, mimeType: file.mimeType, data: file.data };
       })
@@ -1734,8 +1800,17 @@
     var fileNames = files.map(function (file) { return file.name; });
 
     if (log.querySelector('.empty')) log.innerHTML = '';
-    lastUserRow = addBubble('user', message, { files: fileNames });
-    history.push({ role: 'user', content: message, files: fileNames.length ? fileNames : undefined, at: Date.now() });
+    var quote = replyTo ? { id: replyTo.id, text: replyTo.text, role: replyTo.role } : null;
+    lastUserRow = addBubble('user', message, { files: fileNames, quote: quote });
+    history.push({
+      role: 'user',
+      content: message,
+      files: fileNames.length ? fileNames : undefined,
+      at: Date.now(),
+      mid: lastUserRow.dataset ? lastUserRow.dataset.mid : undefined,
+      quote: quote || undefined
+    });
+    clearReply();
     save();
 
     input.value = '';
@@ -1743,7 +1818,7 @@
     renderFiles();
     autoGrow();
 
-    queue.push({ message: message, files: files });
+    queue.push({ message: message, files: files, quote: quote });
     drain();
   }
 
