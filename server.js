@@ -1392,7 +1392,6 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: web.reply, sources: web.sources, provider: 'web', provider_name: 'ميكي' });
   }
 
-  const userPrefs = (req.body && req.body.settings) || {};
   const outcome = await runWithFallback({
     registry,
     capability: 'chat',
@@ -1497,6 +1496,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'الطلب خد وقت أطول من المسموح، جرّب تاني.' });
   }
   const lastUserText = usable[usable.length - 1].content;
+  // إعدادات المستخدم (المظهر/الأسلوب/الصوت) بتيجي مع كل رسالة.
+  const userPrefs = (req.body && req.body.settings) || {};
 
   const quota = await checkAndCount(store.ownerOf(req), 'messages').catch(() => ({ allowed: true }));
   if (!quota.allowed) {
@@ -1871,9 +1872,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }).catch((error) => ({ error }));
 
   if (outcome.error) {
+    const failedAttempts = (outcome.error && outcome.error.extra && outcome.error.extra.attempts) || [];
+    // بنسجل الأكواد الحقيقية في اللوج عشان نعرف سبب الفشل بالأرقام.
+    console.warn('فشل الرد:', JSON.stringify(failedAttempts));
     return finish({
-      error: (outcome.error && outcome.error.message) || 'حصلت مشكلة ومقدرتش أجيب الرد.',
-      attempts: (outcome.error && outcome.error.extra && outcome.error.extra.attempts) || [],
+      error: 'الخدمة مردّتش في الوقت المسموح، جرّب تاني',
+      attempts: failedAttempts,
     });
   }
 
@@ -1919,7 +1923,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // الرد بيتبعت للصفحة على أجزاء صغيرة عشان يظهر وهو بيتكتب.
-  const full = String(split.reply || '');
+  let full = String(split.reply || '');
   const pieces = full.match(/\S+\s*/g) || [full];
   for (const piece of pieces) {
     if (closed) break;
@@ -1942,11 +1946,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // لو المستخدم طلب صوت: الملف بيتولد الأول، والرد بيتعدّل لو فشل.
   let audioPayload = null;
-  if (wantsVoiceReplyText(lastUserText) || userPrefs.autoVoice === 'on') {
-    audioPayload = await speakReply(full);
-    if (!audioPayload) {
-      full = 'مقدرتش أعمل التسجيل دلوقتي، جرّب تاني.';
+  try {
+    if (wantsVoiceReplyText(lastUserText) || (userPrefs && userPrefs.autoVoice === 'on')) {
+      audioPayload = await speakReply(full);
+      if (!audioPayload) full = 'مقدرتش أعمل التسجيل دلوقتي، جرّب تاني.';
     }
+  } catch (error) {
+    console.warn('الصوت فشل:', error.message);
   }
 
   finish({
