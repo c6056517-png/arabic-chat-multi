@@ -1342,7 +1342,7 @@
         await new Promise(function (r) { setTimeout(r, 1200 * (attempt + 1)); });
       }
     }
-    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'الخدمة مردّتش في الوقت المسموح، جرّب تاني');
+    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'تعذّر إكمال الطلب، جرّب تاني');
     if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
@@ -1406,7 +1406,7 @@
           return;
         }
         if (node && node.row.isConnected) node.row.remove();
-        addBubble('assistant', (data && data.error) || 'الخدمة مردّتش في الوقت المسموح، جرّب تاني.', { error: true });
+        addBubble('assistant', (data && data.error) || 'تعذّر إكمال الطلب، جرّب تاني', { error: true });
         return;
       }
 
