@@ -147,10 +147,10 @@ async function speakReply(text, voiceId) {
         capability: 'tts',
         run: (provider) => {
           const wanted = String(voiceId || '');
-          const usable = /^ar-/.test(wanted)
-            ? provider.kind === 'edge-tts' && edgeTtsReady
-            : provider.kind !== 'edge-tts';
-          return adapters.tts(provider, { voice: usable && wanted ? wanted : undefined, text: spoken });
+          const forProvider = provider.kind === 'edge-tts'
+            ? (/^ar-/.test(wanted) ? wanted : undefined)
+            : (GEMINI_VOICES.some((item) => item.id === wanted) ? wanted : (GEMINI_VOICES[0] && GEMINI_VOICES[0].id));
+          return adapters.tts(provider, { voice: forProvider, text: spoken });
         },
         emptyMessage: '',
         allFailedMessage: '',
@@ -2532,7 +2532,9 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     run: (provider) =>
       adapters.tts(provider, {
         text: text.slice(0, 4000),
-        voice: provider.id === engine ? (voice || undefined) : undefined,
+        voice: provider.kind === 'edge-tts'
+          ? (/^ar-/.test(voice) ? voice : undefined)
+          : (GEMINI_VOICES.some((item) => item.id === voice) ? voice : (GEMINI_VOICES[0] && GEMINI_VOICES[0].id)),
       }),
     emptyMessage:
       'تحويل النص لصوت مش جاهز دلوقتي.',
