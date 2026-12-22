@@ -465,16 +465,16 @@
   <section class="authwrap" id="authWrap" hidden>
     <div class="authcard">
       <h2 id="authTitle">تسجيل سريع</h2>
-      <p id="authHint">إيميل ورقم تليفون وبلدك، وبعدها كود تحقق على الإيميل.</p>
+      <p id="authHint">إيميل ورقم تليفون وبلدك.</p>
       <div id="authStep1">
         <label for="authEmail">الإيميل</label>
         <input id="authEmail" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" />
-        <div class="setnote" style="margin-top:6px">هيوصلك كود على الإيميل ده، اكتبه في الخانة اللي بعده</div>
+        <div class="setnote" id="authEmailNote" style="margin-top:6px" hidden>هيوصلك كود على الإيميل ده، اكتبه في الخانة اللي بعده</div>
         <label for="authPhone">رقم التليفون</label>
         <input id="authPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" />
         <label for="authCountry">البلد</label>
         <select id="authCountry"></select>
-        <button class="go" id="authSend" type="button">ابعت الكود</button>
+        <button class="go" id="authSend" type="button">سجّل وابدأ</button>
         <div class="note" id="authNote" hidden></div>
         <div class="err" id="authErr" hidden></div>
       </div>
@@ -2532,6 +2532,39 @@
     }, 1000);
   }
 
+  var verificationMode = 'none';
+
+  async function loadSignupMode() {
+    try {
+      var res = await fetch('/api/signup-mode');
+      var data = await res.json();
+      verificationMode = data && data.verification === 'email' ? 'email' : 'none';
+    } catch (error) {
+      verificationMode = 'none';
+    }
+    var note = document.getElementById('authEmailNote');
+    var hint = document.getElementById('authHint');
+    if (verificationMode === 'email') {
+      if (note) note.hidden = false;
+      if (hint) hint.textContent = 'إيميل ورقم تليفون وبلدك، وبعدها كود على الإيميل.';
+      if (authSend) authSend.textContent = 'ابعت الكود';
+    } else {
+      if (note) note.hidden = true;
+      if (hint) hint.textContent = 'إيميل ورقم تليفون وبلدك، وتبدأ على طول.';
+      if (authSend) authSend.textContent = 'سجّل وابدأ';
+    }
+  }
+
+  function afterSignup(user) {
+    authWrap.hidden = true;
+    if (user && user.dialect) {
+      settings.dialect = /فصحى/.test(user.dialect) ? 'fusha' : 'eg';
+      saveSettings();
+    }
+    if (user && user.email) currentUser = { sub: user.id, email: user.email, country: user.country };
+    toast('اتسجلت، أهلاً بيك.');
+  }
+
   async function sendCode() {
     showErr(authErr, '');
     authSend.disabled = true;
@@ -2542,16 +2575,13 @@
         body: JSON.stringify({ email: authEmail.value.trim(), phone: authPhone.value.trim(), country: authCountry.value })
       });
       var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) { showErr(authErr, data.error || 'مقدرتش أبعت الكود.'); return; }
+      if (!res.ok) { showErr(authErr, data.error || 'مقدرتش أسجّلك دلوقتي، جرّب تاني.'); return; }
+      if (data.signedIn) { afterSignup(data.user); return; }
       authStep1.hidden = true;
       authStep2.hidden = false;
       var sentLine = document.getElementById('authSentLine');
       if (sentLine) sentLine.textContent = 'بعتنالك كود على ' + authEmail.value.trim();
       authCode.focus();
-      if (data.code) {
-        authNote2.textContent = 'مفيش بريد مربوط بالموقع دلوقتي، فالكود ظاهر هنا: ' + data.code + ' (صالح ١٠ دقايق).';
-        authNote2.hidden = false;
-      }
       startResendCountdown();
     } catch (error) {
       showErr(authErr, 'مفيش اتصال بالإنترنت، جرّب تاني.');
@@ -2571,13 +2601,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) { showErr(authErr2, data.error || 'الكود مش صح.'); return; }
-      authWrap.hidden = true;
-      if (data.user && data.user.dialect) {
-        var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
-        settings.dialect = dialect;
-        saveSettings();
-      }
-      toast('اتسجلت، أهلاً بيك.');
+      afterSignup(data.user);
     } catch (error) {
       showErr(authErr2, 'مفيش اتصال بالإنترنت، جرّب تاني.');
     } finally {
@@ -2604,7 +2628,7 @@
         return;
       }
     } catch (error) { /* لو السيرفر لسه صاحي */ }
-    await loadCountries();
+    await Promise.all([loadCountries(), loadSignupMode()]);
     authWrap.hidden = false;
   }
 
@@ -2634,6 +2658,7 @@
     showErr(authErr, '');
     showErr(authErr2, '');
     loadCountries();
+    loadSignupMode();
     authWrap.hidden = false;
   }
 
