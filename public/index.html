@@ -252,6 +252,8 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
+  .filecard { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: #16233a; border: 1px solid #2b3b58; color: #cfe0ff; text-decoration: none; font-size: 14px; word-break: break-word; }
+  .filecard:active { background: #1d2a42; }
   .longmenu { position: fixed; z-index: 80; display: flex; flex-direction: column; min-width: 160px; background: #101a2c; border: 1px solid #2b3b58; border-radius: 14px; padding: 6px; box-shadow: 0 12px 30px #000000aa; }
   .longmenu[hidden] { display: none; }
   .longmenu button { text-align: right; padding: 11px 14px; background: transparent; border: 0; color: #e8eefc; font-size: 15px; border-radius: 10px; cursor: pointer; }
@@ -473,9 +475,13 @@
   }
 
   function mediaMenu(node, x, y) {
-    var src = node.currentSrc || node.src || '';
+    var src = node.currentSrc || node.src || node.href || '';
     var type = node.tagName === 'IMG' ? 'image/png' : (node.tagName === 'AUDIO' ? 'audio/mpeg' : 'video/mp4');
-    var name = 'miki-' + Date.now() + '.' + extFor(type, src);
+    var name = node.download || ('miki-' + Date.now() + '.' + extFor(type, src));
+    if (node.tagName === 'A') {
+      type = 'application/octet-stream';
+      name = node.download || name;
+    }
     openLongMenu(x, y, [
       {
         label: '⬇ حفظ على الجهاز',
@@ -519,7 +525,7 @@
 
   log.addEventListener('pointerdown', function (event) {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    var media = event.target.closest ? event.target.closest('img, audio, video') : null;
+    var media = event.target.closest ? event.target.closest('img, audio, video, a.filecard') : null;
     var bubble = event.target.closest ? event.target.closest('.bubble') : null;
     if (!media && !bubble) return;
     pressStart = { x: event.clientX, y: event.clientY };
@@ -1037,6 +1043,15 @@
         node.bubble.appendChild(pic);
       }
       finishStreaming(node, 'ميكي');
+      if (data.file && data.file.data) {
+        var fileUrl = 'data:' + (data.file.mimeType || 'application/octet-stream') + ';base64,' + data.file.data;
+        var card = document.createElement('a');
+        card.className = 'filecard';
+        card.href = fileUrl;
+        card.download = data.file.name || 'miki-file';
+        card.textContent = '📄 ' + (data.file.name || 'ملف');
+        node.row.appendChild(card);
+      }
       addSources(node.row, data.sources);
       if (data.reaction && lastUserRow && lastUserRow.isConnected) {
         var react = el('span', 'react', data.reaction);
