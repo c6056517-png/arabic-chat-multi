@@ -28,6 +28,34 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '30mb' }));
+
+// ممنوع أي نداء أو لقب: بنشيله من الرد قبل ما يوصل للمستخدم، مهما كان الموديل كتبه.
+const VOCATIVE = /(?:^|[\s،,.!؟\n])(?:يا\s+(?:غالي|غالية|غاليه|سيدي|سيدنا|باشا|صديقي|صديقى|فندم|كبير|نجم|حبيبي|حبيبى|اخويا|أخويا|صاحبي|صاحبى|معلم|كابتن|أستاذ|استاذ|حضرتك|عزيزي|عزيزى|عمرو))[\s،,.!؟]*/g;
+function sanitizeReply(text) {
+  if (typeof text !== 'string' || !text) return text;
+  let out = text.replace(VOCATIVE, (match, offset) => {
+    const atStart = match.search(/[\s،,.!؟\n]/) === 0;
+    return atStart && offset === 0 ? '' : match.startsWith(' ') ? ' ' : '';
+  });
+  out = out.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
+  out = out.replace(/\s+([،,.!؟])/g, '$1').replace(/([،,])\s*([،,.!؟])/g, '$2');
+  out = out.replace(/[ \t]+$/gm, '').replace(/[،,][ \t]*$/gm, '');
+  return out.trim() ? out : text;
+}
+
+// أي رد خارج من السيرفر بيتنضّف من الألقاب.
+app.use((req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (body && typeof body === 'object' && typeof body.reply === 'string') {
+        body.reply = sanitizeReply(body.reply);
+      }
+    } catch (error) { /* خلاص */ }
+    return originalJson(body);
+  };
+  next();
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 // بنربط كل طلب بصاحبه (لو داخل بحساب)، وبنجهّز قاعدة البيانات مرة واحدة.
@@ -507,6 +535,7 @@ function systemPromptFor() {
     'مهم جدًا: أي قدرة مكتوبة فوق إنها شغالة تعتبرها متاحة تمامًا ومتقلش أبدًا إنها مش متاحة أو «محدودة» أو «مش في نسختك». توليد الصور شغال، والصوت شغال، وقراءة الصور والـPDF شغالة، والتذكيرات شغالة، لو مكتوبين في القايمة الشغالة.',
     'متذكرش أبدًا أي اسم شركة أو موديل أو خدمة خارجية، ومتقولش للمستخدم إن فيه حاجة بتتبعت لموقع تاني.',
     'اللي تقول عليه «مش متاح» هو بس اللي مكتوب فوق إنه مقفول. متخمنش ومتزوّدش قيود من عندك.',
+    'ممنوع تمامًا أي نداء أو لقب في الكلام: «يا غالي»، «يا سيدي»، «يا باشا»، «يا صديقي»، «يا فندم»، «يا كبير»، «يا نجم»، «يا حبيبي»، «يا أستاذ»، «حضرتك» — ولا اسمه ولا أي لقب. اتكلم عادي من غير مناداة خالص، زي «تمام»، «أهلاً»، «ماشي».',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
   ];
   return lines.filter(Boolean).join(' ');
@@ -570,8 +599,11 @@ app.get('/api/reminders/due', asyncRoute(async (req, res) => {
   const now = Number(req.query.now) || Date.now();
   if (store.enabled()) {
     const owner = store.ownerOf(req);
+    const tz = Number.isFinite(Number(req.query.tz)) ? Number(req.query.tz) : 120;
     const items = await store.listReminders(owner);
-    const due = items.filter((item) => Number(item.dueAt) <= now);
+    const due = items
+      .filter((item) => Number(item.dueAt) > 0 && Number(item.dueAt) <= now)
+      .map((item) => ({ ...item, label: reminders.labelFor(Number(item.dueAt), now, tz) }));
     for (const item of due) await store.deleteReminder(owner, item.id);
     return res.json({ reminders: due, now });
   }
@@ -662,6 +694,12 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   });
   if (reminderIntent) {
     if (!reminderIntent.ok) {
+      if (reminderIntent.cancel) {
+        try {
+          if (store.enabled()) await store.clearReminders(store.ownerOf(req));
+          reminders.clearAll();
+        } catch (error) { /* خلاص */ }
+      }
       return res.json({
         reply: reminderIntent.reply,
         provider: 'reminders',
@@ -769,7 +807,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   res.on('close', () => { closed = true; });
   const send = (event) => {
     if (closed) return;
-    try { res.write('data: ' + JSON.stringify(event) + '\n\n'); } catch (error) { closed = true; }
+    try {
+      const clean = event && typeof event.reply === 'string' ? { ...event, reply: sanitizeReply(event.reply) } : event;
+      res.write('data: ' + JSON.stringify(clean) + '\n\n');
+    } catch (error) { closed = true; }
   };
   const finish = (event) => { send(event); if (!closed) res.end(); };
 
@@ -806,6 +847,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   });
   if (reminderIntent) {
     if (!reminderIntent.ok) {
+      if (reminderIntent.cancel) {
+        try {
+          if (store.enabled()) await store.clearReminders(store.ownerOf(req));
+          reminders.clearAll();
+        } catch (error) { /* خلاص */ }
+      }
       return finish({ done: true, reply: reminderIntent.reply, provider: 'reminders', provider_name: 'التذكيرات' });
     }
     const item = reminders.add({
