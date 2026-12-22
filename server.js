@@ -329,7 +329,17 @@ async function searchWeb(query, limit = 5) {
     seen.add(key);
     merged.push(item);
   });
-  const clean = merged.filter((item) => !isSpammy(item));
+  // المصدر لازم عنوانه (أو مقتطفه) فيه كلمة أساسية من السؤال، وإلا مش تبع الموضوع.
+  const keywords = String(query)
+    .replace(/[؟?.,،!:]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length >= 4 && !/^(ابحث|دور|لي|عن|على|في|من|أفضل|افضل|هات|اعمل|عايز|محتاج)$/.test(word));
+  const onTopic = (item) => {
+    if (!keywords.length) return true;
+    const text = (item.title || '') + ' ' + (item.snippet || '');
+    return keywords.some((word) => text.indexOf(word) > -1);
+  };
+  const clean = merged.filter((item) => !isSpammy(item) && onTopic(item));
   const tokens = String(query).split(/\s+/).filter((word) => word.length >= 3);
   const queryIsArabic = /[\u0600-\u06FF]/.test(query);
   const score = (item) => {
