@@ -915,6 +915,29 @@ app.get('/api/countries', (_req, res) => {
 });
 
 // تسجيل: إيميل + رقم + بلد، وكود تحقق على الإيميل.
+// وضع التسجيل: هل فيه بريد مربوط ولا لأ؟ الواجهة بتقرأ ده عشان تعرف
+// تعرض خطوة كود ولا تسجّل على طول.
+app.get('/api/signup-mode', (_req, res) => {
+  res.json({ verification: process.env.RESEND_API_KEY ? 'email' : 'none' });
+});
+
+async function sendSignupEmail(email, code) {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) return false;
+  const from = process.env.RESEND_FROM || 'ميكي <onboarding@resend.dev>';
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: JSON.stringify({
+      from,
+      to: [email],
+      subject: 'كود التسجيل',
+      text: 'كود التسجيل بتاعك: ' + code + '\nصالح ١٠ دقايق.',
+    }),
+  });
+  return response.ok;
+}
+
 app.post('/api/signup', asyncRoute(async (req, res) => {
   const email = String((req.body && req.body.email) || '').trim().toLowerCase();
   const phone = String((req.body && req.body.phone) || '').trim();
@@ -922,6 +945,21 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw new ApiError(400, 'اكتب إيميل صحيح.');
   if (phone.replace(/\D/g, '').length < 8) throw new ApiError(400, 'اكتب رقم تليفون صحيح.');
   if (!COUNTRIES.some((item) => item.code === country)) throw new ApiError(400, 'اختار البلد من القايمة.');
+  const mailer = Boolean(process.env.RESEND_API_KEY);
+  // مفيش بريد مربوط: بنعمل الحساب على طول، ومن غير أي كود على الشاشة
+  // ومن غير ما نقول إن الإيميل اتأكد.
+  if (!mailer) {
+    const user = await store.createUser({ email, phone, country });
+    if (!user) throw new ApiError(503, 'التسجيل مش جاهز دلوقتي، جرّب تاني.');
+    setSessionCookie(res, user.id);
+    const countryInfo = countryOf(user.country);
+    return res.json({
+      ok: true,
+      signedIn: true,
+      verification: 'none',
+      user: { id: user.id, email: user.email, phone: user.phone, country: user.country, dialect: countryInfo.dialect },
+    });
+  }
   const code = signupCode();
   const expires = new Date(Date.now() + 10 * 60 * 1000);
   const saved = await store.startSignup({
@@ -932,9 +970,10 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
     expiresAt: expires.toISOString(),
   });
   if (!saved) throw new ApiError(503, 'التسجيل مش جاهز دلوقتي، جرّب تاني.');
-  // مفيش مزوّد بريد مربوط: بنرجّع الكود للشاشة بدل ما نقول إنه اتبعت وهو ما اتبعتش.
-  const mailer = Boolean(process.env.RESEND_API_KEY);
-  res.json({ ok: true, sent: mailer, mailer: mailer, code: mailer ? undefined : code, expiresIn: 600 });
+  // الكود بيتبعت على الإيميل بس. مش بيظهر على الشاشة أبدًا.
+  const sentOk = await sendSignupEmail(email, code).catch(() => false);
+  if (!sentOk) throw new ApiError(502, 'مقدرتش أبعت الكود على الإيميل، جرّب تاني.');
+  res.json({ ok: true, sent: true, verification: 'email', expiresIn: 600 });
 }));
 
 app.post('/api/verify', asyncRoute(async (req, res) => {
