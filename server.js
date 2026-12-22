@@ -359,19 +359,53 @@ app.post('/api/image', asyncRoute(async (req, res) => {
     throw new ApiError(400, 'اكتب وصف الصورة الأول.');
   }
 
+  // البرومبت العربي مش بيمشي على مزوّدين الصور، فبنترجمه للإنجليزي بجيميناي الأول.
+  let englishPrompt = prompt;
+  if (/[\u0600-\u06FF]/.test(prompt)) {
+    try {
+      const translated = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) =>
+          adapters.chat(provider, {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'Translate this image description into one concise English image-generation prompt. Reply with the English prompt only, no quotes, no explanation:\n' +
+                  prompt,
+              },
+            ],
+            attachments: [],
+            system:
+              'You translate Arabic image descriptions into short English image-generation prompts. Output only the prompt text.',
+          }),
+        emptyMessage: '',
+        allFailedMessage: '',
+      });
+      const text = String(translated.result || '').trim();
+      if (text) englishPrompt = text;
+    } catch (error) {
+      // لو الترجمة فشلت، بنجرب بالبرومبت الأصلي.
+    }
+  }
+
   const outcome = await runWithFallback({
     registry,
     capability: 'image',
-    run: (provider) => adapters.image(provider, { prompt }),
-    emptyMessage: 'توليد الصور محتاج مفتاح fal أو OpenAI. ضيف FAL_API_KEY أو OPENAI_API_KEY.',
+    run: (provider) => adapters.image(provider, { prompt: englishPrompt }),
+    emptyMessage: 'مفيش مزوّد صور متاح دلوقتي.',
     allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
   });
 
   res.json({
     image: outcome.result.url || outcome.result.dataUrl,
+    prompt: prompt,
+    translatedPrompt: englishPrompt,
+    mimeType: outcome.result.mime,
     provider: outcome.provider,
     provider_name: outcome.providerName,
-    model: outcome.provider === 'fal' ? registry.find((p) => p.id === 'fal').model : undefined,
     attempts: outcome.attempts,
   });
 }));
