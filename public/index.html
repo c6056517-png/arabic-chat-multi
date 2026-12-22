@@ -882,6 +882,9 @@
       img.src = options.image;
       img.alt = 'صورة مولّدة';
       bubble.appendChild(img);
+    } else if (options.quote) {
+      // الاقتباس جزء من الرسالة، فبنضيف النص بعده من غير ما نمسحه.
+      bubble.appendChild(document.createTextNode(text));
     } else {
       bubble.textContent = text;
     }
