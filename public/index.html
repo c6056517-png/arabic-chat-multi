@@ -292,7 +292,6 @@
     <button class="tool" id="attach" type="button" aria-label="ارفع صورة أو PDF" title="صورة أو PDF">📎</button>
     <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
     <textarea id="input" rows="1" placeholder="اكتب رسالتك هنا…" autocomplete="off"></textarea>
-    <button class="tool" id="paint" type="button" aria-label="ولّد صورة" title="ولّد صورة">🎨</button>
     <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
   </form>
 
@@ -330,7 +329,6 @@
   var pickAudio = document.getElementById('pickAudio');
   var attachBtn = document.getElementById('attach');
   var micBtn = document.getElementById('mic');
-  var paintBtn = document.getElementById('paint');
   var toastEl = document.getElementById('toast');
 
   var history = load();
@@ -448,7 +446,6 @@
     busy = value;
     attachBtn.disabled = value;
     micBtn.disabled = value;
-    paintBtn.disabled = value;
   }
 
   function autoGrow() {
@@ -1283,7 +1280,7 @@
   }
 
   micBtn.addEventListener('click', async function () {
-    if (!hasCap('transcribe')) { toast('التفريغ الصوتي مقفول. ' + reasonFor('transcribe')); return; }
+    // التفريغ بيشتغل على طول؛ السيرفر بيقول لو حصلت مشكلة.
     if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
       pickAudio.click();
@@ -1342,7 +1339,6 @@
     }
   });
 
-  paintBtn.addEventListener('click', makeImage);
 
   render();
   renderFiles();
