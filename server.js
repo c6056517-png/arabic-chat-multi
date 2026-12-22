@@ -1406,7 +1406,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
       : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
-    allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
+    allFailedMessage: 'الطلب خد وقت أطول من المسموح، جرّب تاني.',
   });
 
   const actionPrompt = extractActionPrompt(outcome.result);
@@ -1494,7 +1494,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // لو آخر رسالة مش من المستخدم، بنشيل الزيادة بدل ما نرفض الطلب.
   while (usable.length && usable[usable.length - 1].role !== 'user') usable.pop();
   if (!usable.length) {
-    return finish({ error: 'السيرفر مشغول، جرّب تاني بعد لحظة.' });
+    return finish({ error: 'الطلب خد وقت أطول من المسموح، جرّب تاني.' });
   }
   const lastUserText = usable[usable.length - 1].content;
 
@@ -1867,7 +1867,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
       : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
-    allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
+    allFailedMessage: 'الطلب خد وقت أطول من المسموح، جرّب تاني.',
   }).catch((error) => ({ error }));
 
   if (outcome.error) {
