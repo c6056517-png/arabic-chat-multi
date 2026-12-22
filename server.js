@@ -95,6 +95,25 @@ function cleanAttachments(raw) {
     });
 }
 
+// حدود الاستخدام اليومية لكل مستخدم (عشان الفري تير ميتاكلش بسرعة).
+const DAILY_MESSAGE_LIMIT = Number(process.env.DAILY_MESSAGE_LIMIT || 80);
+const DAILY_IMAGE_LIMIT = Number(process.env.DAILY_IMAGE_LIMIT || 12);
+
+function limitMessage(kind, limit) {
+  const label = kind === 'images' ? 'الصور' : 'الرسايل';
+  return 'وصلت للحد اليومي بتاع ' + label + ' (' + limit + ' في اليوم). بكرة بيرجع من جديد.';
+}
+
+async function checkAndCount(owner, kind) {
+  if (!store.enabled()) return { allowed: true, usage: { messages: 0, images: 0 } };
+  const usage = await store.usageToday(owner);
+  const limit = kind === 'images' ? DAILY_IMAGE_LIMIT : DAILY_MESSAGE_LIMIT;
+  const used = kind === 'images' ? usage.images : usage.messages;
+  if (used >= limit) return { allowed: false, limit: limit, usage: usage };
+  const next = await store.bumpUsage(owner, kind);
+  return { allowed: true, usage: next || usage };
+}
+
 function capabilitiesPayload() {
   return {
     capabilities: capabilityStatus(registry, { edgeTts: edgeTtsReady }),
@@ -602,6 +621,14 @@ app.delete('/api/conversations/:id', asyncRoute(async (req, res) => {
   res.json({ ok: true, id: req.params.id });
 }));
 
+app.get('/api/usage', asyncRoute(async (req, res) => {
+  const usage = store.enabled() ? await store.usageToday(store.ownerOf(req)) : { messages: 0, images: 0 };
+  res.json({
+    usage: usage,
+    limits: { messages: DAILY_MESSAGE_LIMIT, images: DAILY_IMAGE_LIMIT },
+  });
+}));
+
 app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
@@ -932,6 +959,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'السيرفر مشغول، جرّب تاني بعد لحظة.' });
   }
   const lastUserText = usable[usable.length - 1].content;
+
+  const quota = await checkAndCount(store.ownerOf(req), 'messages').catch(() => ({ allowed: true }));
+  if (!quota.allowed) {
+    return finish({ done: true, reply: limitMessage('messages', quota.limit), provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
