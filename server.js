@@ -308,8 +308,10 @@ function parseExplicitRows(rawText, kind) {
     return { kind: 'bars', items: bars };
   }
 
+  let hasDays = false;
   const items = chunks.map((chunk, index) => {
     const found = dayLabelOf(chunk);
+    if (found) hasDays = true;
     let task = chunk;
     if (found) {
       task = chunk
@@ -321,7 +323,7 @@ function parseExplicitRows(rawText, kind) {
     const fallbackDay = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر'][index];
     return { day: found ? found.label : 'اليوم ' + (fallbackDay || index + 1), task: task || chunk, done: false };
   });
-  return { kind: 'checklist', items: items };
+  return { kind: 'checklist', items: items, hasDays: hasDays };
 }
 
 const PROGRESS_EDIT_WORDS = /(عدّل|عدل|تعديل|غيّر|غير|زوّد|زود|ضيف|أضف|اضف|شيل|اشيل|امسح|احذف|خلّي|خلي|بدّل|بدل|رجع)/;
@@ -1940,6 +1942,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   let progressReq = progressIntent(lastUserText);
   let progressFromPending = false;
+  let pendingRows = null;
+  if (pendingAlive && pendingProgress.rows && pendingProgress.rows.length) {
+    const followUpDays = progressIntent('جدول ' + lastUserText);
+    if (followUpDays) {
+      pendingRows = pendingProgress.rows;
+      progressReq = { kind: pendingProgress.kind, days: followUpDays.days, daysGiven: followUpDays.daysGiven, text: lastUserText };
+      progressFromPending = true;
+    }
+  }
   if (!progressReq && pendingAlive) {
     const pendingSpec = parseExplicitRows(lastUserText, pendingProgress.kind);
     if (pendingSpec) {
@@ -1954,12 +1965,31 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   if (progressReq && !attachments.length) {
-    const explicit = parseExplicitRows(lastUserText, progressReq.kind);
+    let explicit = parseExplicitRows(lastUserText, progressReq.kind);
+    if (!explicit && pendingRows) explicit = { kind: progressReq.kind, items: pendingRows, hasDays: false };
     const editing = !progressFromPending && isProgressEdit(lastUserText);
     let lastTable = null;
     if (editing && store.enabled()) {
       const saved = await store.listProgress(store.ownerOf(req), progressConvId).catch(() => []);
       lastTable = saved && saved.length ? saved[saved.length - 1] : null;
+    }
+
+    // بنود من غير أيام ولا مواعيد: بنسأل الأول ونحفظ البنود لحد ما يرد.
+    const needsDays = explicit && explicit.items && explicit.items.length && explicit.hasDays === false && !progressReq.daysGiven && !progressFromPending;
+    if (needsDays) {
+      progressPending.set(pendingKey, {
+        at: Date.now(),
+        kind: progressReq.kind,
+        days: progressReq.days,
+        daysGiven: false,
+        rows: explicit.items,
+      });
+      return finish({
+        done: true,
+        reply: 'تمام، سجلت البنود (' + explicit.items.length + '). عايزها لمدة قد إيه، وإيه مواعيد كل بند؟',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
     }
 
     // المواصفات ناقصة: سؤال واحد قصير، ومنخترعش صفوف من عندنا.
