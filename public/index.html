@@ -358,6 +358,8 @@
     <div class="convfoot">
       <button class="clear" id="convClearCurrent" type="button">مسح المحادثة الحالية</button>
       <button class="clear danger" id="convWipe" type="button">مسح المحادثات</button>
+      <button class="clear" id="convSelectAll" type="button" hidden>تحديد الكل</button>
+      <button class="clear" id="convCancelSelect" type="button" hidden>إلغاء</button>
       <button class="clear danger" id="convDeleteSelected" type="button" hidden>حذف</button>
     </div>
   </section>
@@ -1614,6 +1616,9 @@
   var convWipe = document.getElementById('convWipe');
   var convDeleteSelected = document.getElementById('convDeleteSelected');
   var convClearCurrent = document.getElementById('convClearCurrent');
+  var convSelectAll = document.getElementById('convSelectAll');
+  var convCancelSelect = document.getElementById('convCancelSelect');
+  var lastLongPressAt = 0;
   var progressTables = [];
   var selectionMode = false;
   var selectedIds = {};
@@ -1652,6 +1657,17 @@
       text.appendChild(el('div', 'cdate', formatConvDate(item.updatedAt) + (item.messageCount ? ' • ' + item.messageCount + ' رسالة' : '')));
       row.appendChild(text);
 
+      if (selectionMode) {
+        row.addEventListener('click', function () {
+          if (selectedIds[item.id]) delete selectedIds[item.id];
+          else selectedIds[item.id] = true;
+          renderConversations();
+          syncSelectionUi();
+        });
+        convList.appendChild(row);
+        return;
+      }
+
       var rename = el('button', null, '✎');
       rename.type = 'button';
       rename.title = 'تغيير الاسم';
@@ -1672,6 +1688,7 @@
       remove.title = 'حذف';
       remove.addEventListener('click', function (event) {
         event.stopPropagation();
+        if (offlineBlocked()) return;
         if (!confirm('تحذف المحادثة دي؟')) return;
         fetch('/api/conversations/' + encodeURIComponent(item.id), { method: 'DELETE' })
           .then(function () {
@@ -1682,7 +1699,32 @@
       });
       row.appendChild(remove);
 
-      row.addEventListener('click', function () { openConversation(item.id); });
+      // دوسة مطولة = وضع التحديد
+      var pressTimer = null;
+      function beginPress() {
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(function () {
+          lastLongPressAt = Date.now();
+          if (!selectionMode) { selectionMode = true; selectedIds = {}; }
+          selectedIds[item.id] = true;
+          renderConversations();
+          syncSelectionUi();
+          if (navigator.vibrate) { try { navigator.vibrate(15); } catch (error) { /* خلاص */ } }
+        }, 450);
+      }
+      function endPress() { clearTimeout(pressTimer); }
+      row.addEventListener('touchstart', beginPress, { passive: true });
+      row.addEventListener('touchend', endPress);
+      row.addEventListener('touchmove', endPress);
+      row.addEventListener('touchcancel', endPress);
+      row.addEventListener('mousedown', beginPress);
+      row.addEventListener('mouseup', endPress);
+      row.addEventListener('mouseleave', endPress);
+
+      row.addEventListener('click', function () {
+        if (Date.now() - lastLongPressAt < 700) return;
+        openConversation(item.id);
+      });
       convList.appendChild(row);
     });
   }
@@ -1690,6 +1732,8 @@
   function syncSelectionUi() {
     if (convWipe) convWipe.hidden = selectionMode;
     if (convDeleteSelected) convDeleteSelected.hidden = !selectionMode;
+    if (convSelectAll) convSelectAll.hidden = !selectionMode;
+    if (convCancelSelect) convCancelSelect.hidden = !selectionMode;
     if (convClearCurrent) convClearCurrent.hidden = selectionMode || !currentConversationId;
   }
 
@@ -1766,6 +1810,23 @@
       if (!conversations.length) await loadConversations();
       if (!conversations.length) { toast('مفيش محادثات تتحذف.'); return; }
       selectionMode = true;
+      selectedIds = {};
+      renderConversations();
+      syncSelectionUi();
+    });
+  }
+
+  if (convSelectAll) {
+    convSelectAll.addEventListener('click', function () {
+      conversations.forEach(function (item) { selectedIds[item.id] = true; });
+      renderConversations();
+      syncSelectionUi();
+    });
+  }
+
+  if (convCancelSelect) {
+    convCancelSelect.addEventListener('click', function () {
+      selectionMode = false;
       selectedIds = {};
       renderConversations();
       syncSelectionUi();
