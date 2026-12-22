@@ -431,7 +431,7 @@
     if (history.length === 0) { renderEmpty(); return; }
     history.forEach(function (item) {
       addBubble(item.role, item.content, {
-        provider: item.provider,
+        provider: (item.provider === 'ميكي' || item.provider === 'تذكير') ? item.provider : undefined,
         image: item.image,
         files: item.files
       });
