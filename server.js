@@ -195,6 +195,63 @@ function detectFileIntent(text) {
   return { format: format, title: title || 'ملف من ميكي' };
 }
 
+// جدول تقدم تفاعلي أو شرايط تقدم.
+const PROGRESS_WORDS = /(جدول|شريط|شرايط|بار|تقدم|متابعة|خطة|خطه|روتين)/;
+const CHECK_WORDS = /(جدول|جدول تقدم|مهام|مهمة|مهمه|دواير|دائرة|تشيك|checklist|مذاكرة)/;
+const BAR_WORDS = /(شريط|شرايط|بار|توزيع وقت|ساعات|دقايق|نسبة اتمام)/;
+
+function progressIntent(text) {
+  const t = reminders.normalize(text);
+  if (!PROGRESS_WORDS.test(t)) return null;
+  const wantsBars = BAR_WORDS.test(t);
+  const wantsTable = CHECK_WORDS.test(t);
+  if (!wantsBars && !wantsTable) return null;
+  const kind = wantsBars && !wantsTable ? 'bars' : 'checklist';
+  let days = 7;
+  if (/شهر|٣٠ يوم|30 يوم/.test(t)) days = 30;
+  else if (/أسبوعين|اسبوعين|14 يوم/.test(t)) days = 14;
+  else if (/أسبوع|اسبوع|7 أيام|٧ أيام/.test(t)) days = 7;
+  const num = t.match(/(\d{1,2})\s*(يوم|أيام|ايام)/);
+  if (num) days = Math.min(60, Math.max(1, parseInt(num[1], 10)));
+  return { kind: kind, days: days, text: String(text || '') };
+}
+
+function parseJsonArray(raw) {
+  const text = String(raw || '').replace(/```json|```/g, '').trim();
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start === -1 || end === -1) return null;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    return Array.isArray(parsed) ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function buildProgress(intent) {
+  const system =
+    intent.kind === 'bars'
+      ? 'انت بتجهز شرايط تقدم. رد بمصفوفة JSON بس، كل عنصر: {"name":"اسم البند","value":رقم,"max":رقم,"color":"#2563eb"}. من غير أي كلام تاني.'
+      : 'انت بتجهز جدول مهام. رد بمصفوفة JSON بس، كل عنصر: {"day":"اليوم","task":"المهمة","done":false}. من غير أي كلام تاني.';
+  const user =
+    'اعمل ' +
+    (intent.kind === 'bars' ? 'شرايط تقدم لبنود الوقت' : 'جدول مهام') +
+    ' لـ ' +
+    intent.days +
+    ' يوم حسب الطلب: ' +
+    intent.text;
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: [], system: system }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  return parseJsonArray(outcome && outcome.result);
+}
+
 // كشف القدرات الكامل: بيتعرض لما المستخدم يسأل «بتعرف تعمل إيه» بأي صيغة.
 function capabilitiesAnswer() {
   const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
@@ -208,6 +265,7 @@ function capabilitiesAnswer() {
   lines.push('• أدوّر على النت وأجيب لك المصادر مع الإجابة.');
   lines.push('• أفكّرك بحاجة في وقت معيّن، والتذكيرات بتفضل محفوظة حتى لو قفلت الصفحة.');
   lines.push('• أجهز لك ملفات جاهزة (PDF، Word، Excel، PowerPoint، CSV) وتنزّلها على جهازك.');
+  lines.push('• أعمل جدول تقدم تفاعلي (أيام ومهام بدواير) وشرايط تقدم ملوّنة للوقت، والتقدم بيتحفظ.');
   lines.push('• أحفظ كل محادثة في سجل، وتفتحها وتكمل فيها وقت ما تحب (وتقدر تسمّيها أو تحذفها).');
   lines.push('');
   lines.push('اكتب طلبك على طول وأنا أنفذه.');
@@ -689,6 +747,25 @@ app.get('/api/usage', asyncRoute(async (req, res) => {
   });
 }));
 
+app.get('/api/progress', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, tables: [] });
+  const conversationId = String((req.query && req.query.conversationId) || '').trim();
+  const tables = await store.listProgress(store.ownerOf(req), conversationId || null);
+  res.json({ enabled: true, tables: tables });
+}));
+
+app.patch('/api/progress/:id', asyncRoute(async (req, res) => {
+  const items = Array.isArray(req.body && req.body.items) ? req.body.items : null;
+  if (!items) throw new ApiError(400, 'مفيش بيانات للتحديث.');
+  if (store.enabled()) await store.updateProgressItems(store.ownerOf(req), req.params.id, items);
+  res.json({ ok: true, id: req.params.id, items: items });
+}));
+
+app.delete('/api/progress/:id', asyncRoute(async (req, res) => {
+  if (store.enabled()) await store.deleteProgress(store.ownerOf(req), req.params.id);
+  res.json({ ok: true, id: req.params.id });
+}));
+
 app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
@@ -1102,6 +1179,30 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (error) {
       return finish({ error: 'حصلت مشكلة وأنا بجهز الملف، جرّب تاني.' });
     }
+  }
+
+  const progressReq = progressIntent(lastUserText);
+  if (progressReq && !attachments.length) {
+    send({ status: 'بجهز الجدول…' });
+    const items = await buildProgress(progressReq);
+    if (items && items.length) {
+      const table = {
+        id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        conversationId: String((req.body && req.body.conversationId) || '').trim() || null,
+        kind: progressReq.kind,
+        title: progressReq.kind === 'bars' ? 'توزيع الوقت' : 'جدول المهام',
+        items: items,
+      };
+      await store.saveProgress(store.ownerOf(req), table).catch(() => {});
+      return finish({
+        done: true,
+        reply: progressReq.kind === 'bars' ? 'جاهز، دي شرايط التقدم.' : 'جاهز، ده الجدول. علّم على اللي خلصته.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        progress: table,
+      });
+    }
+    return finish({ error: 'مقدرتش أجهز الجدول دلوقتي، جرّب تاني.' });
   }
 
   const reminderIntent = reminders.parseRequest(lastUserText, {
