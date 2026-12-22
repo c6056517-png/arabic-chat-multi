@@ -117,6 +117,12 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: raw.slice(match[0].length).trim() };
 }
 
+// لو المستخدم طلب صورة بالكلام والموديل مردّش بصورة، نولّدها بنفسنا.
+function looksLikeImageRequest(text) {
+  const value = String(text || '');
+  return /(ارسم|ارسمل|ارسملي|صمم|صممل|اعمل(?:ي|لي)?\s*(?:لي)?\s*صور|اعملي\s*صور|عايز\s*صور|عاوز\s*صور|محتاج\s*صور|ولّد\s*صور|ولد\s*صور|generate\s+an?\s+image|draw\s+me|make\s+an?\s+image)/i.test(value);
+}
+
 async function generateImage(prompt) {
   const clean = String(prompt || '').trim();
   if (!clean) throw new ApiError(400, 'اكتب وصف الصورة الأول.');
@@ -397,6 +403,22 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   const split = splitReaction(outcome.result);
+  if (looksLikeImageRequest(lastUserText)) {
+    try {
+      const generated = await generateImage(lastUserText);
+      return res.json({
+        reply: split.reply || 'دي الصورة اللي طلبتها.',
+        reaction: split.reaction,
+        image: generated.image,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
+    } catch (error) {
+      // نكمّل بالرد النصي لو التوليد فشل.
+    }
+  }
   res.json({
     reply: split.reply,
     reaction: split.reaction,
@@ -515,6 +537,25 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   const split = splitReaction(outcome.result);
+
+  if (looksLikeImageRequest(lastUserText)) {
+    send({ status: 'بجهز الصورة…' });
+    try {
+      const generated = await generateImage(lastUserText);
+      return finish({
+        done: true,
+        reply: split.reply || 'دي الصورة اللي طلبتها.',
+        reaction: split.reaction,
+        image: generated.image,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
+    } catch (error) {
+      // نكمّل بالرد النصي لو التوليد فشل.
+    }
+  }
 
   // الرد بيتبعت للصفحة على أجزاء صغيرة عشان يظهر وهو بيتكتب.
   const full = String(split.reply || '');
