@@ -258,6 +258,9 @@
   .lightbox-bar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   .lightbox-bar button { padding: 10px 16px; border-radius: 999px; border: 1px solid #2b3b58; background: #101a2c; color: #e8eefc; font-size: 14px; cursor: pointer; }
   .lightbox-bar button:first-child { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .voice-note { display: flex; flex-direction: column; gap: 6px; }
+  .vn-label { font-size: 12px; opacity: .65; }
+  .voice-note audio { width: 240px; max-width: 100%; }
   .auth { display: flex; align-items: center; gap: 6px; }
   .auth .who { font-size: 11px; opacity: .7; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toast[hidden] { display: none; }
@@ -277,7 +280,6 @@
   </header>
   <section class="voicepanel" id="voicePanel" hidden>
     <div class="vrow">
-      <label class="vtoggle"><input type="checkbox" id="speakToggle" checked> ميكي يرد بالصوت</label>
       <span class="vhint" id="voiceHint"></span>
     </div>
     <div class="vlist" id="voiceList"></div>
@@ -501,18 +503,11 @@
   var settingsBtn = document.getElementById('settings');
   var voicePanel = document.getElementById('voicePanel');
   var voiceListEl = document.getElementById('voiceList');
-  var speakToggle = document.getElementById('speakToggle');
   var voiceHintEl = document.getElementById('voiceHint');
+  // الصوت مش تلقائي خالص: الشات نصي، والصوت بيتبعت بس لما المستخدم يطلبه.
   var chosenVoice = localStorage.getItem('miki_voice') || '';
-  var speakOn = localStorage.getItem('miki_speak') !== '0';
   var voicesData = null;
   var currentAudio = null;
-
-  speakToggle.checked = speakOn;
-  speakToggle.addEventListener('change', function () {
-    speakOn = speakToggle.checked;
-    localStorage.setItem('miki_speak', speakOn ? '1' : '0');
-  });
 
   settingsBtn.addEventListener('click', function () {
     voicePanel.hidden = !voicePanel.hidden;
@@ -599,24 +594,55 @@
     } catch (e) {}
   }
 
-  async function speak(text) {
-    if (!text) return;
-    if (!chosenVoice && voicesData && voicesData.defaultVoice) chosenVoice = voicesData.defaultVoice;
-    var res = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: String(text).slice(0, 2000), voice: chosenVoice })
-    });
-    var data = await res.json().catch(function () { return null; });
-    if (!res.ok || !data || !data.audio) {
-      var msg = (data && data.error) || 'مقدرتش أعمل الصوت.';
-      if (data && data.attempts && data.attempts.some(function (a) { return a.status === 429; })) {
-        msg = 'حد الصوت المجاني ٣ مرات في الدقيقة. استنى شوية وجرّب تاني.';
-      }
-      toast(msg);
+  // فويس نوت حقيقي في الشات: مشغّل صوت جوه المحادثة.
+  function addVoiceNote(dataUrl, label) {
+    var row = el('div', 'row bot');
+    var bubble = el('div', 'bubble voice-note');
+    bubble.appendChild(el('div', 'vn-label', label || 'فويس نوت'));
+    var audio = document.createElement('audio');
+    audio.controls = true;
+    audio.preload = 'metadata';
+    audio.src = dataUrl;
+    bubble.appendChild(audio);
+    row.appendChild(bubble);
+    log.appendChild(row);
+    scrollDown();
+    return audio;
+  }
+
+  function wantsVoiceReply(text) {
+    var value = String(text || '');
+    return /(بصوت|صوتك|سمعني|سمّعني|فويس|voice note|قولها لي بصوت|رد صوت|رد بصوت|قول بصوت|قولها بصوت)/i.test(value);
+  }
+
+  async function sendVoiceReply(text) {
+    if (!hasCap('tts')) {
+      toast('تحويل النص لصوت مقفول دلوقتي. ' + reasonFor('tts'));
       return;
     }
-    playAudio(data);
+    var voice = chosenVoice;
+    if (!voice && voicesData && voicesData.defaultVoice) voice = voicesData.defaultVoice;
+    try {
+      var res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: String(text).slice(0, 2000), voice: voice })
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.audio) {
+        var msg = (data && data.error) || 'مقدرتش أعمل الصوت.';
+        if (data && data.attempts && data.attempts.some(function (a) { return a.status === 429; })) {
+          msg = 'حد الصوت المجاني ٣ مرات في الدقيقة. استنى شوية وجرّب تاني.';
+        }
+        toast(msg);
+        return;
+      }
+      var url = 'data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio;
+      var audio = addVoiceNote(url);
+      audio.play().catch(function () { /* المتصفح ممكن يمنع التشغيل التلقائي */ });
+    } catch (error) {
+      toast('مقدرتش أعمل الصوت دلوقتي.');
+    }
   }
 
   // ---------- التذكيرات ----------
@@ -815,12 +841,12 @@
         var react = el('span', 'react', data.reaction);
         lastUserRow.appendChild(react);
       }
+      if (data.speak || wantsVoiceReply(item.message)) await sendVoiceReply(data.reply);
 
       if (data.openVoicePanel) {
         voicePanel.hidden = false;
         loadVoices();
       }
-      if (speakOn && hasCap('tts')) { speak(data.reply); }
       history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
       save();
     } catch (err) {
@@ -848,7 +874,6 @@
             if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
               lastUserRow.appendChild(el('span', 'react', plainData.reaction));
             }
-            if (speakOn && hasCap('tts')) { speak(plainData.reply); }
             history.push({ role: 'assistant', content: plainData.reply, provider: 'ميكي' });
             save();
             return;
