@@ -1509,6 +1509,47 @@ function safeName(value) {
   return name;
 }
 
+function isRecallRequest(text) {
+  const t = reminders.normalize(text);
+  const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /(?:فاكر|تفتكر|متذكر|افتكر|فاكرة|ريكال|recall)/.test(bare) && /(?:عني|عليا|عنى|عنيا|اسمي|حاجات|حاجه|مين انا)/.test(bare);
+}
+
+function extractMemoryNote(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length < 8 || raw.length > 200) return '';
+  const t = reminders.normalize(raw);
+  const patterns = [
+    /(?:انا|أنا)\s+(?:بذاكر|بدرس|بشتغل|بطبخ|بحب|مش بحب|بعمل|ساكن|عايش|طالب|خريج|متجوز|عندي|محتاج|بفكر|ناوي|بخطط)/,
+    /(?:بحب|مش بحب|بكره|بفضل|افضل)\s+\S/,
+    /(?:عندي|عندى)\s+(?:امتحان|شغل|مشروع|ميعاد|موعد|اجتماع|مهمة|دكتور)/,
+    /(?:ساكن|عايش)\s+في\s+\S/,
+    /(?:شغلي|دراستي|تخصصي|كليتي|سنّي|سني)\b/,
+    /(?:ميعادي|موعدي|امتحاني|اجتماعي)\s+\S/,
+  ];
+  if (!patterns.some((re) => re.test(t))) return '';
+  return raw.replace(/\s+/g, ' ').slice(0, 150);
+}
+
+function memorySummary(memory, prefs, user) {
+  const lines = [];
+  const name = safeName(memory && memory.name) || safeName(prefs && prefs.userName);
+  if (name) lines.push('• اسمك: ' + name);
+  if (user && user.country) {
+    const info = countryOf(user.country);
+    lines.push('• بلدك: ' + (info && info.name ? info.name : user.country) + (info && info.dialect ? ' — لهجتك ' + info.dialect : ''));
+  }
+  const notes = (memory && memory.notes) || [];
+  if (notes.length) {
+    lines.push('• حاجات قلتها لي:');
+    notes.slice(-6).forEach((note) => lines.push('  - ' + String(note).slice(0, 120)));
+  }
+  if (lines.length <= 1 && !notes.length) {
+    return 'لسه معنديش حاجات كتير عنك. قول لي اسمك أو أي حاجة عنك وأنا هفتكرها.';
+  }
+  return 'اللي فاكره عنك:\n' + lines.join('\n');
+}
+
 // سؤال عن اسمه مش تسمية.
 function asksAboutUserName(text) {
   const t = reminders.normalize(text);
@@ -1550,7 +1591,7 @@ function renameRequest(text) {
   return name;
 }
 
-function systemPromptFor(prefs) {
+function systemPromptFor(prefs, memory) {
   const base = process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM;
   const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
   const ready = caps.filter((cap) => cap.available).map((cap) => cap.label);
@@ -1582,6 +1623,10 @@ function systemPromptFor(prefs) {
     prefs && safeName(prefs.userName)
       ? 'اسم المستخدم «' + safeName(prefs.userName).slice(0, 20) + '»: نادي عليه بيه بشكل طبيعي من وقت للتاني.'
       : 'متعرفش اسم المستخدم لسه: اسأله مرة واحدة «أنادي عليك إيه؟» وسيبه يكمل لو مقلكش.',
+    memory && memory.name ? 'اسم المستخدم من الذاكرة: ' + safeName(memory.name) + '.' : '',
+    memory && memory.notes && memory.notes.length
+      ? 'اللي فاكره عنه من كلامه قبل كده (استخدمه من غير ما تسأله تاني): ' + memory.notes.slice(-12).join(' | ')
+      : '',
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -1834,7 +1879,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: systemPromptFor(userPrefs),
+        system: systemPromptFor(userPrefs, memory),
       }),
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
@@ -2363,13 +2408,44 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // اسم المستخدم الحالي: من المتصفح أو من الداتا بيز (يفضل بعد الريفريش).
-  let knownUserName = safeName(userPrefs && userPrefs.userName);
+  // الذاكرة: بتتقرأ من السيرفر وبتتبعت مع كل رسالة، وبتتحدث من كلام المستخدم.
+  const memoryOwner = store.ownerOf(req);
+  let memory = { name: '', notes: [] };
+  if (store.enabled()) {
+    memory = await store.getMemory(memoryOwner).catch(() => ({ name: '', notes: [] }));
+  }
+  let knownUserName = safeName(userPrefs && userPrefs.userName) || safeName(memory.name);
   if (!knownUserName && req.mikiUser && req.mikiUser.sub) {
     const prof = await store.getUser(req.mikiUser.sub).catch(() => null);
     knownUserName = safeName(prof && prof.display_name);
   }
-  if (knownUserName) userPrefs.userName = knownUserName;
+  if (knownUserName) {
+    userPrefs.userName = knownUserName;
+    if (memory.name !== knownUserName) {
+      memory.name = knownUserName;
+      store.setMemoryName(memoryOwner, knownUserName).catch(() => {});
+    }
+  }
+
+  // «فاكر عني إيه؟» أو «ريكال»
+  if (isRecallRequest(lastUserText)) {
+    return finish({
+      done: true,
+      reply: memorySummary(memory, userPrefs, req.mikiUser),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // استخراج الحقايق الشخصية من الرسالة وحفظها.
+  const newNote = extractMemoryNote(lastUserText);
+  if (newNote && store.enabled()) {
+    const exists = memory.notes.some((item) => String(item).includes(newNote) || newNote.includes(String(item)));
+    if (!exists) {
+      memory.notes.push(newNote);
+      store.addMemoryNote(memoryOwner, newNote).catch(() => {});
+    }
+  }
 
   // سؤال عن الاسم: «اسمي ايه؟» و«تعرف اسمي؟» و«فاكر اسمي؟» — رد مش تسمية.
   if (asksAboutUserName(lastUserText)) {
@@ -2387,6 +2463,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (req.mikiUser && req.mikiUser.sub) {
       await store.setUserName(req.mikiUser.sub, userWantedName).catch(() => {});
     }
+    await store.setMemoryName(memoryOwner, userWantedName).catch(() => {});
     return finish({
       done: true,
       reply: 'تمام يا ' + userWantedName + '.',
