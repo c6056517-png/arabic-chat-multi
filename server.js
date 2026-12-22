@@ -626,6 +626,24 @@ function asyncRoute(handler) {
 
 // ---------- المسارات ----------
 
+app.get('/api/diag', asyncRoute(async (_req, res) => {
+  const os = require('os');
+  const { execFile } = require('child_process');
+  const info = {
+    cpus: os.cpus().length,
+    totalmemMB: Math.round(os.totalmem() / 1048576),
+    freememMB: Math.round(os.freemem() / 1048576),
+    node: process.version,
+  };
+  info.ffmpeg = await new Promise((resolve) => {
+    execFile('ffmpeg', ['-version'], { timeout: 8000 }, (error, stdout) => {
+      if (error) resolve({ ok: false, error: String(error.message).slice(0, 160) });
+      else resolve({ ok: true, version: String(stdout || '').split('\n')[0] });
+    });
+  });
+  res.json(info);
+}));
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
 });
