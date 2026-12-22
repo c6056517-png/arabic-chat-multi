@@ -757,7 +757,10 @@
     var row = bubble.closest('.row');
     var mid = row && row.dataset ? row.dataset.mid : '';
     var role = row && row.classList.contains('me') ? 'user' : 'assistant';
-    var text = (bubble.innerText || bubble.textContent || '').trim();
+    var clone = bubble.cloneNode(true);
+    var inside = clone.querySelector ? clone.querySelector('.quote') : null;
+    if (inside && inside.parentNode) inside.parentNode.removeChild(inside);
+    var text = (clone.innerText || clone.textContent || '').trim();
     if (!mid || !text) return;
     replyTo = { id: mid, text: text.slice(0, 160), role: role };
     var bar = document.getElementById('replyBar');
