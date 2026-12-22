@@ -160,7 +160,7 @@ const CAPABILITIES = [
   {
     id: 'transcribe',
     label: 'تفريغ صوتي',
-    hint: 'محتاج مفتاح Groq (Whisper).',
+    hint: 'التفريغ الصوتي مش جاهز دلوقتي.',
   },
   {
     id: 'tts',
