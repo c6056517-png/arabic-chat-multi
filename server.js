@@ -698,16 +698,9 @@ app.get('/api/diag', asyncRoute(async (_req, res) => {
   res.json(info);
 }));
 
-// متصفح حقيقي على السيرفر: يفتح صفحة، يرجّع العنوان والنص وأول اللينكات.
-app.get('/api/browse', asyncRoute(async (req, res) => {
-  const raw = String((req.query && req.query.url) || '').trim();
-  if (!/^https?:\/\//i.test(raw)) throw new ApiError(400, 'لازم لينك يبدأ بـ http أو https.');
-  let parsedUrl;
-  try { parsedUrl = new URL(raw); } catch (error) { throw new ApiError(400, 'اللينك مش صحيح.'); }
-  const host = parsedUrl.hostname;
-  if (/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|\[::1\])/i.test(host) || /\.local$/i.test(host)) {
-    throw new ApiError(400, 'العنوان ده داخلي ومش مسموح.');
-  }
+// متصفح حقيقي على السيرفر: دالة واحدة بتفتح صفحة وترجّع محتواها.
+async function browsePage(url, options) {
+  const opts = options || {};
   const started = Date.now();
   const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
   const puppeteer = require('puppeteer-core');
@@ -724,15 +717,14 @@ app.get('/api/browse', asyncRoute(async (req, res) => {
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 900 });
-    const response = await page.goto(raw, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout || 30000 });
+    await new Promise((resolve) => setTimeout(resolve, opts.settle || 700));
     const data = await page.evaluate(() => ({
       title: document.title || '',
       text: (document.body ? document.body.innerText : '').slice(0, 4000),
       links: Array.from(document.querySelectorAll('a[href]')).slice(0, 15).map((a) => ({ text: (a.textContent || '').trim().slice(0, 80), href: a.href })),
     }));
-    res.json({
-      ok: true,
+    return {
       status: response ? response.status() : null,
       url: page.url(),
       title: data.title,
@@ -740,10 +732,82 @@ app.get('/api/browse', asyncRoute(async (req, res) => {
       links: data.links,
       ms: Date.now() - started,
       memMB: Math.round(process.memoryUsage().rss / 1048576),
-    });
+    };
   } finally {
     await browser.close().catch(() => {});
   }
+}
+
+// متصفح حقيقي على السيرفر: يفتح صفحة، يرجّع العنوان والنص وأول اللينكات.
+app.get('/api/browse', asyncRoute(async (req, res) => {
+  const raw = String((req.query && req.query.url) || '').trim();
+  if (!/^https?:\/\//i.test(raw)) throw new ApiError(400, 'لازم لينك يبدأ بـ http أو https.');
+  let parsedUrl;
+  try { parsedUrl = new URL(raw); } catch (error) { throw new ApiError(400, 'اللينك مش صحيح.'); }
+  const host = parsedUrl.hostname;
+  if (/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|\[::1\])/i.test(host) || /\.local$/i.test(host)) {
+    throw new ApiError(400, 'العنوان ده داخلي ومش مسموح.');
+  }
+  const page = await browsePage(raw);
+  res.json(Object.assign({ ok: true }, page));
+}));
+
+// وكيل بحث: يدور، يفتح أهم مصدرين بنفسه، ويرجّع إجابة بمصادرها.
+app.get('/api/agent-search', asyncRoute(async (req, res) => {
+  const query = String((req.query && req.query.q) || '').trim();
+  if (!query) throw new ApiError(400, 'اكتب اللي عايز تبحث عنه.');
+  const results = await searchWeb(query, 6).catch(() => ({ reply: '', sources: [] }));
+  const sources = (results && results.sources) || [];
+  const opened = [];
+  for (const item of sources.slice(0, 2)) {
+    try {
+      const page = await browsePage(item.url, { timeout: 25000, settle: 500 });
+      opened.push({ url: page.url, title: page.title, text: String(page.text || '').slice(0, 1800), ms: page.ms });
+    } catch (error) {
+      opened.push({ url: item.url, error: String(error.message || 'فشل').slice(0, 120) });
+    }
+  }
+  let answer = results && results.reply ? String(results.reply) : '';
+  if (opened.length) {
+    const context = opened
+      .filter((item) => item.text)
+      .map((item, index) => '(' + (index + 1) + ') ' + item.title + ' — ' + item.url + '\n' + item.text)
+      .join('\n\n');
+    if (context) {
+      const synthesized = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) =>
+          adapters.chat(provider, {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'السؤال: ' +
+                  query +
+                  '\n\nدي محتويات صفحات فتحتها بنفسي:\n' +
+                  context +
+                  '\n\nلخّص الإجابة بالعربي من المحتوى ده بس، واذكر رقم الصفحة اللي جبت منها كل معلومة. لو المعلومة مش موجودة قول إنها مش موجودة.',
+
+              },
+            ],
+            attachments: [],
+            system: 'انت بتجاوب من مصادر فتحتها، بالعربي وباختصار.',
+          }),
+        emptyMessage: '',
+        allFailedMessage: '',
+      }).catch(() => null);
+      if (synthesized && synthesized.result) answer = String(synthesized.result);
+    }
+  }
+  res.json({
+    ok: true,
+    query: query,
+    answer: answer,
+    sources: sources.map((item) => ({ title: item.title, url: item.url })),
+    opened: opened.map((item) => ({ url: item.url, title: item.title, ms: item.ms, error: item.error })),
+  });
 }));
 
 app.get('/api/health', (_req, res) => {
