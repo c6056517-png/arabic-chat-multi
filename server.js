@@ -891,18 +891,42 @@ app.post('/api/transcribe', asyncRoute(async (req, res) => {
     throw new ApiError(400, 'مفيش ملف صوتي مبعوت.');
   }
 
-  const outcome = await runWithFallback({
-    registry,
-    capability: 'transcribe',
-    run: (provider) =>
-      adapters.transcribe(provider, {
-        audio: body.audio,
-        mimeType: body.mimeType || 'audio/webm',
-        language: body.language || 'ar',
-      }),
-    emptyMessage: 'التفريغ الصوتي محتاج مفتاح Groq. ضيف GROQ_API_KEY وشغّل السيرفر تاني.',
-    allFailedMessage: 'مقدرتش أفرّغ التسجيل دلوقتي. جرّب تاني بعد شوية.',
-  });
+  const mimeType = body.mimeType || 'audio/webm';
+  const attempts = [];
+  let text = '';
+  let used = null;
+
+  // جيميناي بيفهم الصوت على الفري، فبنستخدمه الأول من غير أي مفتاح جديد.
+  const gemini = registry.find((provider) => provider.id === 'gemini' && provider.configured);
+  if (gemini) {
+    try {
+      text = await adapters.geminiTranscribe(gemini, { audio: body.audio, mimeType });
+      used = gemini;
+      attempts.push({ provider: gemini.id, ok: true });
+    } catch (error) {
+      attempts.push({ provider: gemini.id, ok: false, status: (error && error.status) || 0, error: String((error && error.message) || '').slice(0, 200) });
+    }
+  }
+
+  if (!text) {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'transcribe',
+      run: (provider) =>
+        adapters.transcribe(provider, {
+          audio: body.audio,
+          mimeType: mimeType,
+          language: body.language || 'ar',
+        }),
+      emptyMessage: 'التفريغ الصوتي مش متاح دلوقتي.',
+      allFailedMessage: 'مقدرتش أفرّغ التسجيل دلوقتي. جرّب تاني بعد شوية.',
+    });
+    text = outcome.result;
+    used = { id: outcome.provider, name: outcome.providerName, model: outcome.model };
+    attempts.push(...(outcome.attempts || []));
+  }
+
+  const outcome = { result: text, provider: used.id, providerName: used.name, model: used.model, attempts };
 
   res.json({
     text: outcome.result,
