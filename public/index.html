@@ -2593,11 +2593,7 @@
       authStep1.hidden = true;
       authStep2.hidden = false;
       var sentLine = document.getElementById('authSentLine');
-      if (sentLine) {
-        sentLine.textContent = (data && data.code)
-          ? 'مقدرناش نبعت الإيميل دلوقتي — كودك: ' + data.code
-          : 'بعتنالك كود على ' + authEmail.value.trim();
-      }
+      if (sentLine) sentLine.textContent = 'بعتنالك كود على ' + authEmail.value.trim();
       authCode.focus();
       startResendCountdown();
     } catch (error) {
@@ -2750,7 +2746,11 @@
         });
         row.appendChild(opts);
       } else if (item.action === 'voices') {
-        var voiceBtn = el('button', 'setbtn', 'اختار الصوت' + (chosenVoice ? ' (الحالي: ' + chosenVoice + ')' : ''));
+        var voiceLabel = '';
+        if (chosenVoice && voicesData && voicesData.voices) {
+          voicesData.voices.forEach(function (v) { if (v.id === chosenVoice) voiceLabel = v.label; });
+        }
+        var voiceBtn = el('button', 'setbtn', 'اختار الصوت' + (voiceLabel ? ' (الحالي: ' + voiceLabel + ')' : ''));
         voiceBtn.type = 'button';
         voiceBtn.addEventListener('click', function () {
           if (window.openVoicePanel) window.openVoicePanel();
