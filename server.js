@@ -355,11 +355,12 @@ function progressReplyFor(kind, table, edited) {
   const count = items.length;
   const first = items[0] || {};
   const label = kind === 'bars' ? 'الشرايط' : 'الجدول';
+  const units = count > 2 ? 'بنود' : 'بند';
   const options = edited
     ? [
-        'ظبطت ' + label + ' زي ما قلت: بقى ' + count + ' بنود.',
-        'عدّلت ' + label + '، وبقى ' + count + ' بند. شوف لو تمام كده.',
-        'ال' + label + ' اتعدّل (' + count + ' بند). أي تعديل تاني قولي.',
+        'ظبطت ' + label + ' زي ما قلت: بقى ' + count + ' ' + units + '.',
+        'عدّلت ' + label + '، وبقى ' + count + ' ' + units + '. شوف لو تمام كده.',
+        label + ' اتعدّل (' + count + ' ' + units + '). أي تعديل تاني قولي.',
       ]
     : [
         'كتبت ' + label + ' ببنودك زي ما هي (' + count + ' بنود)، أولها «' + (first.task || first.name || '') + '». علّم على اللي خلصته.',
@@ -462,6 +463,148 @@ function capabilitiesAnswer() {
   lines.push('');
   lines.push('اكتب طلبك على طول وأنا أنفذه.');
   return lines.join('\n');
+}
+
+function parseJsonObject(raw) {
+  const text = String(raw || '').replace(/```json|```/g, '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end === -1) return null;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// كارت الملخص المصور: HTML بخط عربي مدمج، وبعدين يتصوّر PNG.
+function summaryCardHtml(data) {
+  const escape = (value) =>
+    String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const fontBase64 = fs.existsSync(files.FONT_PATH) ? fs.readFileSync(files.FONT_PATH).toString('base64') : '';
+  const points = (Array.isArray(data.points) ? data.points : []).slice(0, 6).map((p) => String(p || '').trim()).filter(Boolean);
+  const stats = (Array.isArray(data.stats) ? data.stats : []).slice(0, 3).filter((st) => st && st.label);
+  const sections = (Array.isArray(data.sections) ? data.sections : []).slice(0, 3).filter((sec) => sec && sec.heading);
+
+  const statsHtml = stats.length
+    ? '<div class="stats">' +
+      stats
+        .map(
+          (st) =>
+            '<div class="stat"><b>' + escape(st.value) + '</b><span>' + escape(st.label) + '</span></div>'
+        )
+        .join('') +
+      '</div>'
+    : '';
+  const pointsHtml = points.length
+    ? '<h2>أهم النقط</h2><ul>' + points.map((p) => '<li>' + escape(p) + '</li>').join('') + '</ul>'
+    : '';
+  const sectionsHtml = sections
+    .map((sec) => {
+      const items = (Array.isArray(sec.points) ? sec.points : []).slice(0, 4).filter(Boolean);
+      return (
+        '<h2>' + escape(sec.heading) + '</h2><ul>' + items.map((p) => '<li>' + escape(p) + '</li>').join('') + '</ul>'
+      );
+    })
+    .join('');
+
+  return (
+    '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>' +
+    "@font-face{font-family:'MikiAr';src:url(data:font/ttf;base64," + fontBase64 + ") format('truetype');}" +
+    '*{box-sizing:border-box}' +
+    "body{margin:0;width:1080px;font-family:'MikiAr','Segoe UI',Tahoma,sans-serif;background:#f1f5fb;color:#0f172a;padding:44px}" +
+    '.card{background:#fff;border-radius:28px;padding:44px;box-shadow:0 12px 34px rgba(15,23,42,.10)}' +
+    '.band{height:10px;border-radius:999px;background:linear-gradient(90deg,#2563eb,#22c55e);margin-bottom:28px}' +
+    'h1{font-size:42px;margin:0 0 10px;line-height:1.35}' +
+    '.sub{color:#64748b;font-size:19px;margin:0 0 26px}' +
+    '.stats{display:flex;gap:16px;margin-bottom:26px}' +
+    '.stat{flex:1;background:#eef4ff;border-radius:18px;padding:18px}' +
+    '.stat b{display:block;font-size:32px;color:#1d4ed8;margin-bottom:4px}' +
+    '.stat span{font-size:17px;color:#475569}' +
+    'h2{font-size:25px;margin:26px 0 10px;color:#1e293b}' +
+    'ul{margin:0;padding-inline-start:28px}' +
+    'li{font-size:21px;line-height:1.85;margin-bottom:6px}' +
+    '.foot{margin-top:34px;color:#94a3b8;font-size:15px;border-top:1px solid #e2e8f0;padding-top:16px}' +
+    '</style></head><body><div class="card">' +
+    '<div class="band"></div>' +
+    '<h1>' + escape(data.title || 'ملخص') + '</h1>' +
+    '<p class="sub">' + escape(data.subtitle || 'ملخص سريع من الملف') + '</p>' +
+    statsHtml +
+    pointsHtml +
+    sectionsHtml +
+    '<div class="foot">ميكي</div>' +
+    '</div></body></html>'
+  );
+}
+
+const QUIZ_WORDS = /(كويز|اختبرني|امتحن|امتحني|اختبار|اسئله|أسئلة)/;
+
+function quizIntent(text) {
+  const t = reminders.normalize(text);
+  if (!t) return null;
+  const strong = /(كويز|اختبرني|امتحن|امتحني)/.test(t);
+  const soft = /(اختبار|اسئله|أسئلة)/.test(t) && /(اعمل|اعملي|جهز|هات|يلا|عايز|عاوز|ابدا)/.test(t);
+  if (!strong && !soft) return null;
+  if (/(عندي اسئله|عندي أسئلة|عايز اسال|عاوز اسال|عندي سؤال)/.test(t)) return null;
+  let count = 5;
+  const num = t.match(/([\d٠-٩]{1,2})\s*(سؤال|اسئله|أسئلة)/);
+  if (num) count = Math.min(15, Math.max(2, parseInt(toWesternDigits(num[1]), 10)));
+  return { count: count, text: String(text || '') };
+}
+
+async function buildQuiz(intent, attachments) {
+  const system =
+    'انت بتجهز كويز قصير بالعربي. رد بمصفوفة JSON بس، كل عنصر: ' +
+    '{"q":"السؤال","options":["اختيار ١","اختيار ٢","اختيار ٣","اختيار ٤"],"answer":0,"why":"سبب مختصر"}. ' +
+    'answer رقم الاختيار الصح (من 0). أربع اختيارات لكل سؤال، واحدة صح بس. من غير أي كلام تاني.';
+  const user =
+    'اعمل كويز من ' +
+    intent.count +
+    ' أسئلة عن: ' +
+    intent.text +
+    (attachments && attachments.length ? ' (الأسئلة من محتوى الملف المرفق)' : '');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: attachments || [], system: system }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const parsed = parseJsonArray(outcome && outcome.result);
+    if (parsed && parsed.length) {
+      return parsed
+        .filter((item) => item && item.q && Array.isArray(item.options) && item.options.length >= 2)
+        .slice(0, intent.count)
+        .map((item) => ({
+          q: String(item.q),
+          options: item.options.slice(0, 4).map((opt) => String(opt)),
+          answer: Math.min(Math.max(parseInt(item.answer, 10) || 0, 0), Math.min(item.options.length, 4) - 1),
+          why: String(item.why || ''),
+          picked: null,
+        }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+  return null;
+}
+
+let quizReplyTick = 0;
+
+function quizReplyFor(count) {
+  const options = [
+    'دي ' + count + ' أسئلة. اختار إجابة وأنا أصححها على طول.',
+    'جاهز: ' + count + ' أسئلة. كل سؤال أربع اختيارات، والتصحيح بيظهر فورًا.',
+    'خد ' + count + ' أسئلة على الموضوع ده. لو غلطت هقولك الصح وليه.',
+  ];
+  quizReplyTick = (quizReplyTick + 1) % options.length;
+  return options[quizReplyTick];
 }
 
 const CAPS_INTENT = /(بتعرف\s*(تعمل|تعملي)?|تعرف\s*(تعمل|تعملي)|تقدر\s*(تعمل|تعملي|تساعدني|تساعدني\s*في\s*ايه)|امكانيات|امكانيتك|قدراتك|قدرات|بتعمل\s*ايه|بتشتغل\s*ازاي|خدماتك|ايه\s*اللي\s*بتعمله|عايز\s*اعرف\s*بتعرف|help|مساعدة|مساعده)/;
@@ -1153,6 +1296,31 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     });
   }
 
+  // الكويزات: أسئلة بأربع اختيارات، والتصحيح فوري، ومحفوظة زي الجدول.
+  const quizReq = quizIntent(lastUserText) && !detectFileIntent(lastUserText) ? quizIntent(lastUserText) : null;
+  if (quizReq) {
+    send({ status: 'بجهز الأسئلة…' });
+    const questions = await buildQuiz(quizReq, attachments);
+    if (!questions || !questions.length) {
+      return finish({ error: 'مقدرتش أجهز الأسئلة دلوقتي، جرّب تاني.' });
+    }
+    const quizTable = {
+      id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: 'quiz',
+      title: 'كويز (' + questions.length + ' أسئلة)',
+      items: questions,
+    };
+    await store.saveProgress(store.ownerOf(req), quizTable).catch(() => {});
+    return finish({
+      done: true,
+      reply: quizReplyFor(questions.length),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      progress: quizTable,
+    });
+  }
+
   const reminderIntent = reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
@@ -1326,6 +1494,62 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       openVoicePanel: true,
     });
   }
+  // ملخص ملف + صورة ملخصة: بنقرا الملف، بنلخصه، وبنرسم الملخص كارت HTML وبنصوّره.
+  const summaryNorm = reminders.normalize(lastUserText);
+  const wantsSummaryImage =
+    attachments.length > 0 &&
+    /(لخص|تلخيص|ملخص|اختصر)/.test(summaryNorm) &&
+    /(صوره|صور|رسم|رسومات|انفوجرافيك|ملخصه)/.test(summaryNorm);
+  if (wantsSummaryImage) {
+    send({ status: 'بقرا الملف…' });
+    const doc = attachments.find((file) => file.kind === 'pdf' || file.kind === 'image') || attachments[0];
+    const summarized = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [
+            {
+              role: 'user',
+              content:
+                'لخص محتوى الملف ده بالعربي. رجّع JSON بس بالشكل ده: ' +
+                '{"title":"عنوان قصير","subtitle":"سطر وصف","points":["نقطة","نقطة"],' +
+                '"stats":[{"label":"اسم المؤشر","value":"القيمة"}],' +
+                '"sections":[{"heading":"عنوان قسم","points":["نقطة"]}]}. ' +
+                'من غير أي كلام تاني بره الـ JSON.',
+            },
+          ],
+          attachments: [doc],
+          system: 'انت بتلخص ملفات وترجّع JSON بس، بالعربي.',
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const summaryData = parseJsonObject(summarized && summarized.result);
+    if (!summaryData) {
+      return finish({ error: 'مقدرتش أقرا الملف وألخصه، جرّب تاني أو ابعت ملف تاني.' });
+    }
+    const points = (Array.isArray(summaryData.points) ? summaryData.points : []).filter(Boolean);
+    const replyLines = ['الخلاصة:'].concat(points.slice(0, 6).map((point) => '• ' + point));
+    let imageData = null;
+    try {
+      send({ status: 'برسم الملخص…' });
+      const png = await files.htmlToImage(summaryCardHtml(summaryData), { width: 1080 });
+      imageData = 'data:image/png;base64,' + png.toString('base64');
+    } catch (error) {
+      imageData = null;
+    }
+    if (!imageData) replyLines.push('', '(مقدرتش أطلع الصورة دلوقتي، بس ده الملخص.)');
+    return finish({
+      done: true,
+      reply: replyLines.join('\n'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      image: imageData || undefined,
+    });
+  }
+
   const fileIntent = detectFileIntent(lastUserText);
   if (fileIntent) {
     send({ status: 'بجهز الملف…' });
