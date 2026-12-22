@@ -1768,6 +1768,31 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // الكويزات: أسئلة بأربع اختيارات، والتصحيح فوري، ومحفوظة زي الجدول.
+  const quizReq = quizIntent(lastUserText) && !detectFileIntent(lastUserText) ? quizIntent(lastUserText) : null;
+  if (quizReq) {
+    send({ status: 'بجهز الأسئلة…' });
+    const questions = await buildQuiz(quizReq, attachments);
+    if (!questions || !questions.length) {
+      return finish({ error: 'مقدرتش أجهز الأسئلة دلوقتي، جرّب تاني.' });
+    }
+    const quizTable = {
+      id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: 'quiz',
+      title: 'كويز (' + questions.length + ' أسئلة)',
+      items: questions,
+    };
+    await store.saveProgress(store.ownerOf(req), quizTable).catch(() => {});
+    return finish({
+      done: true,
+      reply: quizReplyFor(questions.length),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      progress: quizTable,
+    });
+  }
+
   const reminderIntent = reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
