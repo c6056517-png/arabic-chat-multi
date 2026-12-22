@@ -267,9 +267,7 @@
   .bubble img { cursor: zoom-in; }
   .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
   #settingsPanel { flex: 1 1 auto; }
-  @media (max-width: 640px) {
-    #settingsPanel { position: fixed; inset: 0; height: 100dvh; max-height: none; z-index: 60; border-radius: 0; padding-top: 14px; }
-  }
+
   .convpanel .convlist { flex: 1 1 auto; min-height: 160px; overflow: auto; }
   .convpanel .convfoot { position: static; margin-top: 4px; padding-top: 6px; }
   #settingsPanel { max-height: 72vh; }
@@ -371,6 +369,16 @@
   .auth { display: flex; align-items: center; gap: 6px; }
   .auth .who { font-size: 11px; opacity: .7; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toast[hidden] { display: none; }
+  @media (max-width: 640px) {
+    #settingsPanel {
+      position: fixed; inset: 0; z-index: 60; border-radius: 0;
+      height: 100vh; height: 100dvh; max-height: none; width: 100%;
+      padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+      background: var(--panel);
+    }
+    #settingsPanel #settingsList { flex: 1 1 auto; min-height: 0; overflow: auto; }
+    body { overflow: hidden; }
+  }
 </style>
 </head>
 <body>
