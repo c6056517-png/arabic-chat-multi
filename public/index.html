@@ -401,6 +401,25 @@
 
   // ---------- الدوسة المطولة: نسخ النص، وحفظ/مشاركة الوسائط ----------
 
+  var sessionId = (function () {
+    var saved = localStorage.getItem('miki_session');
+    if (saved && /^[a-zA-Z0-9_-]{8,64}$/.test(saved)) return saved;
+    var bytes = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(bytes);
+    var id = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    localStorage.setItem('miki_session', id);
+    return id;
+  })();
+
+  var nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    var options = Object.assign({}, init || {});
+    var headers = new Headers(options.headers || {});
+    headers.set('X-Miki-Session', sessionId);
+    options.headers = headers;
+    return nativeFetch(input, options);
+  };
+
   var longMenu = document.createElement('div');
   longMenu.className = 'longmenu';
   longMenu.hidden = true;
