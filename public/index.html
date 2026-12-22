@@ -1146,15 +1146,20 @@
         var react = el('span', 'react', data.reaction);
         lastUserRow.appendChild(react);
       }
+      // السيرفر بيبعت الصوت جاهز مع الرد (لو المستخدم طلبه)، فبنعرضه هنا على طول.
       var madeAudio = false;
-      if (wantsVoiceReply(item.message)) madeAudio = await sendVoiceReply(data.reply);
+      if (data.audio && data.audio.data) {
+        var audioUrl = 'data:' + (data.audio.mimeType || 'audio/mpeg') + ';base64,' + data.audio.data;
+        var voiceNode = addVoiceNote(audioUrl, 'فويس نوت من ميكي');
+        voiceNode.play().catch(function () { /* المتصفح ممكن يمنع التشغيل التلقائي */ });
+        madeAudio = true;
+      }
 
-      // أي رد بيدّعي إن فيه ملف مرفق لازم يكون فيه ملف فعلًا، وإلا بنقول الحق.
-      var claimsFile = /(مرفق|هتلاقيه|الرابط ده|الملف جاهز|جهزتلك الملف|جهزت الملف|الملف الصوتي)/.test(String(data.reply || ''));
+      // حماية أخيرة: أي رد بيدّعي إن فيه ملف مرفق لازم يكون فيه ملف فعلًا.
+      var claimsFile = /(هتلاقيه|مرفق مع الرسالة|الملف مرفق|الرابط ده|جهزتلك الملف|جهزت الملف)/.test(String(data.reply || ''));
       if (claimsFile && !data.file && !madeAudio) {
         var honest = 'مقدرتش أجهز الملف ده دلوقتي، جرّب تاني.';
         if (node) { node.text = honest; node.bubble.textContent = honest; }
-        toast('مفيش ملف اتولد.');
       }
 
       history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
