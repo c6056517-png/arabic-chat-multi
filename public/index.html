@@ -255,6 +255,17 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
+  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: auto; padding: 10px 14px 14px; }
+  .convpanel[hidden] { display: none; }
+  .convhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .convtitle { font-size: 14px; color: var(--muted); }
+  .convlist { display: flex; flex-direction: column; gap: 8px; }
+  .convitem { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); cursor: pointer; }
+  .convitem.active { border-color: #2563eb; }
+  .convitem .ctext { flex: 1; min-width: 0; }
+  .convitem .ctitle { font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .convitem .cdate { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .convitem button { background: transparent; border: 0; color: var(--muted); font-size: 15px; padding: 6px; cursor: pointer; }
   .filecard { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: #16233a; border: 1px solid #2b3b58; color: #cfe0ff; text-decoration: none; font-size: 14px; word-break: break-word; }
   .filecard:active { background: #1d2a42; }
   .bubble ::selection, .bubble::selection { background: #2563eb99; color: #fff; }
@@ -289,11 +300,20 @@
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <div class="auth" id="authArea"></div>
+    <button class="clear" id="newChat" type="button">＋ محادثة جديدة</button>
+    <button class="clear" id="historyBtn" type="button">☰ المحادثات</button>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
     <button class="clear" id="clear" type="button">مسح المحادثة</button>
   </header>
 
 
+  <section class="convpanel" id="convPanel" hidden>
+    <div class="convhead">
+      <span class="convtitle">المحادثات</span>
+      <button class="clear" id="convClose" type="button">✕</button>
+    </div>
+    <div class="convlist" id="convList"></div>
+  </section>
   <main id="log" aria-live="polite"></main>
 
   <div class="files" id="files" hidden></div>
@@ -1034,6 +1054,7 @@
 
   async function deliver(item) {
     var payload = {
+      conversationId: currentConversationId,
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
@@ -1251,9 +1272,153 @@
   }
 
   // المحادثة بتتحفظ على السيرفر كمان، فبتفضل موجودة على أي جهاز.
+  // ---------- سجل المحادثات ----------
+
+  var convPanel = document.getElementById('convPanel');
+  var convList = document.getElementById('convList');
+  var convClose = document.getElementById('convClose');
+  var historyBtn = document.getElementById('historyBtn');
+  var newChatBtn = document.getElementById('newChat');
+  var conversations = [];
+  var currentConversationId = localStorage.getItem('miki_conversation') || '';
+
+  function formatConvDate(value) {
+    if (!value) return '';
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    var now = new Date();
+    var sameDay = date.toDateString() === now.toDateString();
+    var time = String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+    if (sameDay) return 'النهاردة ' + time;
+    var yesterday = new Date(now.getTime() - 86400000);
+    if (date.toDateString() === yesterday.toDateString()) return 'امبارح ' + time;
+    return date.getDate() + '/' + (date.getMonth() + 1) + ' ' + time;
+  }
+
+  function renderConversations() {
+    if (!convList) return;
+    convList.innerHTML = '';
+    if (!conversations.length) {
+      convList.appendChild(el('div', 'cdate', 'مفيش محادثات قديمة لسه.'));
+      return;
+    }
+    conversations.forEach(function (item) {
+      var row = el('div', 'convitem' + (item.id === currentConversationId ? ' active' : ''));
+      var text = el('div', 'ctext');
+      text.appendChild(el('div', 'ctitle', item.title || 'محادثة'));
+      text.appendChild(el('div', 'cdate', formatConvDate(item.updatedAt) + (item.messageCount ? ' • ' + item.messageCount + ' رسالة' : '')));
+      row.appendChild(text);
+
+      var rename = el('button', null, '✎');
+      rename.type = 'button';
+      rename.title = 'تغيير الاسم';
+      rename.addEventListener('click', function (event) {
+        event.stopPropagation();
+        var next = prompt('اسم المحادثة الجديد:', item.title || '');
+        if (!next || !next.trim()) return;
+        fetch('/api/conversations/' + encodeURIComponent(item.id), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: next.trim() })
+        }).then(function () { return loadConversations(); }).catch(function () { toast('مقدرتش أعدل الاسم.'); });
+      });
+      row.appendChild(rename);
+
+      var remove = el('button', null, '🗑');
+      remove.type = 'button';
+      remove.title = 'حذف';
+      remove.addEventListener('click', function (event) {
+        event.stopPropagation();
+        if (!confirm('تحذف المحادثة دي؟')) return;
+        fetch('/api/conversations/' + encodeURIComponent(item.id), { method: 'DELETE' })
+          .then(function () {
+            if (item.id === currentConversationId) return startNewConversation(true);
+            return loadConversations();
+          })
+          .catch(function () { toast('مقدرتش أحذف المحادثة.'); });
+      });
+      row.appendChild(remove);
+
+      row.addEventListener('click', function () { openConversation(item.id); });
+      convList.appendChild(row);
+    });
+  }
+
+  async function loadConversations() {
+    try {
+      var res = await fetch('/api/conversations');
+      var data = await res.json();
+      conversations = (data && data.conversations) || [];
+      renderConversations();
+    } catch (error) { /* خلاص */ }
+  }
+
+  async function openConversation(id) {
+    currentConversationId = id;
+    localStorage.setItem('miki_conversation', id);
+    convPanel.hidden = true;
+    try {
+      var res = await fetch('/api/history?conversationId=' + encodeURIComponent(id));
+      var data = await res.json();
+      history = ((data && data.messages) || []).filter(function (item) {
+        return item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string';
+      });
+      render();
+      save();
+    } catch (error) { toast('مقدرتش أفتح المحادثة.'); }
+    renderConversations();
+  }
+
+  async function startNewConversation(silent) {
+    try {
+      var res = await fetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'محادثة جديدة' })
+      });
+      var data = await res.json();
+      if (data && data.conversation) {
+        currentConversationId = data.conversation.id;
+        localStorage.setItem('miki_conversation', currentConversationId);
+        history = [];
+        render();
+        save();
+        await loadConversations();
+        if (!silent) toast('محادثة جديدة.');
+      }
+    } catch (error) {
+      if (!silent) toast('مقدرتش أبدأ محادثة جديدة.');
+    }
+  }
+
+  if (historyBtn) {
+    historyBtn.addEventListener('click', function () {
+      convPanel.hidden = !convPanel.hidden;
+      if (!convPanel.hidden) loadConversations();
+    });
+  }
+  if (convClose) convClose.addEventListener('click', function () { convPanel.hidden = true; });
+  if (newChatBtn) newChatBtn.addEventListener('click', function () { startNewConversation(false); });
+
+  async function ensureConversation() {
+    if (currentConversationId) return currentConversationId;
+    await startNewConversation(true);
+    return currentConversationId;
+  }
+
   async function loadServerHistory() {
     try {
-      var res = await fetch('/api/history');
+      if (!currentConversationId) {
+        var listRes = await fetch('/api/conversations');
+        var listData = await listRes.json();
+        var list = (listData && listData.conversations) || [];
+        if (list.length) {
+          currentConversationId = list[0].id;
+          localStorage.setItem('miki_conversation', currentConversationId);
+        }
+      }
+      var url = '/api/history' + (currentConversationId ? '?conversationId=' + encodeURIComponent(currentConversationId) : '');
+      var res = await fetch(url);
       var data = await res.json();
       if (data && data.enabled && Array.isArray(data.messages) && data.messages.length) {
         history = data.messages.filter(function (item) {
@@ -1569,7 +1734,7 @@
   render();
   renderFiles();
   bootAuth();
-  loadServerHistory();
+  loadConversations().then(function () { return loadServerHistory(); });
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
