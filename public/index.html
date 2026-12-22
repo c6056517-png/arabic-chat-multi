@@ -90,7 +90,8 @@
   .row.me { align-items: flex-start; }
   .row.bot { align-items: flex-end; }
   .msg-time { font-size: 10.5px; color: var(--muted); margin: 2px 6px 0; }
-  .bubble {
+  .row { touch-action: pan-y; }
+  .bubble { touch-action: pan-y; will-change: transform;
     max-width: 82%;
     -webkit-user-select: text;
     user-select: text;
@@ -509,6 +510,26 @@
   }
   var MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+  // الجلسة بتتحفظ في المتصفح (localStorage) وكمان كوكي، عشان لو الكوكي اتمسح
+  // (متصفح جوه واتساب مثلًا) الحساب يفضل مفتوح من غير تسجيل تاني.
+  var rawFetch = window.fetch.bind(window);
+  window.fetch = function (url, options) {
+    var token = '';
+    try { token = localStorage.getItem('miki_token') || ''; } catch (error) { token = ''; }
+    if (token) {
+      options = options || {};
+      var headers = new Headers(options.headers || {});
+      if (!headers.has('x-miki-token')) headers.set('x-miki-token', token);
+      options.headers = headers;
+    }
+    return rawFetch(url, options);
+  };
+
+  function saveToken(token) {
+    if (!token) return;
+    try { localStorage.setItem('miki_token', token); } catch (error) { /* خلاص */ }
+  }
+
   var log = document.getElementById('log');
   var form = document.getElementById('form');
   var input = document.getElementById('input');
@@ -800,6 +821,65 @@
 
   log.addEventListener('pointerup', endSwipe);
   log.addEventListener('pointercancel', function () { swipeStart = null; });
+
+  // سحب باللمس زي واتساب: اسحب أي رسالة لليمين (رسايلك أو رسايل ميكي) = رد عليها.
+  var touchSwipe = null;
+
+  function bubbleUnder(target) {
+    if (!target || !target.closest) return null;
+    var bubble = target.closest('.bubble');
+    if (bubble) return bubble;
+    var row = target.closest('.row');
+    return row ? row.querySelector('.bubble') : null;
+  }
+
+  log.addEventListener('touchstart', function (event) {
+    if (!event.touches || event.touches.length !== 1) { touchSwipe = null; return; }
+    var bubble = bubbleUnder(event.target);
+    if (!bubble) { touchSwipe = null; return; }
+    var point = event.touches[0];
+    touchSwipe = { x: point.clientX, y: point.clientY, bubble: bubble, dx: 0, armed: false };
+  }, { passive: true });
+
+  log.addEventListener('touchmove', function (event) {
+    if (!touchSwipe || !event.touches || event.touches.length !== 1) return;
+    var point = event.touches[0];
+    var dx = point.clientX - touchSwipe.x;
+    var dy = point.clientY - touchSwipe.y;
+    if (!touchSwipe.armed) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (dx > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        touchSwipe.armed = true;
+        clearPress();
+        try { window.getSelection().removeAllRanges(); } catch (error) { /* خلاص */ }
+      } else {
+        touchSwipe = null;
+        return;
+      }
+    }
+    if (event.cancelable) event.preventDefault();
+    var move = Math.max(0, Math.min(90, dx));
+    touchSwipe.dx = move;
+    touchSwipe.bubble.style.transform = 'translateX(' + move + 'px)';
+  }, { passive: false });
+
+  function endTouchSwipe() {
+    if (!touchSwipe) return;
+    var state = touchSwipe;
+    touchSwipe = null;
+    state.bubble.style.transform = '';
+    if (state.armed && state.dx >= 45) {
+      clearPress();
+      startReply(state.bubble);
+      if (navigator.vibrate) { try { navigator.vibrate(10); } catch (error) { /* خلاص */ } }
+    }
+  }
+
+  log.addEventListener('touchend', endTouchSwipe);
+  log.addEventListener('touchcancel', function () {
+    if (touchSwipe) touchSwipe.bubble.style.transform = '';
+    touchSwipe = null;
+  });
 
   function clearPress() {
     if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
@@ -2677,6 +2757,7 @@
       settings.dialect = /فصحى/.test(user.dialect) ? 'fusha' : 'eg';
       saveSettings();
     }
+    saveToken(data.token);
     if (user && user.email) currentUser = { sub: user.id, email: user.email, country: user.country };
     toast('اتسجلت، أهلاً بيك.');
   }
@@ -2692,7 +2773,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) { showErr(authErr, data.error || 'مقدرتش أسجّلك دلوقتي، جرّب تاني.'); return; }
-      if (data.signedIn) { afterSignup(data.user); return; }
+      if (data.signedIn) { saveToken(data.token); afterSignup(data.user); return; }
       authStep1.hidden = true;
       authStep2.hidden = false;
       var sentLine = document.getElementById('authSentLine');
@@ -2717,6 +2798,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) { showErr(authErr2, data.error || 'الكود مش صح.'); return; }
+      saveToken(data.token);
       afterSignup(data.user);
     } catch (error) {
       showErr(authErr2, 'مفيش اتصال بالإنترنت، جرّب تاني.');
@@ -2736,6 +2818,7 @@
       var res = await fetch('/api/me');
       var data = await res.json();
       if (data && data.signedIn) {
+        saveToken(data.token);
         authWrap.hidden = true;
         if (data.user && data.user.dialect) {
           var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
@@ -2759,6 +2842,7 @@
       var res = await fetch('/api/me');
       var data = await res.json();
       if (data && data.signedIn) {
+        saveToken(data.token);
         accountUser = data.user || {};
         if (data.user && data.user.dialect) {
           var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
