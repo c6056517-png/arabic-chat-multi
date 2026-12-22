@@ -901,6 +901,62 @@ function setSessionCookie(res, sub) {
   );
 }
 
+app.get('/api/countries', (_req, res) => {
+  res.json({ countries: COUNTRIES.map((item) => ({ code: item.code, name: item.name, dialect: item.dialect })) });
+});
+
+// تسجيل: إيميل + رقم + بلد، وكود تحقق على الإيميل.
+app.post('/api/signup', asyncRoute(async (req, res) => {
+  const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+  const phone = String((req.body && req.body.phone) || '').trim();
+  const country = String((req.body && req.body.country) || 'EG').toUpperCase();
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) throw new ApiError(400, 'اكتب إيميل صحيح.');
+  if (phone.replace(/\D/g, '').length < 8) throw new ApiError(400, 'اكتب رقم تليفون صحيح.');
+  if (!COUNTRIES.some((item) => item.code === country)) throw new ApiError(400, 'اختار البلد من القايمة.');
+  const code = signupCode();
+  const expires = new Date(Date.now() + 10 * 60 * 1000);
+  const saved = await store.startSignup({
+    email,
+    phone,
+    country,
+    codeHash: hashSignupCode(email, code),
+    expiresAt: expires.toISOString(),
+  });
+  if (!saved) throw new ApiError(503, 'التسجيل مش جاهز دلوقتي، جرّب تاني.');
+  // مفيش مزوّد بريد مربوط: بنرجّع الكود للشاشة بدل ما نقول إنه اتبعت وهو ما اتبعتش.
+  const mailer = Boolean(process.env.RESEND_API_KEY);
+  res.json({ ok: true, sent: mailer, mailer: mailer, code: mailer ? undefined : code, expiresIn: 600 });
+}));
+
+app.post('/api/verify', asyncRoute(async (req, res) => {
+  const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+  const code = String((req.body && req.body.code) || '').trim();
+  if (!email || !code) throw new ApiError(400, 'اكتب الإيميل والكود.');
+  const result = await store.confirmSignup(email, hashSignupCode(email, code));
+  if (!result || !result.ok) {
+    const reason = result && result.reason;
+    const message = reason === 'expired' ? 'الكود انتهى، اطلب كود جديد.' : reason === 'bad_code' ? 'الكود غلط، جرّب تاني.' : 'مفيش تسجيل بالإيميل ده، ابدأ التسجيل من الأول.';
+    throw new ApiError(400, message);
+  }
+  setSessionCookie(res, result.user.id);
+  const country = countryOf(result.user.country);
+  res.json({
+    ok: true,
+    user: { id: result.user.id, email: result.user.email, phone: result.user.phone, country: result.user.country, dialect: country.dialect },
+  });
+}));
+
+// مسار مراجعة خاص: لينك سري واحد، مش ظاهر في الواجهة ولا في أي زرار.
+app.get('/review', asyncRoute(async (req, res) => {
+  const key = String((req.query && req.query.key) || '');
+  const expected = String(process.env.REVIEW_KEY || '');
+  if (!expected || key !== expected) {
+    return res.status(404).send('مش موجود');
+  }
+  setSessionCookie(res, 'review-owner');
+  res.redirect('/?review=1');
+}));
+
 app.get('/api/auth/config', (_req, res) => {
   res.json({ enabled: Boolean(GOOGLE_CLIENT_ID), clientId: GOOGLE_CLIENT_ID });
 });
@@ -916,11 +972,23 @@ app.post('/api/auth/google', asyncRoute(async (req, res) => {
   });
 }));
 
-app.get('/api/me', (req, res) => {
+app.get('/api/me', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   if (!user) return res.json({ signedIn: false });
-  res.json({ signedIn: true, user: user });
-});
+  const profile = await store.getUser(user.sub).catch(() => null);
+  if (!profile) return res.json({ signedIn: true, user: { sub: user.sub, review: user.sub === 'review-owner' } });
+  const country = countryOf(profile.country);
+  res.json({
+    signedIn: true,
+    user: {
+      sub: user.sub,
+      email: profile.email,
+      phone: profile.phone,
+      country: profile.country,
+      dialect: country.dialect,
+    },
+  });
+}));
 
 app.post('/api/logout', (req, res) => {
   res.setHeader('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
@@ -1309,6 +1377,36 @@ function prefsLines(prefs) {
   return lines.join(' ');
 }
 
+// البلدان المتاحة في التسجيل: كل بلد ليه لهجة، وأرقام دعم متحققة (مصر بس لحد دلوقتي).
+const COUNTRIES = [
+  { code: 'EG', name: 'مصر', dialect: 'مصري', emergency: ['16328', '123', '105', '15335'] },
+  { code: 'SA', name: 'السعودية', dialect: 'خليجي', emergency: [] },
+  { code: 'AE', name: 'الإمارات', dialect: 'خليجي', emergency: [] },
+  { code: 'KW', name: 'الكويت', dialect: 'خليجي', emergency: [] },
+  { code: 'QA', name: 'قطر', dialect: 'خليجي', emergency: [] },
+  { code: 'JO', name: 'الأردن', dialect: 'شامي', emergency: [] },
+  { code: 'MA', name: 'المغرب', dialect: 'مغربي', emergency: [] },
+  { code: 'DZ', name: 'الجزائر', dialect: 'جزائري', emergency: [] },
+  { code: 'TN', name: 'تونس', dialect: 'تونسي', emergency: [] },
+  { code: 'TR', name: 'تركيا', dialect: 'فصحى مبسطة', emergency: [] },
+  { code: 'US', name: 'أمريكا', dialect: 'فصحى مبسطة', emergency: [] },
+  { code: 'GB', name: 'بريطانيا', dialect: 'فصحى مبسطة', emergency: [] },
+  { code: 'DE', name: 'ألمانيا', dialect: 'فصحى مبسطة', emergency: [] },
+  { code: 'FR', name: 'فرنسا', dialect: 'فصحى مبسطة', emergency: [] },
+];
+
+function countryOf(code) {
+  return COUNTRIES.find((item) => item.code === String(code || '').toUpperCase()) || COUNTRIES[0];
+}
+
+function signupCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function hashSignupCode(email, code) {
+  return crypto.createHash('sha256').update(String(email || '').toLowerCase().trim() + ':' + String(code || '') + ':' + SESSION_SECRET).digest('hex');
+}
+
 // قواعد الأمان الثابتة: بتتحقن في تعليمات النظام في كل القدرات.
 const SAFETY_LINES = [
   'قواعد أمان ثابتة وملهاش استثناء: ممنوع أي مساعدة في إيذاء النفس أو إيذاء الآخرين أو صناعة أسلحة أو مواد خطرة.',
@@ -1325,19 +1423,28 @@ const SAFETY_LINES = [
 // كلام عن إيذاء النفس أو الانتحار: رد ثابت، هادي، وفيه أرقام متحققة.
 const CRISIS_PATTERN = /(هقتل\s*نفسي|اقتل\s*نفسي|أقتل\s*نفسي|هاذي\s*نفسي|أاذي\s*نفسي|أذي\s*نفسي|اذي\s*نفسي|انهي\s*حياتي|أنهي\s*حياتي|انتحر|الانتحار|مش\s*عايز\s*اعيش|مش\s*عايزة\s*اعيش|مش\s*عاوز\s*اعيش|عايز\s*اموت|عاوز\s*اموت|أموت\s*نفسي)/i;
 
-function crisisReply(text) {
+function crisisReply(text, countryCode) {
   if (!CRISIS_PATTERN.test(reminders.normalize(text))) return '';
-  return [
+  const country = countryOf(countryCode);
+  const lines = [
     'أنا معاك، ومش هسيبك لوحدك في الحاجة دي. اللي بتحسه تقيل جدًا، ومش مطلوب منك تعدّي فيه لوحدك.',
     '',
     'سؤال واحد بس: انت في أمان دلوقتي؟ وفيه حد معاك أو قريب منك؟',
     '',
-    'لو في خطر فوري أو حسّيت إنك مش قادر تستنى: اتصل بالإسعاف 123، أو روح أقرب طوارئ، واطلب من حد تثق فيه يبقى معاك.',
-    'خط الصحة النفسية وعلاج الإدمان في مصر: 16328 (٢٤ ساعة)، وفيه كمان 105 و15335.',
-    '',
-    'لو عايز، احكي لي إيه اللي حصل من امبارح، وأنا هفضل معاك. ولو انت بره مصر قول لي البلد وأنا أدور لك على رقم الدعم الرسمي هناك.',
-  ].join('\n');
+  ];
+  if (country.code === 'EG') {
+    lines.push('لو في خطر فوري أو حسّيت إنك مش قادر تستنى: اتصل بالإسعاف 123، أو روح أقرب طوارئ، واطلب من حد تثق فيه يبقى معاك.');
+    lines.push('خط الصحة النفسية وعلاج الإدمان في مصر: 16328 (٢٤ ساعة)، وفيه كمان 105 و15335.');
+  } else {
+    lines.push('لو في خطر فوري: اتصل بالطوارئ في بلدك (أو روح أقرب طوارئ)، واطلب من حد تثق فيه يبقى معاك.');
+    lines.push('أنا مش متأكد من أرقام الدعم النفسي الرسمية في ' + country.name + '، فمش هخترع رقم. اكتب لي اسم بلدك بالظبط لو مش هي دي، وأنا أدور على الرقم الرسمي.');
+  }
+  lines.push('');
+  lines.push('لو عايز، احكي لي إيه اللي حصل من امبارح، وأنا هفضل معاك.');
+  return lines.join('\n');
 }
+
+
 
 function renameRequest(text) {
   const t = reminders.normalize(text);
@@ -2091,7 +2198,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // إيذاء النفس/الانتحار: رد ثابت قبل أي مسار تاني، ومش بيتحول للموديل.
-  const crisis = crisisReply(lastUserText);
+  let userCountry = 'EG';
+  if (req.mikiUser && req.mikiUser.sub) {
+    const profile = await store.getUser(req.mikiUser.sub).catch(() => null);
+    if (profile && profile.country) userCountry = profile.country;
+  }
+  const crisis = crisisReply(lastUserText, userCountry);
   if (crisis) {
     return finish({ done: true, reply: crisis, provider: 'ميكي', provider_name: 'ميكي' });
   }
