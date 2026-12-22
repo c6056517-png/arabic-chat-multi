@@ -1329,7 +1329,7 @@
   async function streamChat(payload, onDelta) {
     var res = null;
     var lastError = null;
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
         res = await fetch('/api/chat/stream', {
           method: 'POST',
@@ -1339,10 +1339,10 @@
         break;
       } catch (error) {
         lastError = error;
-        if (attempt === 0) await new Promise(function (r) { setTimeout(r, 1200); });
+        await new Promise(function (r) { setTimeout(r, 1200 * (attempt + 1)); });
       }
     }
-    if (!res) throw new Error('لا يوجد اتصال بالإنترنت، حاول مرة أخرى');
+    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'الخدمة مردّتش في الوقت المسموح، جرّب تاني');
     if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
@@ -1400,8 +1400,13 @@
       if (typingRow && typingRow.isConnected) typingRow.remove();
 
       if (!data || !data.reply) {
+        // وصلنا نص بيتكتب بس السيرفر قفل الاتصال قبل نهاية الرد: بنسيب النص بدل ما نمسحه.
+        if (node && node.text && node.row.isConnected) {
+          finishStreaming(node, 'ميكي');
+          return;
+        }
         if (node && node.row.isConnected) node.row.remove();
-        addBubble('assistant', (data && data.error) || 'حصلت مشكلة ومقدرتش أجيب الرد. جرّب تاني.', { error: true });
+        addBubble('assistant', (data && data.error) || 'الخدمة مردّتش في الوقت المسموح، جرّب تاني.', { error: true });
         return;
       }
 
