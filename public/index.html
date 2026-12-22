@@ -211,6 +211,17 @@
   button.tool.busy { opacity: .5; }
   button.send { background: var(--me); color: #fff; width: 48px; font-size: 20px; }
   button.send:disabled, button.tool:disabled { opacity: .5; cursor: default; }
+  .voicepanel { border-bottom: 1px solid var(--border, #22304a); padding: 10px 14px; background: #0d1526; }
+  .vrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .vtoggle { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .vhint { font-size: 12px; opacity: .7; }
+  .vlist { display: flex; flex-wrap: wrap; gap: 8px; }
+  .vitem { font-size: 12px; padding: 6px 10px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
+  .vitem.on { background: #2563eb; border-color: #2563eb; }
+  .vitem:disabled { opacity: .45; cursor: not-allowed; }
+  .vwrap { display: inline-flex; align-items: center; gap: 4px; }
+  .vsample { font-size: 12px; padding: 5px 8px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
+  .vsample:disabled { opacity: .4; cursor: not-allowed; }
   .clear {
     margin-inline-start: auto;
     background: transparent;
@@ -248,8 +259,16 @@
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
+    <button class="clear" id="settings" type="button">⚙ الصوت</button>
     <button class="clear" id="clear" type="button">مسح المحادثة</button>
   </header>
+  <section class="voicepanel" id="voicePanel" hidden>
+    <div class="vrow">
+      <label class="vtoggle"><input type="checkbox" id="speakToggle" checked> ميكي يرد بالصوت</label>
+      <span class="vhint" id="voiceHint"></span>
+    </div>
+    <div class="vlist" id="voiceList"></div>
+  </section>
 
   <nav class="caps" id="caps" aria-label="القدرات المتاحة"></nav>
 
@@ -450,6 +469,129 @@
     });
   }
 
+  // ---------- الصوت ----------
+
+  var settingsBtn = document.getElementById('settings');
+  var voicePanel = document.getElementById('voicePanel');
+  var voiceListEl = document.getElementById('voiceList');
+  var speakToggle = document.getElementById('speakToggle');
+  var voiceHintEl = document.getElementById('voiceHint');
+  var chosenVoice = localStorage.getItem('miki_voice') || '';
+  var speakOn = localStorage.getItem('miki_speak') !== '0';
+  var voicesData = null;
+  var currentAudio = null;
+
+  speakToggle.checked = speakOn;
+  speakToggle.addEventListener('change', function () {
+    speakOn = speakToggle.checked;
+    localStorage.setItem('miki_speak', speakOn ? '1' : '0');
+  });
+
+  settingsBtn.addEventListener('click', function () {
+    voicePanel.hidden = !voicePanel.hidden;
+    if (!voicePanel.hidden) loadVoices();
+  });
+
+  async function loadVoices() {
+    if (voicesData) { renderVoices(); return voicesData; }
+    try {
+      var res = await fetch('/api/voices');
+      voicesData = await res.json();
+      if (!chosenVoice && voicesData.defaultVoice) chosenVoice = voicesData.defaultVoice;
+      renderVoices();
+    } catch (e) {
+      voiceHintEl.textContent = 'مقدرتش أقرا الأصوات دلوقتي.';
+    }
+    return voicesData;
+  }
+
+  var SAMPLE_TEXT = 'أهلاً بيك، أنا ميكي. الصوت ده تجربة، قولّي يعجبك ولا لأ؟';
+
+  async function playSample(voice, button) {
+    var original = button.textContent;
+    button.textContent = '…';
+    button.disabled = true;
+    try {
+      var res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: SAMPLE_TEXT, voice: voice.id })
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.audio) {
+        var msg = (data && data.error) || 'مقدرتش أشغّل العينة.';
+        if (data && data.attempts && data.attempts.some(function (a) { return a.status === 429; })) {
+          msg = 'الصوت ده عليه حد مجاني ١٠ مرات في اليوم وخلص. جرّب صوت تاني من اللي شغالين.';
+        }
+        toast(msg);
+        return;
+      }
+      playAudio(data);
+    } catch (e) {
+      toast('مقدرتش أشغّل العينة.');
+    } finally {
+      button.textContent = original;
+      button.disabled = false;
+    }
+  }
+
+  function renderVoices() {
+    if (!voicesData) return;
+    voiceListEl.innerHTML = '';
+    voiceHintEl.textContent = voicesData.ttsAvailable
+      ? (chosenVoice ? 'صوتك الرسمي: ' + chosenVoice + ' — دوس 🔊 تسمع أي صوت قبل ما تختار.' : '')
+      : 'الصوت مقفول دلوقتي.';
+    (voicesData.voices || []).forEach(function (voice) {
+      var wrap = el('span', 'vwrap');
+      var btn = el('button', 'vitem' + (voice.id === chosenVoice ? ' on' : ''), voice.label);
+      btn.type = 'button';
+      btn.disabled = !voice.available;
+      btn.title = voice.available ? 'اختار الصوت ده' : (voice.reason || 'مش متاح');
+      btn.addEventListener('click', function () {
+        chosenVoice = voice.id;
+        localStorage.setItem('miki_voice', chosenVoice);
+        renderVoices();
+        toast('تمام، ' + voice.id + ' بقى صوتك الرسمي.');
+      });
+      wrap.appendChild(btn);
+      var sample = el('button', 'vsample', '🔊');
+      sample.type = 'button';
+      sample.title = 'اسمع عينة';
+      sample.disabled = !voice.available;
+      sample.addEventListener('click', function () { playSample(voice, sample); });
+      wrap.appendChild(sample);
+      voiceListEl.appendChild(wrap);
+    });
+  }
+
+  function playAudio(data) {
+    try {
+      if (currentAudio) { currentAudio.pause(); }
+      currentAudio = new Audio('data:' + (data.mimeType || 'audio/wav') + ';base64,' + data.audio);
+      currentAudio.play();
+    } catch (e) {}
+  }
+
+  async function speak(text) {
+    if (!text) return;
+    if (!chosenVoice && voicesData && voicesData.defaultVoice) chosenVoice = voicesData.defaultVoice;
+    var res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: String(text).slice(0, 2000), voice: chosenVoice })
+    });
+    var data = await res.json().catch(function () { return null; });
+    if (!res.ok || !data || !data.audio) {
+      var msg = (data && data.error) || 'مقدرتش أعمل الصوت.';
+      if (data && data.attempts && data.attempts.some(function (a) { return a.status === 429; })) {
+        msg = 'حد الصوت المجاني ٣ مرات في الدقيقة. استنى شوية وجرّب تاني.';
+      }
+      toast(msg);
+      return;
+    }
+    playAudio(data);
+  }
+
   // ---------- التذكيرات ----------
 
   var notifBtn = document.getElementById('notif');
@@ -617,6 +759,11 @@
       } else {
         var label = 'ميكي';
         addBubble('assistant', data.reply, { provider: label });
+        if (data.openVoicePanel) {
+          voicePanel.hidden = false;
+          loadVoices();
+        }
+        if (speakOn && hasCap('tts')) { speak(data.reply); }
         history.push({ role: 'assistant', content: data.reply, provider: label });
         save();
       }
@@ -643,7 +790,7 @@
       var res = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text.slice(0, 2000) })
+        body: JSON.stringify({ text: text.slice(0, 2000), voice: chosenVoice })
       });
       var data = await res.json().catch(function () { return null; });
       if (!res.ok || !data || !data.audio) {
@@ -791,6 +938,10 @@
   renderFiles();
   loadCaps();
   setTimeout(checkReminders, 800);
+  loadVoices();
+  if (location.search.indexOf('voices=1') !== -1) {
+    voicePanel.hidden = false;
+  }
   input.focus();
 })();
 </script>
