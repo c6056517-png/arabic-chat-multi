@@ -874,6 +874,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
   const lastUserText = usable[usable.length - 1].content;
 
+  if (asksAboutCapabilities(lastUserText)) {
+    return finish({
+      done: true,
+      reply: capabilitiesAnswer(),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // اختيار الصوت والتذكيرات: قواعد سريعة من غير أي نداء للموديل.
   const voiceText = reminders.normalize(lastUserText);
   const voiceIntent = !wantsVoiceReplyText(lastUserText) && /(صوت|اصوات|نبره)/.test(voiceText) &&
