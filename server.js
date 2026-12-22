@@ -82,6 +82,95 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
 });
 
+// الموديل أحيانًا بيرد بطلب أداة على شكل JSON بدل ما ينفّذ.
+// بنقرا الطلب وننفّذه بدل ما نعرضه للمستخدم كنص خام.
+function extractActionPrompt(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.indexOf('action') === -1) return null;
+  const cleaned = raw.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (error) {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try { parsed = JSON.parse(cleaned.slice(start, end + 1)); } catch (error2) { parsed = null; }
+    }
+  }
+  if (!parsed || !parsed.action) return null;
+  const action = String(parsed.action);
+  if (!/image|dall|draw|picture/i.test(action)) return null;
+  let input = parsed.action_input;
+  if (typeof input === 'string') {
+    try { input = JSON.parse(input); } catch (error) { input = { prompt: input }; }
+  }
+  const prompt = String((input && (input.prompt || input.description || input.text)) || '').trim();
+  return prompt || null;
+}
+
+// الريأكت: الموديل بيكتب في أول سطر «ريأكت: 😄» وبعدها الرد.
+function splitReaction(text) {
+  const raw = String(text || '');
+  const match = raw.match(/^\s*(?:ريأكت|رياكت|تفاعل)\s*:\s*([^\n]{1,12})\n?/);
+  if (!match) return { reaction: '', reply: raw.trim() };
+  return { reaction: match[1].trim(), reply: raw.slice(match[0].length).trim() };
+}
+
+async function generateImage(prompt) {
+  const clean = String(prompt || '').trim();
+  if (!clean) throw new ApiError(400, 'اكتب وصف الصورة الأول.');
+
+  let englishPrompt = clean;
+  if (/[\u0600-\u06FF]/.test(clean)) {
+    try {
+      const translated = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) =>
+          adapters.chat(provider, {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'Translate this image description into one concise English image-generation prompt. Reply with the English prompt only, no quotes, no explanation:\n' +
+                  clean,
+              },
+            ],
+            attachments: [],
+            system:
+              'You translate Arabic image descriptions into short English image-generation prompts. Output only the prompt text.',
+          }),
+        emptyMessage: '',
+        allFailedMessage: '',
+      });
+      const text = String(translated.result || '').trim();
+      if (text) englishPrompt = text;
+    } catch (error) {
+      // لو الترجمة فشلت، بنجرب بالبرومبت الأصلي.
+    }
+  }
+
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'image',
+    run: (provider) => adapters.image(provider, { prompt: englishPrompt }),
+    emptyMessage: 'مفيش مزوّد صور متاح دلوقتي.',
+    allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
+  });
+
+  return {
+    image: outcome.result.url || outcome.result.dataUrl,
+    prompt: clean,
+    translatedPrompt: englishPrompt,
+    mimeType: outcome.result.mime,
+    provider: outcome.provider,
+    provider_name: outcome.providerName,
+    attempts: outcome.attempts,
+  };
+}
+
 app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
@@ -284,8 +373,33 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     allFailedMessage: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.',
   });
 
+  const actionPrompt = extractActionPrompt(outcome.result);
+  if (actionPrompt) {
+    try {
+      const generated = await generateImage(actionPrompt);
+      return res.json({
+        reply: 'دي الصورة اللي طلبتها.',
+        image: generated.image,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
+    } catch (error) {
+      return res.json({
+        reply: 'حاولت أعملك الصورة بس مقدرتش دلوقتي. جرّب تاني بعد شوية.',
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
+    }
+  }
+
+  const split = splitReaction(outcome.result);
   res.json({
-    reply: outcome.result,
+    reply: split.reply,
+    reaction: split.reaction,
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
@@ -380,8 +494,30 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // لو الموديل طلب صورة، ننفّذ الطلب ونبعت الصورة بدل نص خام.
+  const actionPrompt = extractActionPrompt(outcome.result);
+  if (actionPrompt) {
+    send({ status: 'بجهز الصورة…' });
+    try {
+      const generated = await generateImage(actionPrompt);
+      return finish({
+        done: true,
+        reply: 'دي الصورة اللي طلبتها.',
+        image: generated.image,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
+    } catch (error) {
+      return finish({ done: true, reply: 'حاولت أعملك الصورة بس مقدرتش دلوقتي. جرّب تاني بعد شوية.', provider_name: 'ميكي' });
+    }
+  }
+
+  const split = splitReaction(outcome.result);
+
   // الرد بيتبعت للصفحة على أجزاء صغيرة عشان يظهر وهو بيتكتب.
-  const full = String(outcome.result || '');
+  const full = String(split.reply || '');
   const pieces = full.match(/\S+\s*/g) || [full];
   for (const piece of pieces) {
     if (closed) break;
@@ -391,6 +527,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   finish({
     done: true,
     reply: full,
+    reaction: split.reaction,
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
@@ -463,59 +600,8 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
 app.post('/api/image', asyncRoute(async (req, res) => {
   const body = req.body || {};
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
-  if (!prompt) {
-    throw new ApiError(400, 'اكتب وصف الصورة الأول.');
-  }
-
-  // البرومبت العربي مش بيمشي على مزوّدين الصور، فبنترجمه للإنجليزي بجيميناي الأول.
-  let englishPrompt = prompt;
-  if (/[\u0600-\u06FF]/.test(prompt)) {
-    try {
-      const translated = await runWithFallback({
-        registry,
-        capability: 'chat',
-        attachments: [],
-        run: (provider) =>
-          adapters.chat(provider, {
-            messages: [
-              {
-                role: 'user',
-                content:
-                  'Translate this image description into one concise English image-generation prompt. Reply with the English prompt only, no quotes, no explanation:\n' +
-                  prompt,
-              },
-            ],
-            attachments: [],
-            system:
-              'You translate Arabic image descriptions into short English image-generation prompts. Output only the prompt text.',
-          }),
-        emptyMessage: '',
-        allFailedMessage: '',
-      });
-      const text = String(translated.result || '').trim();
-      if (text) englishPrompt = text;
-    } catch (error) {
-      // لو الترجمة فشلت، بنجرب بالبرومبت الأصلي.
-    }
-  }
-
-  const outcome = await runWithFallback({
-    registry,
-    capability: 'image',
-    run: (provider) => adapters.image(provider, { prompt: englishPrompt }),
-    emptyMessage: 'مفيش مزوّد صور متاح دلوقتي.',
-    allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
-  });
-
-  res.json({
-    image: outcome.result.url || outcome.result.dataUrl,
-    prompt: prompt,
-    translatedPrompt: englishPrompt,
-    mimeType: outcome.result.mime,
-    provider: outcome.provider,
-    provider_name: outcome.providerName,
-    attempts: outcome.attempts,
-  });
+  if (!prompt) throw new ApiError(400, 'اكتب وصف الصورة الأول.');
+  res.json(await generateImage(prompt));
 }));
 
 // أي مسار تاني = 404 بشكل واضح.
