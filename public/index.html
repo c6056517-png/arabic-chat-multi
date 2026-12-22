@@ -1029,6 +1029,22 @@
     }
   }
 
+  // المحادثة بتتحفظ على السيرفر كمان، فبتفضل موجودة على أي جهاز.
+  async function loadServerHistory() {
+    try {
+      var res = await fetch('/api/history');
+      var data = await res.json();
+      if (data && data.enabled && Array.isArray(data.messages) && data.messages.length) {
+        history = data.messages.filter(function (item) {
+          return item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string';
+        });
+        render();
+      }
+    } catch (error) {
+      // بنكمل بالمحلي لو السيرفر مش متاح.
+    }
+  }
+
   async function bootAuth() {
     try {
       var res = await fetch('/api/auth/config');
@@ -1211,6 +1227,7 @@
     save();
     render();
     input.focus();
+   fetch('/api/history/clear', { method: 'POST' }).catch(function () {});
   });
 
   attachBtn.addEventListener('click', function () {
@@ -1332,6 +1349,7 @@
   render();
   renderFiles();
   bootAuth();
+  loadServerHistory();
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
