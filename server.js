@@ -1405,7 +1405,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
       : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
-    allFailedMessage: 'الطلب خد وقت أطول من المسموح، جرّب تاني.',
+    allFailedMessage: 'تعذّر إكمال الطلب، جرّب تاني',
   });
 
   const actionPrompt = extractActionPrompt(outcome.result);
@@ -1493,7 +1493,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // لو آخر رسالة مش من المستخدم، بنشيل الزيادة بدل ما نرفض الطلب.
   while (usable.length && usable[usable.length - 1].role !== 'user') usable.pop();
   if (!usable.length) {
-    return finish({ error: 'الطلب خد وقت أطول من المسموح، جرّب تاني.' });
+    return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
   const lastUserText = usable[usable.length - 1].content;
   // إعدادات المستخدم (المظهر/الأسلوب/الصوت) بتيجي مع كل رسالة.
@@ -1868,7 +1868,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
       : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
-    allFailedMessage: 'الطلب خد وقت أطول من المسموح، جرّب تاني.',
+    allFailedMessage: 'تعذّر إكمال الطلب، جرّب تاني',
   }).catch((error) => ({ error }));
 
   if (outcome.error) {
@@ -1876,7 +1876,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     // بنسجل الأكواد الحقيقية في اللوج عشان نعرف سبب الفشل بالأرقام.
     console.warn('فشل الرد:', JSON.stringify(failedAttempts));
     return finish({
-      error: 'الخدمة مردّتش في الوقت المسموح، جرّب تاني',
+      error: 'تعذّر إكمال الطلب، جرّب تاني',
       attempts: failedAttempts,
     });
   }
