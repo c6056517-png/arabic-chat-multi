@@ -1571,6 +1571,64 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       openVoicePanel: true,
     });
   }
+  // مقارنة ملفين: الفروق بينهم ومكان كل فرق.
+  const compareNorm = reminders.normalize(lastUserText);
+  const wantsCompare =
+    attachments.length >= 2 && /(قارن|مقارن|الفرق|فروق|اختلاف)/.test(compareNorm);
+  if (wantsCompare) {
+    send({ status: 'بقارن الملفين…' });
+    const two = attachments.slice(0, 2);
+    const compared = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [
+            {
+              role: 'user',
+              content:
+                'قارن بين الملفين المرفقين (الملف الأول هو الأول في الترتيب، والثاني هو اللي بعده). ' +
+                'رجّع JSON بس بالشكل ده: {"same":true أو false,"summary":"جملة واحدة",' +
+                '"differences":[{"where":"مكان الفرق: الملف الأول صفحة/قسم … والثاني صفحة/قسم …",' +
+                '"first":"اللي في الأول","second":"اللي في الثاني"}],' +
+                '"missing":["حاجة موجودة في واحد ومش في التاني"]}. ' +
+                'اذكر رقم الصفحة أو اسم القسم لكل فرق. لو مفيش فروق قول same:true. من غير أي كلام بره الـJSON.',
+            },
+          ],
+          attachments: two,
+          system: 'انت بتقارن ملفين وترجّع JSON بس، بالعربي.',
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const diffData = parseJsonObject(compared && compared.result);
+    if (!diffData) {
+      return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
+    }
+    const lines = [];
+    if (diffData.same) {
+      lines.push('الملفين متطابقين في المحتوى.');
+    } else {
+      lines.push('دي الفروق بين الملفين:');
+      const diffs = (Array.isArray(diffData.differences) ? diffData.differences : []).slice(0, 10);
+      diffs.forEach((item, index) => {
+        lines.push('');
+        lines.push((index + 1) + ') ' + (item.where || 'مكان مش محدد'));
+        if (item.first) lines.push('   في الأول: ' + item.first);
+        if (item.second) lines.push('   في التاني: ' + item.second);
+      });
+      const missing = (Array.isArray(diffData.missing) ? diffData.missing : []).slice(0, 6);
+      if (missing.length) {
+        lines.push('');
+        lines.push('موجود في واحد ومش في التاني:');
+        missing.forEach((item) => lines.push('• ' + item));
+      }
+    }
+    if (diffData.summary) lines.push('', 'الخلاصة: ' + diffData.summary);
+    return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // ملخص ملف + صورة ملخصة: بنقرا الملف، بنلخصه، وبنرسم الملخص كارت HTML وبنصوّره.
   const summaryNorm = reminders.normalize(lastUserText);
   const wantsSummaryImage =
