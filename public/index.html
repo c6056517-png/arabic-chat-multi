@@ -882,18 +882,32 @@
       });
       var data = await res.json().catch(function () { return null; });
       if (!res.ok || !data || !data.audio) {
-        var msg = (data && data.error) || 'مقدرتش أعمل الصوت.';
-        if (data && data.attempts && data.attempts.some(function (a) { return a.status === 429; })) {
-          msg = 'حد الصوت المجاني ٣ مرات في الدقيقة. استنى شوية وجرّب تاني.';
+        var throttled = data && data.attempts && data.attempts.some(function (a) { return a.status === 429; });
+        if (throttled) {
+          await new Promise(function (r) { setTimeout(r, 2500); });
+          var retry = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: String(text).slice(0, 2000), voice: voice })
+          });
+          var retryData = await retry.json().catch(function () { return null; });
+          if (retry.ok && retryData && retryData.audio) {
+            var retryUrl = 'data:' + (retryData.mimeType || 'audio/mpeg') + ';base64,' + retryData.audio;
+            var retryAudio = addVoiceNote(retryUrl);
+            retryAudio.play().catch(function () {});
+            return true;
+          }
         }
-        toast(msg);
-        return;
+        toast('مقدرتش أعمل الصوت دلوقتي، جرّب تاني.');
+        return false;
       }
       var url = 'data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio;
       var audio = addVoiceNote(url);
       audio.play().catch(function () { /* المتصفح ممكن يمنع التشغيل التلقائي */ });
+      return true;
     } catch (error) {
       toast('مقدرتش أعمل الصوت دلوقتي.');
+      return false;
     }
   }
 
@@ -1132,7 +1146,16 @@
         var react = el('span', 'react', data.reaction);
         lastUserRow.appendChild(react);
       }
-      if (wantsVoiceReply(item.message)) await sendVoiceReply(data.reply);
+      var madeAudio = false;
+      if (wantsVoiceReply(item.message)) madeAudio = await sendVoiceReply(data.reply);
+
+      // أي رد بيدّعي إن فيه ملف مرفق لازم يكون فيه ملف فعلًا، وإلا بنقول الحق.
+      var claimsFile = /(مرفق|هتلاقيه|الرابط ده|الملف جاهز|جهزتلك الملف|جهزت الملف|الملف الصوتي)/.test(String(data.reply || ''));
+      if (claimsFile && !data.file && !madeAudio) {
+        var honest = 'مقدرتش أجهز الملف ده دلوقتي، جرّب تاني.';
+        if (node) { node.text = honest; node.bubble.textContent = honest; }
+        toast('مفيش ملف اتولد.');
+      }
 
       history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
       save();
