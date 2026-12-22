@@ -473,6 +473,7 @@
         <input id="authCode" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
         <button class="go" id="authVerify" type="button">أكّد الكود</button>
         <button class="go" id="authResend" type="button" style="background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.14)">ابعته تاني (٣٠)</button>
+        <div class="setnote" style="margin-top:10px">لو الكود مجاش، دوس «ابعته تاني»، وشوف الـSpam.</div>
         <div class="note" id="authNote2" hidden></div>
         <div class="err" id="authErr2" hidden></div>
       </div>
@@ -2580,8 +2581,11 @@
     authWrap.hidden = false;
   }
 
-  // التسجيل اختياري: مفيش شاشة بتمنع الاستخدام، بيفتح من الإعدادات.
-  refreshAccount();
+  // التسجيل إجباري: مفيش استخدام قبل التسجيل (ما عدا مسار المراجعة الخاص).
+  (async function gateAccount() {
+    await refreshAccount();
+    if (!accountUser) openAuth();
+  })();
 
   }
 
@@ -2621,7 +2625,7 @@
     { key: 'export', label: 'تصدير بياناتك', action: 'export' },
     { key: 'wipe', label: 'مسح كل البيانات', action: 'wipe' },
     { section: 'حسابك' },
-    { key: 'account', label: 'التسجيل (اختياري) — عشان تحفظ شغلك', action: 'account' },
+    { key: 'account', label: 'حسابك', action: 'account' },
     { section: 'الدعم' },
     { key: 'support', label: 'الدعم الفني على واتساب', action: 'support' }
   ];
@@ -2682,7 +2686,7 @@
           inBtn.type = 'button';
           inBtn.addEventListener('click', function () { openAuth(); });
           row.appendChild(inBtn);
-          row.appendChild(el('div', 'setnote', 'تقدر تستخدم ميكي من غير تسجيل. التسجيل بس عشان شغلك يتحفظ ويتفتح من أي جهاز.'));
+          row.appendChild(el('div', 'setnote', 'لازم تسجل عشان تستخدم ميكي، وشغلك بيتحفظ ويتفتح من أي جهاز.'));
         }
       } else if (item.action === 'support') {
         var supportBtn = el('button', 'setbtn', 'كلّم الدعم على واتساب');
