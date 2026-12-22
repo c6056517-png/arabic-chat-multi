@@ -150,12 +150,12 @@ const CAPABILITIES = [
   {
     id: 'chat',
     label: 'شات',
-    hint: 'محتاج مفتاح واحد على الأقل من: Gemini أو OpenRouter أو DeepSeek أو Anthropic أو OpenAI.',
+    hint: 'الشات مش جاهز دلوقتي.',
   },
   {
     id: 'vision',
     label: 'قراءة صور و PDF',
-    hint: 'محتاج مفتاح Gemini أو OpenAI (دول اللي بيقروا صور و PDF).',
+    hint: 'قراءة الصور والـPDF مش جاهزة دلوقتي.',
   },
   {
     id: 'transcribe',
@@ -165,12 +165,12 @@ const CAPABILITIES = [
   {
     id: 'tts',
     label: 'نص لصوت',
-    hint: 'محتاج مفتاح Gemini أو ElevenLabs، أو edge-tts يكون متسطّب على السيرفر.',
+    hint: 'الصوت مش جاهز دلوقتي.',
   },
   {
     id: 'image',
     label: 'توليد صور',
-    hint: 'محتاج مزوّد صور: Grex Labs أو Pollinations (مجانيين)، أو مفتاح fal أو OpenAI.',
+    hint: 'توليد الصور مش جاهز دلوقتي.',
   },
 ];
 
