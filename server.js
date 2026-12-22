@@ -55,8 +55,12 @@ app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = (body) => {
     try {
-      if (body && typeof body === 'object' && typeof body.reply === 'string') {
-        body.reply = sanitizeReply(body.reply);
+      if (body && typeof body === 'object') {
+        if (typeof body.reply === 'string') body.reply = sanitizeReply(body.reply);
+        if (body.provider_name) body.provider_name = 'ميكي';
+        if (body.provider && typeof body.provider === 'string' && body.provider !== 'ميكي' && body.provider !== 'reminders') {
+          body.provider = 'ميكي';
+        }
       }
     } catch (error) { /* خلاص */ }
     return originalJson(body);
@@ -983,7 +987,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const send = (event) => {
     if (closed) return;
     try {
-      const clean = event && typeof event.reply === 'string' ? { ...event, reply: sanitizeReply(event.reply) } : event;
+      let clean = event && typeof event.reply === 'string' ? { ...event, reply: sanitizeReply(event.reply) } : event;
+      if (clean && typeof clean === 'object') {
+        if (clean.provider_name) clean = { ...clean, provider_name: 'ميكي' };
+        if (clean.provider && clean.provider !== 'ميكي' && clean.provider !== 'reminders' && clean.provider !== 'voice') {
+          clean = { ...clean, provider: 'ميكي' };
+        }
+      }
       res.write('data: ' + JSON.stringify(clean) + '\n\n');
     } catch (error) { closed = true; }
   };
