@@ -251,6 +251,13 @@
     box-shadow: 0 10px 30px rgba(0,0,0,.4);
     z-index: 10;
   }
+  .bubble img { cursor: zoom-in; }
+  .lightbox { position: fixed; inset: 0; background: #000000ee; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; }
+  .lightbox[hidden] { display: none; }
+  .lightbox img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 12px; touch-action: pinch-zoom; }
+  .lightbox-bar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .lightbox-bar button { padding: 10px 16px; border-radius: 999px; border: 1px solid #2b3b58; background: #101a2c; color: #e8eefc; font-size: 14px; cursor: pointer; }
+  .lightbox-bar button:first-child { background: #2563eb; border-color: #2563eb; color: #fff; }
   .toast[hidden] { display: none; }
 </style>
 </head>
@@ -288,6 +295,13 @@
 
   <input type="file" id="pickFile" accept="image/*,application/pdf" multiple hidden />
   <input type="file" id="pickAudio" accept="audio/*" hidden />
+  <div class="lightbox" id="lightbox" hidden>
+    <img id="lightboxImg" alt="صورة ميكي" />
+    <div class="lightbox-bar">
+      <button type="button" id="lightboxDownload">⬇ نزّل الصورة</button>
+      <button type="button" id="lightboxClose">✕ إغلاق</button>
+    </div>
+  </div>
   <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -882,6 +896,70 @@
     queue.push({ message: message, files: files });
     drain();
   }
+
+  // ---------- عرض الصورة كبيرة وتنزيلها ----------
+
+  var lightbox = document.getElementById('lightbox');
+  var lightboxImg = document.getElementById('lightboxImg');
+  var lightboxDownload = document.getElementById('lightboxDownload');
+  var lightboxClose = document.getElementById('lightboxClose');
+  var lightboxSrc = '';
+
+  function stampName() {
+    var d = new Date();
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return 'miki-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+
+  function openLightbox(src) {
+    if (!src) return;
+    lightboxSrc = src;
+    lightboxImg.src = src;
+    lightbox.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeLightbox() {
+    lightbox.hidden = true;
+    lightboxImg.removeAttribute('src');
+    document.body.style.overflow = '';
+  }
+
+  async function downloadLightboxImage() {
+    if (!lightboxSrc) return;
+    try {
+      var res = await fetch(lightboxSrc);
+      var blob = await res.blob();
+      var type = (blob.type || '').split('/')[1] || 'jpg';
+      var ext = type === 'jpeg' ? 'jpg' : type;
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = stampName() + '.' + ext;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      toast('الصورة اتنزلت.');
+    } catch (error) {
+      // لو التحميل المباشر اتمنع، بنفتحها في تاب جديد عشان يقدر يحفظها.
+      window.open(lightboxSrc, '_blank');
+      toast('افتح الصورة في التاب الجديد واحفظها.');
+    }
+  }
+
+  log.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target && target.tagName === 'IMG' && target.src) openLightbox(target.src);
+  });
+  lightboxClose.addEventListener('click', closeLightbox);
+  lightboxDownload.addEventListener('click', downloadLightboxImage);
+  lightbox.addEventListener('click', function (event) {
+    if (event.target === lightbox) closeLightbox();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && !lightbox.hidden) closeLightbox();
+  });
 
   async function speakText(text, button) {
     if (!hasCap('tts')) {
