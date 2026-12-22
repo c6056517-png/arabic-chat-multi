@@ -299,6 +299,16 @@
   <input type="file" id="pickAudio" accept="audio/*" hidden />
   <div class="toast" id="toast" hidden></div>
 
+  <div class="pingate" id="pinGate" hidden>
+    <div class="pinbox">
+      <h2>ميكي</h2>
+      <p>اكتب رمز الدخول مرة واحدة وهيفضل محفوظ على الجهاز ده.</p>
+      <input type="password" id="pinInput" inputmode="numeric" placeholder="رمز الدخول" autocomplete="off">
+      <button type="button" id="pinBtn">دخول</button>
+      <p class="pinerr" id="pinErr" hidden>الرمز غلط، جرّب تاني.</p>
+    </div>
+  </div>
+
 <script>
 (function () {
   var STORAGE_KEY = 'arabic-chat-history-v2';
@@ -1006,14 +1016,5 @@
   input.focus();
 })();
 </script>
-  <div class="pingate" id="pinGate" hidden>
-    <div class="pinbox">
-      <h2>ميكي</h2>
-      <p>اكتب رمز الدخول مرة واحدة وهيفضل محفوظ على الجهاز ده.</p>
-      <input type="password" id="pinInput" inputmode="numeric" placeholder="رمز الدخول" autocomplete="off">
-      <button type="button" id="pinBtn">دخول</button>
-      <p class="pinerr" id="pinErr" hidden>الرمز غلط، جرّب تاني.</p>
-    </div>
-  </div>
 </body>
 </html>
