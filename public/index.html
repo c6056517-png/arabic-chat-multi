@@ -799,6 +799,39 @@
       history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
       save();
     } catch (err) {
+      // لو الاتصال المتدفّق اتخنق، بنجرب الطريق العادي مرة واحدة قبل ما نطلع خطأ.
+      if (!node || !node.text) {
+        try {
+          var plain = await apiFetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          }, 120000);
+          var plainData = await plain.json().catch(function () { return null; });
+          if (typingRow && typingRow.isConnected) typingRow.remove();
+          if (plain.ok && plainData && plainData.reply) {
+            if (!node) node = addStreaming();
+            node.text = plainData.reply;
+            node.bubble.textContent = plainData.reply;
+            if (plainData.image) {
+              var plainPic = el('img');
+              plainPic.src = plainData.image;
+              plainPic.alt = 'صورة مولّدة';
+              node.bubble.appendChild(plainPic);
+            }
+            finishStreaming(node, 'ميكي');
+            if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
+              lastUserRow.appendChild(el('span', 'react', plainData.reaction));
+            }
+            if (speakOn && hasCap('tts')) { speak(plainData.reply); }
+            history.push({ role: 'assistant', content: plainData.reply, provider: 'ميكي' });
+            save();
+            return;
+          }
+        } catch (fallbackError) {
+          // نكمّل للرسالة اللي تحت.
+        }
+      }
       if (typingRow && typingRow.isConnected) typingRow.remove();
       var text = (err && err.message) ? err.message : 'مش قادر أوصل للسيرفر. جرّب تاني.';
       if (node && node.row.isConnected) {
