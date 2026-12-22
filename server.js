@@ -22,6 +22,7 @@ const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers'
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback } = require('./lib/pipeline');
 const reminders = require('./lib/reminders');
+const files = require('./lib/files');
 const store = require('./lib/store');
 
 const app = express();
@@ -108,6 +109,32 @@ function capabilitiesPayload() {
   };
 }
 
+// المستخدم بيطلب ملف بصيغة معيّنة.
+const FILE_FORMATS = /(pdf|docx|word|excel|xlsx|اكسل|إكسل|بوربوينت|pptx|powerpoint|عرض\s*تقديمي|csv|txt|نص|ملف)/i;
+const FILE_VERBS = /(اعمل|اعملي|اعمللي|جهز|جهزي|جهزلي|حضر|حضري|طلع|طلعلي|عايز|عاوز|محتاج|اكتب\s*لي|سجل)/;
+
+function detectFileIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!FILE_VERBS.test(t)) return null;
+  if (!/(ملف|ملفا|pdf|docx|word|excel|xlsx|اكسل|إكسل|بوربوينت|pptx|عرض تقديمي|csv)/i.test(t)) return null;
+  let format = 'pdf';
+  if (/docx|word|وورد/i.test(t)) format = 'docx';
+  else if (/xlsx|excel|اكسل|إكسل|شيت/i.test(t)) format = 'xlsx';
+  else if (/pptx|بوربوينت|powerpoint|عرض تقديمي/i.test(t)) format = 'pptx';
+  else if (/csv/i.test(t)) format = 'csv';
+  else if (/txt|ملف نصي/i.test(t)) format = 'txt';
+  else if (/pdf/i.test(t)) format = 'pdf';
+  else format = null; // نختار حسب المحتوى
+  const title = raw
+    .replace(/^(اعمل|اعملي|اعمللي|جهز|جهزي|جهزلي|حضر|حضري|طلع|طلعلي|اكتب لي|اكتبلي)\s*/i, '')
+    .replace(/(ملف|pdf|docx|word|excel|xlsx|بوربوينت|pptx|csv|txt)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return { format: format, title: title || 'ملف من ميكي' };
+}
+
 // كشف القدرات الكامل: بيتعرض لما المستخدم يسأل «بتعرف تعمل إيه» بأي صيغة.
 function capabilitiesAnswer() {
   const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
@@ -120,6 +147,7 @@ function capabilitiesAnswer() {
   if (on.has('tts')) lines.push('• أحوّل الكلام لصوت أسمعه لك (فويس نوت) لما تطلبه.');
   lines.push('• أدوّر على النت وأجيب لك المصادر مع الإجابة.');
   lines.push('• أفكّرك بحاجة في وقت معيّن، والتذكيرات بتفضل محفوظة حتى لو قفلت الصفحة.');
+  lines.push('• أجهز لك ملفات جاهزة (PDF، Word، Excel، PowerPoint، CSV) وتنزّلها على جهازك.');
   lines.push('• أحفظ المحادثة، وترجعلي بيها في أي وقت.');
   lines.push('');
   lines.push('اكتب طلبك على طول وأنا أنفذه.');
@@ -897,6 +925,53 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       openVoicePanel: true,
     });
   }
+  const fileIntent = detectFileIntent(lastUserText);
+  if (fileIntent) {
+    send({ status: 'بجهز الملف…' });
+    const written = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: usable
+            .slice(-8)
+            .concat([
+              {
+                role: 'user',
+                content:
+                  'اكتب محتوى الملف كامل: عناوين بـ #، نقاط بـ -، وأي جدول بخطوط | بين الأعمدة. من غير أي كلام تمهيدي ومن غير ```.',
+              },
+            ]),
+          attachments: [],
+          system: 'انت بتكتب محتوى ملف جاهز للعرض. رد بالمحتوى نفسه بس، بدون مقدمات ولا شرح.',
+        }),
+      emptyMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
+      allFailedMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
+    }).catch((error) => ({ error: error }));
+
+    if (written.error || !written.result) {
+      return finish({ error: 'مش قادر أجهز الملف دلوقتي، جرّب تاني.' });
+    }
+
+    try {
+      const built = await files.build({
+        title: fileIntent.title,
+        text: written.result,
+        format: fileIntent.format,
+      });
+      return finish({
+        done: true,
+        reply: 'جهزت الملف: ' + built.name,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
+      });
+    } catch (error) {
+      return finish({ error: 'حصلت مشكلة وأنا بجهز الملف، جرّب تاني.' });
+    }
+  }
+
   const reminderIntent = reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
@@ -1111,6 +1186,20 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     provider_name: outcome.providerName,
     model: outcome.model,
     attempts: outcome.attempts,
+  });
+}));
+
+app.post('/api/file', asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text : '';
+  if (!text.trim()) throw new ApiError(400, 'مفيش محتوى للملف.');
+  const built = await files.build({
+    title: typeof body.title === 'string' ? body.title : '',
+    text,
+    format: typeof body.format === 'string' ? body.format : '',
+  });
+  res.json({
+    file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
   });
 }));
 
