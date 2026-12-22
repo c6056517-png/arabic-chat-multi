@@ -541,6 +541,50 @@ function summaryCardHtml(data) {
   );
 }
 
+// بطاقات مراجعة: مصطلح قدامه وتعريف وراه.
+const CARDS_WORDS = /(بطاقات|بطاقه|بطاقة|كروت|كارت|فلاش|flashcards)/;
+
+function cardsIntent(text) {
+  const t = reminders.normalize(text);
+  if (!t) return null;
+  if (!CARDS_WORDS.test(t)) return null;
+  if (!/(اعمل|اعملي|جهز|حوّل|حول|طلع|هات|عايز|عاوز|من الملف|من المحاضره|من المحاضرة)/.test(t)) return null;
+  let count = 8;
+  const num = t.match(/([\d٠-٩]{1,2})\s*(بطاقه|بطاقة|بطاقات|كارت|كروت)/);
+  if (num) count = Math.min(20, Math.max(3, parseInt(toWesternDigits(num[1]), 10)));
+  return { count: count, text: String(text || '') };
+}
+
+async function buildCards(intent, attachments) {
+  const system =
+    'انت بتجهز بطاقات مراجعة بالعربي. رد بمصفوفة JSON بس، كل عنصر: ' +
+    '{"front":"المصطلح أو السؤال","back":"التعريف أو الإجابة في سطرين بالكتير"}. ' +
+    'من غير أي كلام تاني.';
+  const user =
+    'اعمل ' + intent.count + ' بطاقة مراجعة عن: ' + intent.text +
+    (attachments && attachments.length ? ' (من محتوى الملف المرفق)' : '');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: attachments || [], system: system }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const parsed = parseJsonArray(outcome && outcome.result);
+    if (parsed && parsed.length) {
+      return parsed
+        .filter((item) => item && item.front && item.back)
+        .slice(0, intent.count)
+        .map((item) => ({ front: String(item.front), back: String(item.back), flipped: false }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+  }
+  return null;
+}
+
 const QUIZ_WORDS = /(كويز|اختبرني|امتحن|امتحني|اختبار|اسئله|أسئلة)/;
 
 function quizIntent(text) {
@@ -1810,6 +1854,31 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
       progress: quizTable,
+    });
+  }
+
+  // بطاقات مراجعة: مصطلح قدامه وتعريف وراه، ومحفوظة زي الكويز.
+  const cardsReq = cardsIntent(lastUserText) && !detectFileIntent(lastUserText) ? cardsIntent(lastUserText) : null;
+  if (cardsReq) {
+    send({ status: 'بجهز البطاقات…' });
+    const cards = await buildCards(cardsReq, attachments);
+    if (!cards || !cards.length) {
+      return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
+    }
+    const cardsTable = {
+      id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: 'cards',
+      title: 'بطاقات مراجعة (' + cards.length + ')',
+      items: cards,
+    };
+    await store.saveProgress(store.ownerOf(req), cardsTable).catch(() => {});
+    return finish({
+      done: true,
+      reply: 'دي ' + cards.length + ' بطاقة. دوس على البطاقة تشوف التعريف.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      progress: cardsTable,
     });
   }
 
