@@ -92,6 +92,25 @@ const PROVIDERS = [
     kind: 'elevenlabs',
   },
   {
+    id: 'grexlabs',
+    name: 'Grex Labs (مجاني)',
+    keyEnv: null,
+    capabilities: ['image'],
+    defaultModel: 'a0',
+    kind: 'grexlabs',
+    baseUrl: 'https://www.grexlabs.in',
+    baseUrlEnv: 'GREXLABS_BASE_URL',
+  },
+  {
+    id: 'pollinations',
+    name: 'Pollinations (مجاني)',
+    keyEnv: null,
+    capabilities: ['image'],
+    kind: 'pollinations',
+    baseUrl: 'https://image.pollinations.ai',
+    baseUrlEnv: 'POLLINATIONS_BASE_URL',
+  },
+  {
     id: 'fal',
     name: 'fal.ai',
     keyEnv: 'FAL_API_KEY',
@@ -151,7 +170,7 @@ const CAPABILITIES = [
   {
     id: 'image',
     label: 'توليد صور',
-    hint: 'محتاج مفتاح fal أو OpenAI.',
+    hint: 'محتاج مزوّد صور: Grex Labs أو Pollinations (مجانيين)، أو مفتاح fal أو OpenAI.',
   },
 ];
 
