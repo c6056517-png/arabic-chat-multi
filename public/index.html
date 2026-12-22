@@ -258,6 +258,9 @@
   .lightbox-bar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   .lightbox-bar button { padding: 10px 16px; border-radius: 999px; border: 1px solid #2b3b58; background: #101a2c; color: #e8eefc; font-size: 14px; cursor: pointer; }
   .lightbox-bar button:first-child { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .sources { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .sources .src-label { opacity: .6; }
+  .sources a { color: #8fb8ff; text-decoration: none; word-break: break-word; }
   .voice-note { display: flex; flex-direction: column; gap: 6px; }
   .vn-label { font-size: 12px; opacity: .65; }
   .voice-note audio { width: 240px; max-width: 100%; }
@@ -751,6 +754,22 @@
     return { row: row, bubble: bubble, text: '' };
   }
 
+  function addSources(row, sources) {
+    if (!row || !sources || !sources.length) return;
+    var box = el('div', 'sources');
+    box.appendChild(el('div', 'src-label', 'المصادر:'));
+    sources.forEach(function (item, index) {
+      var link = document.createElement('a');
+      link.href = item.url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      link.textContent = (index + 1) + ') ' + (item.title || item.url);
+      box.appendChild(link);
+    });
+    row.appendChild(box);
+    scrollDown();
+  }
+
   function finishStreaming(node, provider) {
     var meta = el('div', 'meta');
     if (provider) meta.appendChild(el('span', null, provider));
@@ -837,6 +856,7 @@
         node.bubble.appendChild(pic);
       }
       finishStreaming(node, 'ميكي');
+      addSources(node.row, data.sources);
       if (data.reaction && lastUserRow && lastUserRow.isConnected) {
         var react = el('span', 'react', data.reaction);
         lastUserRow.appendChild(react);
@@ -871,6 +891,7 @@
               node.bubble.appendChild(plainPic);
             }
             finishStreaming(node, 'ميكي');
+            addSources(node.row, plainData.sources);
             if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
               lastUserRow.appendChild(el('span', 'react', plainData.reaction));
             }
@@ -1099,20 +1120,23 @@
     var original = button.textContent;
     button.textContent = '…';
     try {
+      var voice = chosenVoice;
+      if (!voice && voicesData && voicesData.defaultVoice) voice = voicesData.defaultVoice;
       var res = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text.slice(0, 2000), voice: chosenVoice })
+        body: JSON.stringify({ text: String(text).slice(0, 2000), voice: voice })
       });
       var data = await res.json().catch(function () { return null; });
       if (!res.ok || !data || !data.audio) {
         toast((data && data.error) || 'مقدرتش أعمل الصوت دلوقتي.');
         return;
       }
-      var audio = new Audio('data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio);
-      audio.play();
+      var url = 'data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio;
+      var audio = addVoiceNote(url);
+      audio.play().catch(function () { /* التشغيل التلقائي ممكن يتمنع */ });
     } catch (err) {
-      toast('مقدرتش أشغّل الصوت.');
+      toast('مقدرتش أعمل الصوت.');
     } finally {
       button.textContent = original;
     }
