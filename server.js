@@ -756,8 +756,8 @@ app.get('/api/browse', asyncRoute(async (req, res) => {
 app.get('/api/agent-search', asyncRoute(async (req, res) => {
   const query = String((req.query && req.query.q) || '').trim();
   if (!query) throw new ApiError(400, 'اكتب اللي عايز تبحث عنه.');
-  const results = await searchWeb(query, 6).catch(() => ({ reply: '', sources: [] }));
-  const sources = (results && results.sources) || [];
+  const found = await searchWeb(query, 6).catch(() => []);
+  const sources = (Array.isArray(found) ? found : []).map((item) => ({ title: item.title || item.domain || item.url, url: item.url }));
   const opened = [];
   for (const item of sources.slice(0, 2)) {
     try {
@@ -767,7 +767,7 @@ app.get('/api/agent-search', asyncRoute(async (req, res) => {
       opened.push({ url: item.url, error: String(error.message || 'فشل').slice(0, 120) });
     }
   }
-  let answer = results && results.reply ? String(results.reply) : '';
+  let answer = '';
   if (opened.length) {
     const context = opened
       .filter((item) => item.text)
