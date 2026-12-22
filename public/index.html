@@ -846,10 +846,9 @@
   function renderEmpty() {
     log.innerHTML = '';
     var box = el('div', 'empty');
-    var myName = (settings && settings.name) ? settings.name : 'ميكي';
     box.appendChild(el('b', null, (settings && settings.name)
-      ? 'أهلاً! أنا ' + myName + '. اسأل براحتك.'
-      : 'أهلاً! أنا ميكي. اسأل براحتك أو ارفع ملف.'));
+      ? 'أهلاً! أنا ' + settings.name + '. اسأل براحتك.'
+      : 'أهلاً! اسأل براحتك.'));
     var grid = el('div', 'chips');
     START_CHIPS.forEach(function (chip) {
       var btn = el('button', 'chip');
@@ -1462,7 +1461,7 @@
         await new Promise(function (r) { setTimeout(r, waits[attempt]); });
       }
     }
-    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'بجهز نفسي، جرّب تاني بعد ثانية');
+    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'تعذّر إكمال الطلب، جرّب تاني');
     if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
@@ -1516,7 +1515,7 @@
         node.bubble.textContent = node.text;
         scrollDown();
       }, function () {
-        if (typingRow && typingRow.isConnected) toast('بجهز نفسي، لحظة…');
+        if (typingRow && typingRow.isConnected) toast('لحظة واحدة…');
       });
 
       if (typingRow && typingRow.isConnected) typingRow.remove();
