@@ -28,25 +28,6 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json({ limit: '30mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// رمز دخول واحد: لو APP_PIN متظبط في البيئة، كل مسارات الـAPI بتحتاجه.
-const APP_PIN = String(process.env.APP_PIN || '').trim();
-
-app.use((req, res, next) => {
-  if (!APP_PIN) return next();
-  if (!req.path.startsWith('/api/')) return next();
-  if (req.path === '/api/health' || req.path === '/api/auth') return next();
-  const given = String(req.get('x-app-pin') || req.query.pin || '').trim();
-  if (given && given === APP_PIN) return next();
-  res.status(401).json({ error: 'محتاج رمز الدخول. اكتب الرمز اللي اتبعتلك عشان تكمل.' });
-});
-
-app.post('/api/auth', (req, res) => {
-  const given = String((req.body && req.body.pin) || '').trim();
-  if (!APP_PIN) return res.json({ ok: true, required: false });
-  if (given && given === APP_PIN) return res.json({ ok: true, required: true });
-  res.status(401).json({ ok: false, error: 'الرمز غلط. جرّب تاني.' });
-});
-
 const registry = buildRegistry(process.env);
 let edgeTtsReady = false;
 
