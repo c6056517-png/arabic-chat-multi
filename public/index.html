@@ -665,7 +665,11 @@
     var typing = el('span', 'typing');
     typing.innerHTML = '<i></i><i></i><i></i>';
     bubble.appendChild(typing);
-    bubble.appendChild(el('span', 'typing-label', 'ميكي بيكتب…'));
+    var label = el('span', 'typing-label', 'ميكي بيكتب…');
+    bubble.appendChild(label);
+    setTimeout(function () {
+      if (label.isConnected && label.textContent === 'ميكي بيكتب…') label.textContent = 'لسه بيفكر… استنى ثانية';
+    }, 12000);
     row.appendChild(bubble);
     log.appendChild(row);
     scrollDown();
