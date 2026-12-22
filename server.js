@@ -977,10 +977,20 @@ async function readPage(url, options) {
 }
 
 // قدرة واحدة: بحث → يفتح أهم النتايج بنفسه → يقراها → يرد بإجابة ومصادرها.
+// بنشيل كلمات الأمر من السؤال قبل البحث، عشان الفهرس يدور على الموضوع نفسه.
+function cleanSearchQuery(text) {
+  return String(text || '')
+    .replace(/^\s*(?:ابحث|ابحثي|ابحثلي|دور|دوري|دورلي|دور لي|دور على|هات لي|هاتلي|هات|اعمل بحث|اعمللي بحث|اعمللى بحث|عايز اعرف|عايز أعرف|عاوز اعرف|قول لي|قوليلي|قوللى|ممكن)\s*(?:عن|على|علي|لي|لى)?\s*/i, '')
+    .replace(/\b(search the web for|search the web|search for|google it|look up)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function searchAndAnswer(question, options) {
   const opts = options || {};
   const started = Date.now();
-  const found = await searchWeb(question, 6).catch(() => []);
+  const searchQuery = cleanSearchQuery(question) || question;
+  const found = await searchWeb(searchQuery, 6).catch(() => []);
   if (!found.length) {
     return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [], opened: [] };
   }
@@ -1086,7 +1096,7 @@ const SESSION_SECRET = String(process.env.SESSION_SECRET || '') ||
     ? 'miki-' + GOOGLE_CLIENT_ID
     : crypto.createHash('sha256').update('miki-session|' + String(process.env.DATABASE_URL || '') + '|' + String(process.env.REVIEW_KEY || '')).digest('hex'));
 const SESSION_COOKIE = 'miki_session';
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 365;
 
 let googleKeys = { at: 0, keys: [] };
 
@@ -1138,9 +1148,17 @@ function readCookie(req, name) {
   return found ? decodeURIComponent(found.slice(name.length + 1)) : '';
 }
 
+function sessionToken(sub) {
+  return String(sub) + '.' + signSession(sub);
+}
+
 function currentUser(req) {
   if (!SESSION_SECRET) return null;
-  const raw = readCookie(req, SESSION_COOKIE);
+  // التوكن ممكن يجي في الهيدر (المتصفح بيحفظه في localStorage)
+  // أو في الكوكي. الاتنين بنفس التوقيع، فلو الكوكي اتمسح الجلسة بتفضل شغالة.
+  const header = String((req.headers && (req.headers['x-miki-token'] || req.headers.authorization)) || '');
+  const fromHeader = header.replace(/^Bearer\s+/i, '').trim();
+  const raw = fromHeader || readCookie(req, SESSION_COOKIE);
   if (!raw) return null;
   const dot = raw.lastIndexOf('.');
   if (dot < 0) return null;
@@ -1240,6 +1258,7 @@ app.post('/api/signup', asyncRoute(async (req, res) => {
       ok: true,
       signedIn: true,
       verification: 'none',
+      token: sessionToken(user.id),
       user: { id: user.id, email: user.email, phone: user.phone, country: user.country, dialect: countryInfo.dialect },
     });
   }
@@ -1273,6 +1292,7 @@ app.post('/api/verify', asyncRoute(async (req, res) => {
   const country = countryOf(result.user.country);
   res.json({
     ok: true,
+    token: sessionToken(result.user.id),
     user: { id: result.user.id, email: result.user.email, phone: result.user.phone, country: result.user.country, dialect: country.dialect },
   });
 }));
@@ -1299,6 +1319,7 @@ app.post('/api/auth/google', asyncRoute(async (req, res) => {
   setSessionCookie(res, payload.sub);
   res.json({
     ok: true,
+    token: sessionToken(payload.sub),
     user: { sub: payload.sub, email: payload.email || '', name: payload.name || '', picture: payload.picture || '' },
   });
 }));
@@ -1307,10 +1328,11 @@ app.get('/api/me', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   if (!user) return res.json({ signedIn: false });
   const profile = await store.getUser(user.sub).catch(() => null);
-  if (!profile) return res.json({ signedIn: true, user: { sub: user.sub, review: user.sub === 'review-owner' } });
+  if (!profile) return res.json({ signedIn: true, token: sessionToken(user.sub), user: { sub: user.sub, review: user.sub === 'review-owner' } });
   const country = countryOf(profile.country);
   res.json({
     signedIn: true,
+    token: sessionToken(user.sub),
     user: {
       sub: user.sub,
       email: profile.email,
