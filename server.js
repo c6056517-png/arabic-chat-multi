@@ -702,44 +702,352 @@ app.get('/api/diag', asyncRoute(async (_req, res) => {
   res.json(info);
 }));
 
-// متصفح حقيقي على السيرفر: دالة واحدة بتفتح صفحة وترجّع محتواها.
+// ---------- قراءة صفحة من النت ----------
+// مواقع كتير بترفض المتصفح المجرّد (Cloudflare) وبتسمح لطلب عادي، ومواقع تانية بالعكس.
+// فبنجرّب أربع طرق بالترتيب: طلب عادي → متصفح حقيقي → قارئ صفحات → نسخة محفوظة.
+const PAGE_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+const CHALLENGE_HINT =
+  /(just a moment|attention required|checking your browser|cf-browser-verification|cf-challenge|enable javascript and cookies|verify you are human|access denied|unusual traffic|ddos protection|are you a robot)/i;
+
+function decodeEntities(text) {
+  const named = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—',
+    ndash: '–', laquo: '«', raquo: '»', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”',
+  };
+  return String(text || '').replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (whole, code) => {
+    if (code.charAt(0) === '#') {
+      const num = code.charAt(1).toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(num) && num > 0 && num < 1114112 ? String.fromCodePoint(num) : ' ';
+    }
+    const value = named[code.toLowerCase()];
+    return value === undefined ? whole : value;
+  });
+}
+
+function htmlToText(html) {
+  let out = String(html || '');
+  out = out.replace(/<!--[\s\S]*?-->/g, ' ');
+  out = out.replace(/<(script|style|noscript|template|svg|iframe|head)[\s\S]*?<\/\1>/gi, ' ');
+  out = out.replace(/<br\s*\/?>/gi, '\n');
+  out = out.replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|footer|blockquote|td)>/gi, '\n');
+  out = out.replace(/<[^>]+>/g, ' ');
+  out = decodeEntities(out);
+  out = out.replace(/[ \t\u00a0]+/g, ' ');
+  out = out.replace(/\n\s*\n+/g, '\n');
+  return out.trim();
+}
+
+function htmlTitle(html) {
+  const match = String(html || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  return match ? decodeEntities(match[1]).replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+}
+
+function htmlLinks(html, baseUrl) {
+  const out = [];
+  const re = /<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = re.exec(String(html || ''))) && out.length < 15) {
+    const text = htmlToText(match[2]).slice(0, 80);
+    if (!text) continue;
+    try {
+      out.push({ text, href: new URL(decodeEntities(match[1]), baseUrl).href });
+    } catch (error) {
+      /* لينك مش صحيح، بنسيبه */
+    }
+  }
+  return out;
+}
+
+// الصفحة اتقفلت؟ (تحقق المتصفح أو صفحة فاضية)
+const ERROR_PAGE_HINT = /^(400|401|403|404|429|500|502|503)\b|too many requests|forbidden|access denied|not found|rate limit|service unavailable|bad gateway/i;
+
+function pageIsBlocked(page) {
+  if (!page) return true;
+  const text = String(page.text || '');
+  const title = String(page.title || '');
+  if (ERROR_PAGE_HINT.test(title)) return true;
+  if (CHALLENGE_HINT.test(title) || CHALLENGE_HINT.test(text.slice(0, 800))) return true;
+  if (text.replace(/\s/g, '').length < 300) return true;
+  return false;
+}
+
+// الصفحة مفيدة فعلًا؟ لازم فيها كلام حقيقي، مش تحقق ولا صفحة خطأ ولا حتة فاضية.
+function pageIsUseful(page) {
+  if (!page || !page.ok || pageIsBlocked(page)) return false;
+  const text = String(page.text || '');
+  const sentences = text.split(/[.!?؟\n]+/).filter((line) => line.trim().length >= 40);
+  return sentences.length >= 3;
+}
+
+// ١) طلب عادي زي المتصفح: أسرع طريقة، وبتعدّي مواقع كتير بترفض المتصفح المجرّد.
+async function fetchPageHttp(url, timeoutMs) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 12000);
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'user-agent': PAGE_UA,
+        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'accept-language': 'ar,en-US;q=0.8,en;q=0.7',
+      },
+    });
+    const type = String(res.headers.get('content-type') || '');
+    if (type && !/text\/html|text\/plain|application\/xhtml|application\/xml|text\/xml/i.test(type)) {
+      return { ok: false, url: res.url || url, status: res.status, via: 'http', error: 'مش صفحة ويب', ms: Date.now() - started };
+    }
+    let html = await res.text();
+    if (html.length > 1500000) html = html.slice(0, 1500000);
+    const finalUrl = res.url || url;
+    return {
+      ok: true,
+      status: res.status,
+      url: finalUrl,
+      title: htmlTitle(html),
+      text: htmlToText(html).slice(0, 6000),
+      links: htmlLinks(html, finalUrl),
+      via: 'http',
+      ms: Date.now() - started,
+    };
+  } catch (error) {
+    return { ok: false, url, via: 'http', error: String((error && error.message) || '').slice(0, 120), ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ٢) متصفح حقيقي على السيرفر: بيفتح الصفحة وينفّذ الجافاسكريبت بتاعها.
 async function browsePage(url, options) {
   const opts = options || {};
   const started = Date.now();
-  const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
-  const puppeteer = require('puppeteer-core');
-  const executablePath = await chromium.executablePath();
   let browser = null;
-  for (let attempt = 0; attempt < 3 && !browser; attempt++) {
-    try {
-      browser = await puppeteer.launch({ args: chromium.args, executablePath, headless: 'shell' });
-    } catch (error) {
-      await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
-    }
-  }
-  if (!browser) throw new ApiError(503, 'تعذّر إكمال الطلب، جرّب تاني');
   try {
+    const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
+    const puppeteer = require('puppeteer-core');
+    const executablePath = await chromium.executablePath();
+    for (let attempt = 0; attempt < 2 && !browser; attempt++) {
+      try {
+        browser = await puppeteer.launch({
+          args: [...chromium.args, '--lang=ar-EG,ar', '--disable-blink-features=AutomationControlled'],
+          executablePath,
+          headless: 'shell',
+        });
+      } catch (error) {
+        await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+      }
+    }
+    if (!browser) {
+      return { ok: false, url, via: 'browser', error: 'المتصفح مش قادر يفتح', ms: Date.now() - started };
+    }
     const page = await browser.newPage();
+    await page.setUserAgent(PAGE_UA);
+    await page.setExtraHTTPHeaders({ 'accept-language': 'ar,en-US;q=0.8,en;q=0.7' });
     await page.setViewport({ width: 1280, height: 900 });
-    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout || 30000 });
-    await new Promise((resolve) => setTimeout(resolve, opts.settle || 700));
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    });
+    let response = null;
+    try {
+      response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout || 22000 });
+    } catch (error) {
+      // الصفحة ممكن تكون فتحت رغم المهلة، بنقراها برضه.
+    }
+    await new Promise((resolve) => setTimeout(resolve, opts.settle || 900));
     const data = await page.evaluate(() => ({
       title: document.title || '',
-      text: (document.body ? document.body.innerText : '').slice(0, 4000),
-      links: Array.from(document.querySelectorAll('a[href]')).slice(0, 15).map((a) => ({ text: (a.textContent || '').trim().slice(0, 80), href: a.href })),
+      text: (document.body ? document.body.innerText : '').slice(0, 6000),
+      links: Array.from(document.querySelectorAll('a[href]')).slice(0, 15).map((a) => ({
+        text: (a.textContent || '').trim().slice(0, 80),
+        href: a.href,
+      })),
     }));
     return {
+      ok: true,
       status: response ? response.status() : null,
       url: page.url(),
       title: data.title,
       text: data.text,
       links: data.links,
+      via: 'browser',
       ms: Date.now() - started,
       memMB: Math.round(process.memoryUsage().rss / 1048576),
     };
+  } catch (error) {
+    return { ok: false, url, via: 'browser', error: String((error && error.message) || '').slice(0, 120), ms: Date.now() - started };
   } finally {
-    await browser.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
   }
+}
+
+// ٣) قارئ صفحات: بيجيب الصفحة من سيرفر تاني بيعدّي التحقق، ويرجّعها نص.
+async function fetchPageReader(url, timeoutMs) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 18000);
+  try {
+    const res = await fetch('https://r.jina.ai/' + url, {
+      signal: controller.signal,
+      headers: { 'user-agent': PAGE_UA, accept: 'text/plain' },
+    });
+    if (!res.ok) {
+      return { ok: false, url, status: res.status, via: 'reader', error: 'القارئ رفض (' + res.status + ')', ms: Date.now() - started };
+    }
+    let body = await res.text();
+    if (body.length > 400000) body = body.slice(0, 400000);
+    const titleMatch = body.match(/^\s*Title:\s*(.+)$/m);
+    const title = titleMatch ? titleMatch[1].trim().slice(0, 200) : '';
+    const text = body
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*(Title|URL Source|Published Time|Markdown Content):.*$/gm, ' ')
+      .replace(/\n{2,}/g, '\n')
+      .trim();
+    return { ok: true, url, status: res.status, title, text: text.slice(0, 6000), via: 'reader', ms: Date.now() - started };
+  } catch (error) {
+    return { ok: false, url, via: 'reader', error: String((error && error.message) || '').slice(0, 120), ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ٤) آخر حل: نسخة محفوظة من الصفحة في الأرشيف.
+async function fetchPageArchive(url, timeoutMs) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs || 10000, 10000));
+  try {
+    const res = await fetch('https://archive.org/wayback/available?url=' + encodeURIComponent(url), { signal: controller.signal });
+    const data = await res.json().catch(() => null);
+    const snapshot = data && data.archived_snapshots && data.archived_snapshots.closest && data.archived_snapshots.closest.url;
+    if (!snapshot) return { ok: false, url, via: 'archive', error: 'مفيش نسخة محفوظة', ms: Date.now() - started };
+    const page = await fetchPageHttp(snapshot, 12000);
+    if (!page.ok) return { ok: false, url, via: 'archive', error: page.error, ms: Date.now() - started };
+    return Object.assign({}, page, { url, via: 'archive', ms: Date.now() - started });
+  } catch (error) {
+    return { ok: false, url, via: 'archive', error: String((error && error.message) || '').slice(0, 120), ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// دالة واحدة: بترجّع صفحة مقروءة مهما كانت حماية الموقع، وبتقول جابتها إزاي.
+async function readPage(url, options) {
+  const opts = options || {};
+  const started = Date.now();
+  const budget = opts.budgetMs || 40000;
+  const left = () => budget - (Date.now() - started);
+  const tried = [];
+
+  const simple = await fetchPageHttp(url, Math.min(opts.httpTimeout || 12000, Math.max(left(), 3000)));
+  tried.push({ via: 'http', ok: pageIsUseful(simple) });
+  if (pageIsUseful(simple)) return Object.assign({}, simple, { tried });
+
+  if (opts.browser !== false && left() > 8000) {
+    const browserPage = await browsePage(url, { timeout: Math.min(opts.timeout || 22000, left() - 2000), settle: opts.settle || 900 });
+    tried.push({ via: 'browser', ok: pageIsUseful(browserPage) });
+    if (pageIsUseful(browserPage)) return Object.assign({}, browserPage, { tried });
+  }
+
+  if (left() > 6000) {
+    const reader = await fetchPageReader(url, Math.min(opts.readerTimeout || 18000, left() - 1000));
+    tried.push({ via: 'reader', ok: pageIsUseful(reader) });
+    if (pageIsUseful(reader)) return Object.assign({}, reader, { tried });
+  }
+
+  if (left() > 4000) {
+    const archive = await fetchPageArchive(url, Math.min(10000, left() - 1000));
+    tried.push({ via: 'archive', ok: pageIsUseful(archive) });
+    if (pageIsUseful(archive)) return Object.assign({}, archive, { tried });
+  }
+
+  return {
+    ok: false,
+    url,
+    title: '',
+    text: '',
+    links: [],
+    via: '',
+    tried,
+    ms: Date.now() - started,
+    error: 'الصفحة مش بتفتح (جربت المتصفح والطلب العادي والقارئ والأرشيف)',
+  };
+}
+
+// قدرة واحدة: بحث → يفتح أهم النتايج بنفسه → يقراها → يرد بإجابة ومصادرها.
+async function searchAndAnswer(question, options) {
+  const opts = options || {};
+  const started = Date.now();
+  const found = await searchWeb(question, 6).catch(() => []);
+  if (!found.length) {
+    return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [], opened: [] };
+  }
+  const targets = found.slice(0, opts.open || 3);
+  const pages = [];
+  const opened = [];
+  let browserBudget = 1;
+  for (const item of targets) {
+    if (Date.now() - started > (opts.timeBudgetMs || 45000)) break;
+    const page = await readPage(item.url, { browser: browserBudget > 0, budgetMs: 30000, settle: 600 });
+    const enough = pageIsUseful(page);
+    if (enough && page.via === 'browser') browserBudget -= 1;
+    opened.push({
+      url: item.url,
+      title: (page && page.title) || item.title,
+      via: (page && page.via) || '',
+      ok: enough,
+      error: enough ? '' : ((page && page.error) || 'محتوى قليل'),
+    });
+    if (enough) pages.push({ url: item.url, title: page.title || item.title, text: String(page.text).slice(0, 2600), via: page.via });
+  }
+
+  let reply = '';
+  if (pages.length) {
+    const context = pages.map((page, index) => '(' + (index + 1) + ') ' + page.title + ' — ' + page.url + '\n' + page.text).join('\n\n');
+    const extra = found
+      .filter((item) => !pages.some((page) => page.url === item.url))
+      .slice(0, 3)
+      .map((item, index) => '[' + (pages.length + index + 1) + '] ' + item.title + ' — ' + item.url + '\n' + (item.snippet || ''))
+      .join('\n\n');
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [
+            {
+              role: 'user',
+              content:
+                'السؤال: ' +
+                question +
+                '\n\nدي محتويات الصفحات اللي فتحتها بنفسي وقرأتها:\n' +
+                context +
+                (extra ? '\n\nومقتطفات من نتايج تانية مفتوحتش (استخدمها بس لو الصفحات مش كفاية):\n' + extra : '') +
+                '\n\nجاوب على السؤال بالعامية المصرية من المحتوى ده بس، واذكر رقم الصفحة بين قوسين جنب كل معلومة زي (١) أو (2). لو السؤال بيطلب أسعار أو مواعيد أو أسماء، اكتب اللي في الصفحات بالظبط. ولو المعلومة مش موجودة في الصفحات، قول إنها مش موجودة ومتألفش حاجة.',
+            },
+          ],
+          attachments: [],
+          system: 'انت بتجاوب من صفحات فتحتها وقرأتها، بالعربي وباختصار وبدون تأليف.',
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    if (outcome && outcome.result) reply = String(outcome.result).trim();
+  }
+
+  if (!reply && pages.length) {
+    reply = 'دي أهم اللي لقيته:\n\n' + pages.slice(0, 3).map((page, index) => '(' + (index + 1) + ') ' + page.title + '\n' + page.text.slice(0, 500)).join('\n\n');
+  }
+  if (!reply) {
+    const lines = found.slice(0, 3).map((item) => '• ' + item.title + '\n' + (item.snippet || item.url)).join('\n\n');
+    reply = 'الصفحات نفسها مش بتفتح دلوقتي، دي أهم نتايج لقيتها:\n\n' + lines;
+  }
+
+  const sources = (pages.length ? pages : found.slice(0, 4)).map((item) => ({ title: item.title, url: item.url }));
+  return { reply, sources, opened };
 }
 
 // متصفح حقيقي على السيرفر: يفتح صفحة، يرجّع العنوان والنص وأول اللينكات.
@@ -752,72 +1060,17 @@ app.get('/api/browse', asyncRoute(async (req, res) => {
   if (/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|\[::1\])/i.test(host) || /\.local$/i.test(host)) {
     throw new ApiError(400, 'العنوان ده داخلي ومش مسموح.');
   }
-  const page = await browsePage(raw);
+  const page = await readPage(raw, { timeout: 25000 });
+  if (!page.ok) throw new ApiError(503, 'الصفحة دي مش بتفتح دلوقتي (مقفولة أو بطيئة). جرّب لينك تاني.');
   res.json(Object.assign({ ok: true }, page));
 }));
 
-// وكيل بحث: يدور، يفتح أهم مصدرين بنفسه، ويرجّع إجابة بمصادرها.
+// وكيل بحث: يدور، يفتح أهم النتايج بنفسه، يقراها، ويرجّع إجابة بمصادرها.
 app.get('/api/agent-search', asyncRoute(async (req, res) => {
   const query = String((req.query && req.query.q) || '').trim();
   if (!query) throw new ApiError(400, 'اكتب اللي عايز تبحث عنه.');
-  const found = await searchWeb(query, 6).catch(() => []);
-  const sources = (Array.isArray(found) ? found : []).map((item) => ({ title: item.title || item.domain || item.url, url: item.url }));
-  const opened = [];
-  for (const item of sources.slice(0, 2)) {
-    try {
-      const page = await browsePage(item.url, { timeout: 25000, settle: 500 });
-      opened.push({ url: page.url, title: page.title, text: String(page.text || '').slice(0, 1800), ms: page.ms });
-    } catch (error) {
-      opened.push({ url: item.url, error: String(error.message || 'فشل').slice(0, 120) });
-    }
-  }
-  const blocked = (item) => !item.text || item.text.length < 250 || /just a moment|attention required|checking your browser|cf-browser-verification/i.test(item.text);
-  let answer = '';
-  if (opened.length) {
-    const context = opened
-      .filter((item) => item.text)
-      .map((item, index) => '(' + (index + 1) + ') ' + item.title + ' — ' + item.url + '\n' + item.text)
-      .join('\n\n');
-    if (context && opened.filter((item) => !blocked(item)).length) {
-      const synthesized = await runWithFallback({
-        registry,
-        capability: 'chat',
-        attachments: [],
-        run: (provider) =>
-          adapters.chat(provider, {
-            messages: [
-              {
-                role: 'user',
-                content:
-                  'السؤال: ' +
-                  query +
-                  '\n\nدي محتويات صفحات فتحتها بنفسي:\n' +
-                  context +
-                  '\n\nلخّص الإجابة بالعربي من المحتوى ده بس، واذكر رقم الصفحة اللي جبت منها كل معلومة. لو المعلومة مش موجودة قول إنها مش موجودة.',
-
-              },
-            ],
-            attachments: [],
-            system: 'انت بتجاوب من مصادر فتحتها، بالعربي وباختصار.',
-          }),
-        emptyMessage: '',
-        allFailedMessage: '',
-      }).catch(() => null);
-      if (synthesized && synthesized.result) answer = String(synthesized.result);
-    }
-  }
-  // لو المواقع قفلت الباب (تحقق المتصفح)، بنجاوب من مقتطفات نتايج البحث نفسها.
-  if (!answer && sources.length) {
-    const fromSearch = await answerFromWeb(query).catch(() => null);
-    if (fromSearch && fromSearch.reply) answer = String(fromSearch.reply);
-  }
-  res.json({
-    ok: true,
-    query: query,
-    answer: answer,
-    sources: sources.map((item) => ({ title: item.title, url: item.url })),
-    opened: opened.map((item) => ({ url: item.url, title: item.title, ms: item.ms, error: item.error })),
-  });
+  const result = await searchAndAnswer(query, { open: 3 });
+  res.json({ ok: true, query: query, answer: result.reply, sources: result.sources, opened: result.opened });
 }));
 
 app.get('/api/health', (_req, res) => {
@@ -1228,9 +1481,17 @@ async function searchWeb(query, limit = 5) {
   const clean = merged.filter((item) => !isSpammy(item) && onTopic(item));
   const tokens = String(query).split(/\s+/).filter((word) => word.length >= 3);
   const queryIsArabic = /[\u0600-\u06FF]/.test(query);
+  const wantsFresh = /(اليوم|النهاردة|النهارده|دلوقتي|حالياً|حاليا|أسعار|اسعار|سعر|نتيجة|مباراة|أخبار|اخبار)/.test(query);
+  const currentYear = new Date().getFullYear();
   const score = (item) => {
     const text = (item.title || '') + ' ' + (item.snippet || '');
     let value = domainScore(item.domain) * 3;
+    if (wantsFresh) {
+      const years = ((item.url || '') + ' ' + text).match(/\b(20[0-2][0-9])\b/g) || [];
+      const old = years.some((year) => Number(year) < currentYear);
+      if (old) value -= 5;
+      if (text.indexOf(String(currentYear)) > -1) value += 2;
+    }
     value += tokens.filter((token) => text.indexOf(token) > -1).length * 2;
     if (item.snippet && item.snippet.length > 60) value += 2;
     if (item.index === 'web') value += 1;
@@ -1253,30 +1514,8 @@ async function searchWeb(query, limit = 5) {
 }
 
 async function answerFromWeb(question) {
-  const results = await searchWeb(question, 5);
-  if (!results.length) {
-    return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [] };
-  }
-  const top = results.slice(0, 3);
-  let reply = '';
-  try {
-    const outcome = await runWithFallback({
-      registry,
-      capability: 'chat',
-      attachments: [],
-      run: (provider) => adapters.answerWithUrls(provider, { question, urls: top.map((item) => item.url), snippets: results }),
-      emptyMessage: '',
-      allFailedMessage: '',
-    });
-    reply = outcome.result;
-  } catch (error) {
-    reply = '';
-  }
-  if (!reply) {
-    const lines = results.slice(0, 3).map((item) => '• ' + item.title + '\n' + item.snippet).join('\n\n');
-    reply = 'دي أهم اللي لقيته:\n\n' + lines;
-  }
-  return { reply, sources: results.slice(0, 4).map((item) => ({ title: item.title, url: item.url })) };
+  const result = await searchAndAnswer(question, { open: 3 });
+  return { reply: result.reply, sources: result.sources };
 }
 
 // المستخدم بيطلب إن الرد يوصله فويس نوت (مش تغيير الصوت).
@@ -2609,7 +2848,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
-    send({ status: 'بدور على النت…' });
+    send({ status: 'بدور وبفتح الصفحات وبقراها…' });
     const web = await answerFromWeb(lastUserText);
     const pieces2 = String(web.reply).match(/\S+\s*/g) || [String(web.reply)];
     for (const piece of pieces2) {
