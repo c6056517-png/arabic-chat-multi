@@ -330,7 +330,18 @@ async function searchWeb(query, limit = 5) {
     merged.push(item);
   });
   const clean = merged.filter((item) => !isSpammy(item));
-  const score = (item) => domainScore(item.domain) * 3 + (item.snippet && item.snippet.length > 60 ? 2 : 0) + (item.index === 'web' ? 1 : 0);
+  const tokens = String(query).split(/\s+/).filter((word) => word.length >= 3);
+  const queryIsArabic = /[\u0600-\u06FF]/.test(query);
+  const score = (item) => {
+    const text = (item.title || '') + ' ' + (item.snippet || '');
+    let value = domainScore(item.domain) * 3;
+    value += tokens.filter((token) => text.indexOf(token) > -1).length * 2;
+    if (item.snippet && item.snippet.length > 60) value += 2;
+    if (item.index === 'web') value += 1;
+    // نتايج الاستعلام الإنجليزي بتبعد عن الموضوع لما السؤال عربي ومفيهاش كلمة عربية.
+    if (queryIsArabic && !/[\u0600-\u06FF]/.test(text)) value -= 6;
+    return value;
+  };
   clean.sort((a, b) => score(b) - score(a));
   // مش أكتر من نتيجتين من نفس الدومين.
   const perDomain = {};
