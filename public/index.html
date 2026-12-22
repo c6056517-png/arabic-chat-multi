@@ -265,7 +265,11 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
-  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
+  #settingsPanel { flex: 1 1 auto; }
+  @media (max-width: 640px) {
+    #settingsPanel { position: fixed; inset: 0; height: 100dvh; max-height: none; z-index: 60; border-radius: 0; padding-top: 14px; }
+  }
   .convpanel .convlist { flex: 1 1 auto; min-height: 160px; overflow: auto; }
   .convpanel .convfoot { position: static; margin-top: 4px; padding-top: 6px; }
   #settingsPanel { max-height: 72vh; }
@@ -795,7 +799,10 @@
   function renderEmpty() {
     log.innerHTML = '';
     var box = el('div', 'empty');
-    box.appendChild(el('b', null, 'أهلاً! أنا ميكي. اسأل عن أي شيء أو ارفع ملف.'));
+    var myName = (settings && settings.name) ? settings.name : 'ميكي';
+    box.appendChild(el('b', null, (settings && settings.name)
+      ? 'أهلاً! أنا ' + myName + '. اسأل براحتك.'
+      : 'أهلاً! أنا ميكي. اسأل براحتك أو ارفع ملف.'));
     var grid = el('div', 'chips');
     START_CHIPS.forEach(function (chip) {
       var btn = el('button', 'chip');
@@ -1598,6 +1605,16 @@
   function send(text) {
     var clean = String(text || '').trim();
     if (!clean && pending.length === 0) return;
+
+    // «انا هسميك جمعه» / «اسمك كذا»: بنحفظ الاسم مع المستخدم ويفضل بعد الريفريش.
+    var renamed = clean.match(/(?:انا\s+هسميك|هسميك|اسمك|هتنادي\s+بـ?|هناديك)\s+([\u0600-\u06FF]{2,15})/);
+    if (renamed && renamed[1]) {
+      var wanted = renamed[1].replace(/[.،!؟]/g, '').trim();
+      if (wanted && wanted !== 'ميكي') {
+        settings.name = wanted;
+        saveSettings();
+      }
+    }
 
     var message = clean || 'اشرح اللي في الملف ده بالتفصيل.';
     var files = pending.slice();
