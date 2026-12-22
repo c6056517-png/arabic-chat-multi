@@ -1147,9 +1147,11 @@
   }
 
   async function loadProgressFor(conversationId) {
-    if (!conversationId) return;
     try {
-      var res = await fetch('/api/progress?conversationId=' + encodeURIComponent(conversationId));
+      var url = conversationId
+        ? '/api/progress?conversationId=' + encodeURIComponent(conversationId)
+        : '/api/progress';
+      var res = await fetch(url);
       var data = await res.json();
       var tables = (data && data.tables) || [];
       tables.forEach(function (table) {
@@ -1237,6 +1239,7 @@
   }
 
   async function deliver(item) {
+    if (!currentConversationId) await ensureConversation();
     var payload = {
       conversationId: currentConversationId,
       nowMs: Date.now(),
