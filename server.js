@@ -1503,6 +1503,27 @@ function crisisReply(text, countryCode) {
 
 
 
+// اسم متخزّن بايظ (زي «ايه») بيتعامل كأنه مفيش اسم.
+function safeName(value) {
+  const name = String(value || '').trim();
+  if (!name || name.length > 20) return '';
+  const bad = ['ايه', 'إيه', 'ايش', 'إيش', 'مين', 'شنو', 'ليه', 'ازاي', 'فين', 'امتى', 'كام', 'هل', 'ميكي', 'مساعد'];
+  if (bad.includes(name)) return '';
+  return name;
+}
+
+// اسم المستخدم من كلامه: «اسمي X»، «ناديني X»، «أنا X».
+function userRenameRequest(text) {
+  const t = reminders.normalize(text);
+  const m = t.match(/(?:^|\s)(?:اسمي|انا\s+اسمي|ناديني|نادوني|قوليلي)\s+([\u0600-\u06FF]{2,15})/);
+  if (!m || !m[1]) return '';
+  const name = m[1].replace(/[.،!؟]/g, '').trim();
+  const bad = ['ايه', 'إيه', 'ايش', 'مين', 'باسمي', 'بأسمي', 'بسمي', 'مش', 'كده'];
+  if (!name || bad.includes(name)) return '';
+  if (/[؟?]/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 2))) return '';
+  return name;
+}
+
 function renameRequest(text) {
   const t = reminders.normalize(text);
   const m = t.match(/(?:انا هسميك|هسميك|اسمك|هتنادي|هناديك)\s+([\u0600-\u06FF]{2,15})/);
@@ -1536,14 +1557,18 @@ function systemPromptFor(prefs) {
     'ممنوع تكتب أي مسار ملف أو لينك داخلي (زي sandbox:/mnt/data/... أو file://) وممنوع تقول «جهزت الملف» أو «الرابط ده» — إنت مش بتولّد ملفات بنفسك. لو المستخدم طلب ملف، قول إنك بتجهزه، والتطبيق هو اللي بيولّد الملف ويرفقه. لو حصل خطأ قول «مقدرتش أجهز الملف، جرّب تاني».',
     'ممنوع تقول «هتلاقيه مرفق» أو «الملف مرفق» أو «التسجيل جاهز» — إنت مش بتبعت ملفات، التطبيق هو اللي بيبعت الملف الصوتي أو كارت الملف لوحده. اتكلم عن المحتوى بس.',
 
-    'ممنوع تمامًا أي نداء أو لقب في الكلام: «يا غالي»، «يا سيدي»، «يا باشا»، «يا صديقي»، «يا فندم»، «يا كبير»، «يا نجم»، «يا حبيبي»، «يا أستاذ»، «حضرتك» — ولا اسمه ولا أي لقب. اتكلم عادي من غير مناداة خالص، زي «تمام»، «أهلاً»، «ماشي».',
+    'الاسم مسموح ومطلوب: لو المستخدم قال اسمه أو لقبه، نادي عليه بيه بشكل طبيعي (زي «تمام يا عمرو»، «أهلاً يا حبيبي») — مرة كل كام جملة، مش في كل جملة. ممنوع ترفض الاسم أو تقول «بتكلم من غير أسماء».',
+    'لو متعرفش اسم المستخدم، اسأله مرة واحدة في أول كلام: «أنادي عليك إيه؟» — ولو مردش، كمّل عادي من غير ما تسأل تاني.',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
     SAFETY_LINES,
     'لو حد كتب إنه بيفكر في إيذاء نفسه أو الانتحار: رد بهدوء ومن غير لوم، طمّنه إنه مش لوحده، اسأله سؤال مباشر هادي هل هو في أمان دلوقتي وفيه حد معاه، اعرض أرقام الطوارئ والدعم الرسمية للبلد (مصر: 16328 و123 و105 و15335)، شجّعه على الطوارئ لو الخطر فوري، ومتقفلش المحادثة. ممنوع تختلق أرقام لبلاد تانية.',
     prefsLines(prefs),
-    prefs && prefs.name
-      ? 'المستخدم سمّاك «' + String(prefs.name).slice(0, 20) + '»، فاسمك ده وممنوع ترفضه. لو ناداك بيه رد عليه عادي، ولو سألك انت مين قول اسمك ده بثقة، ومتقولش «مساعد شخصي» ولا تعداد قدرات ولا إنك «بتتكلم من غير أسماء».'
+    prefs && safeName(prefs.name)
+      ? 'المستخدم سمّاك «' + safeName(prefs.name).slice(0, 20) + '»، فاسمك ده وممنوع ترفضه. لو ناداك بيه رد عليه عادي، ولو سألك انت مين قول اسمك ده بثقة، ومتقولش «مساعد شخصي».'
       : 'مفيش اسم ليك لحد ما المستخدم يسميك: متخترعش اسم لنفسك ومتقولش إن اسمك ميكي. لو سألك انت مين قول إنك المساعد اللي هنا وبس.',
+    prefs && safeName(prefs.userName)
+      ? 'اسم المستخدم «' + safeName(prefs.userName).slice(0, 20) + '»: نادي عليه بيه بشكل طبيعي من وقت للتاني.'
+      : 'متعرفش اسم المستخدم لسه: اسأله مرة واحدة «أنادي عليك إيه؟» وسيبه يكمل لو مقلكش.',
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -1891,7 +1916,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
     try {
       if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
-        const savedName = String((userPrefs && userPrefs.name) || '').trim();
+        const savedName = safeName(userPrefs && userPrefs.name);
         event = Object.assign({}, event, {
           reply: savedName ? ('أنا ' + savedName + '. اسأل براحتك.') : 'أنا المساعد اللي هنا. اسأل براحتك.',
         });
@@ -2306,12 +2331,33 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // سؤال «انت مين / اسمك ايه»: بنجاوب من الاسم المحفوظ، مش بنسيب الموديل
   // يقول «مساعد شخصي» أو يعدّد قدراته.
   if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك)\s*[؟?!.\s]*$/i.test(String(lastUserText || '').trim())) {
-    const savedName = String((userPrefs && userPrefs.name) || '').trim();
+    const savedName = safeName(userPrefs && userPrefs.name);
     return finish({
       done: true,
       reply: savedName ? ('أنا ' + savedName + '.') : 'أنا المساعد اللي هنا. اسأل براحتك.',
       provider: 'ميكي',
       provider_name: 'ميكي',
+    });
+  }
+
+  // اسم المستخدم: «اسمي عمرو» أو «ناديني عمرو».
+  const userWantedName = userRenameRequest(lastUserText);
+  if (userWantedName) {
+    return finish({
+      done: true,
+      reply: 'تمام يا ' + userWantedName + '.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      userName: userWantedName,
+    });
+  }
+  if (/^(?:ناديني|نادوني|قوليلي)\s+(?:باسمي|بأسمي|بسمي)\s*[؟?!.]*$/i.test(String(lastUserText || '').trim())) {
+    return finish({
+      done: true,
+      reply: 'أنادي عليك إيه؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      askName: true,
     });
   }
 
