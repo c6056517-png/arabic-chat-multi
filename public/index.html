@@ -223,6 +223,8 @@
   .vsample { font-size: 12px; padding: 5px 8px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
   .vsample:disabled { opacity: .4; cursor: not-allowed; }
   .pingate { position: fixed; inset: 0; background: #070d18ee; display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .pingate[hidden] { display: none; }
+  .extnote { text-align: center; font-size: 11px; line-height: 1.5; opacity: .55; padding: 0 14px 10px; margin: 0; }
   .pinbox { background: #101a2c; border: 1px solid #22304a; border-radius: 14px; padding: 22px; width: min(90vw, 340px); text-align: center; }
   .pinbox h2 { margin: 0 0 6px; }
   .pinbox p { font-size: 13px; opacity: .8; margin: 6px 0 12px; }
@@ -291,6 +293,7 @@
     <button class="tool" id="paint" type="button" aria-label="ولّد صورة" title="ولّد صورة">🎨</button>
     <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
   </form>
+  <p class="notice extnote" id="extNote">الصور بتتولّد عن طريق خدمة خارجية (Grex Labs أو Pollinations): وصفك بيتحول لإنجليزي وبيتبعتلهم، والصورة بترجع هنا.</p>
 
   <input type="file" id="pickFile" accept="image/*,application/pdf" multiple hidden />
   <input type="file" id="pickAudio" accept="audio/*" hidden />
@@ -410,13 +413,6 @@
     ];
     box.appendChild(el('b', null, lines[0]));
     box.appendChild(el('div', null, lines[1]));
-    box.appendChild(
-      el(
-        'div',
-        'notice',
-        'الصور بتتولّد عن طريق خدمة خارجية (Grex Labs أو Pollinations): وصفك بيتحول لإنجليزي وبيتبعتلهم، والصورة بترجع هنا.'
-      )
-    );
     log.appendChild(box);
   }
 
