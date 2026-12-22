@@ -698,6 +698,54 @@ app.get('/api/diag', asyncRoute(async (_req, res) => {
   res.json(info);
 }));
 
+// متصفح حقيقي على السيرفر: يفتح صفحة، يرجّع العنوان والنص وأول اللينكات.
+app.get('/api/browse', asyncRoute(async (req, res) => {
+  const raw = String((req.query && req.query.url) || '').trim();
+  if (!/^https?:\/\//i.test(raw)) throw new ApiError(400, 'لازم لينك يبدأ بـ http أو https.');
+  let parsedUrl;
+  try { parsedUrl = new URL(raw); } catch (error) { throw new ApiError(400, 'اللينك مش صحيح.'); }
+  const host = parsedUrl.hostname;
+  if (/^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|\[::1\])/i.test(host) || /\.local$/i.test(host)) {
+    throw new ApiError(400, 'العنوان ده داخلي ومش مسموح.');
+  }
+  const started = Date.now();
+  const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
+  const puppeteer = require('puppeteer-core');
+  const executablePath = await chromium.executablePath();
+  let browser = null;
+  for (let attempt = 0; attempt < 3 && !browser; attempt++) {
+    try {
+      browser = await puppeteer.launch({ args: chromium.args, executablePath, headless: 'shell' });
+    } catch (error) {
+      await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+    }
+  }
+  if (!browser) throw new ApiError(503, 'تعذّر إكمال الطلب، جرّب تاني');
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 900 });
+    const response = await page.goto(raw, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const data = await page.evaluate(() => ({
+      title: document.title || '',
+      text: (document.body ? document.body.innerText : '').slice(0, 4000),
+      links: Array.from(document.querySelectorAll('a[href]')).slice(0, 15).map((a) => ({ text: (a.textContent || '').trim().slice(0, 80), href: a.href })),
+    }));
+    res.json({
+      ok: true,
+      status: response ? response.status() : null,
+      url: page.url(),
+      title: data.title,
+      text: data.text,
+      links: data.links,
+      ms: Date.now() - started,
+      memMB: Math.round(process.memoryUsage().rss / 1048576),
+    });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}));
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
 });
