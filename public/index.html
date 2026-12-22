@@ -869,9 +869,15 @@
   function renderEmpty() {
     log.innerHTML = '';
     var box = el('div', 'empty');
-    box.appendChild(el('b', null, (settings && settings.name)
-      ? 'أهلاً! أنا ' + settings.name + '. اسأل براحتك.'
-      : 'أهلاً! اسأل براحتك.'));
+    var hi = 'أهلاً! اسأل براحتك.';
+    if (settings && settings.userName) {
+      hi = 'أهلاً يا ' + settings.userName + '! اسأل براحتك.';
+    } else if (settings && settings.name) {
+      hi = 'أهلاً! أنا ' + settings.name + '. أنادي عليك إيه؟';
+    } else {
+      hi = 'أهلاً! أنادي عليك إيه؟';
+    }
+    box.appendChild(el('b', null, hi));
     var grid = el('div', 'chips');
     START_CHIPS.forEach(function (chip) {
       var btn = el('button', 'chip');
@@ -1539,7 +1545,11 @@
           try { reader.cancel(); } catch (cancelError) { /* خلاص */ }
           throw new Error(event.error);
         }
-        if (event.done) result = event;
+        if (event.done) {
+          result = event;
+          if (event.name && settings.name !== event.name) { settings.name = event.name; saveSettings(); }
+          if (event.userName && settings.userName !== event.userName) { settings.userName = event.userName; saveSettings(); }
+        }
       }
     }
     return result;
@@ -1549,7 +1559,7 @@
     if (!currentConversationId) await ensureConversation();
     var payload = {
       conversationId: currentConversationId,
-      settings: Object.assign({}, settings, { voice: chosenVoice || '' }),
+      settings: Object.assign({}, settings, { voice: chosenVoice || '', userName: settings.userName || '', name: settings.name || '' }),
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
@@ -2451,7 +2461,9 @@
     sources: 'show',
     transcript: 'full',
     notif: 'on',
-    quiet: 'off'
+    quiet: 'off',
+    userName: '',
+    name: ''
   };
   var settings = loadSettings();
 
@@ -2754,8 +2766,9 @@
         wipeBtn.addEventListener('click', function () { wipeAll(); });
         row.appendChild(wipeBtn);
       } else if (item.action === 'account') {
-        if (accountUser && (accountUser.email || accountUser.sub === 'review-owner')) {
-          row.appendChild(el('div', 'setnote', accountUser.email ? 'مسجل بـ ' + accountUser.email : 'داخل بمسار المراجعة'));
+        var au = (typeof accountUser !== 'undefined' && accountUser) || null;
+        if (au && (au.email || au.sub === 'review-owner')) {
+          row.appendChild(el('div', 'setnote', au.email ? 'مسجل بـ ' + au.email : 'داخل بمسار المراجعة'));
           var outBtn = el('button', 'setbtn', 'خروج');
           outBtn.type = 'button';
           outBtn.addEventListener('click', function () {
