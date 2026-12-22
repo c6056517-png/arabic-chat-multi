@@ -767,13 +767,14 @@ app.get('/api/agent-search', asyncRoute(async (req, res) => {
       opened.push({ url: item.url, error: String(error.message || 'فشل').slice(0, 120) });
     }
   }
+  const blocked = (item) => !item.text || item.text.length < 250 || /just a moment|attention required|checking your browser|cf-browser-verification/i.test(item.text);
   let answer = '';
   if (opened.length) {
     const context = opened
       .filter((item) => item.text)
       .map((item, index) => '(' + (index + 1) + ') ' + item.title + ' — ' + item.url + '\n' + item.text)
       .join('\n\n');
-    if (context) {
+    if (context && opened.filter((item) => !blocked(item)).length) {
       const synthesized = await runWithFallback({
         registry,
         capability: 'chat',
@@ -800,6 +801,11 @@ app.get('/api/agent-search', asyncRoute(async (req, res) => {
       }).catch(() => null);
       if (synthesized && synthesized.result) answer = String(synthesized.result);
     }
+  }
+  // لو المواقع قفلت الباب (تحقق المتصفح)، بنجاوب من مقتطفات نتايج البحث نفسها.
+  if (!answer && sources.length) {
+    const fromSearch = await answerFromWeb(query).catch(() => null);
+    if (fromSearch && fromSearch.reply) answer = String(fromSearch.reply);
   }
   res.json({
     ok: true,
