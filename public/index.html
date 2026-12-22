@@ -379,6 +379,16 @@
     #settingsPanel #settingsList { flex: 1 1 auto; min-height: 0; overflow: auto; }
     body { overflow: hidden; }
   }
+  .authwrap { position: fixed; inset: 0; background: var(--bg); z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .authwrap[hidden] { display: none; }
+  .authcard { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; padding: 22px; }
+  .authcard h2 { font-size: 18px; margin: 0 0 6px; }
+  .authcard p { font-size: 13px; color: var(--muted); margin: 0 0 14px; line-height: 1.7; }
+  .authcard label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  .authcard input, .authcard select { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.12); background: var(--panel-2); color: var(--text); font: inherit; font-size: 14px; }
+  .authcard .go { width: 100%; margin-top: 16px; padding: 12px; border-radius: 12px; border: 0; background: var(--me); color: #fff; font: inherit; font-size: 15px; cursor: pointer; }
+  .authcard .note { margin-top: 10px; font-size: 12px; color: #fbbf24; line-height: 1.7; }
+  .authcard .err { margin-top: 10px; font-size: 12.5px; color: #fca5a5; }
 </style>
 </head>
 <body>
@@ -440,6 +450,34 @@
     </div>
   </div>
   <div class="toast" id="toast" hidden></div>
+
+  <section class="authwrap" id="authWrap" hidden>
+    <div class="authcard">
+      <h2 id="authTitle">تسجيل سريع</h2>
+      <p id="authHint">إيميل ورقم تليفون وبلدك، وبعدها كود تحقق على الإيميل.</p>
+      <div id="authStep1">
+        <label for="authEmail">الإيميل</label>
+        <input id="authEmail" type="email" inputmode="email" autocomplete="email" placeholder="name@example.com" />
+        <div class="setnote" style="margin-top:6px">هيوصلك كود على الإيميل ده، اكتبه في الخانة اللي بعده</div>
+        <label for="authPhone">رقم التليفون</label>
+        <input id="authPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" />
+        <label for="authCountry">البلد</label>
+        <select id="authCountry"></select>
+        <button class="go" id="authSend" type="button">ابعت الكود</button>
+        <div class="note" id="authNote" hidden></div>
+        <div class="err" id="authErr" hidden></div>
+      </div>
+      <div id="authStep2" hidden>
+        <p id="authSentLine" style="margin:0 0 8px"></p>
+        <label for="authCode">الكود (٦ أرقام)</label>
+        <input id="authCode" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
+        <button class="go" id="authVerify" type="button">أكّد الكود</button>
+        <button class="go" id="authResend" type="button" style="background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.14)">ابعته تاني (٣٠)</button>
+        <div class="note" id="authNote2" hidden></div>
+        <div class="err" id="authErr2" hidden></div>
+      </div>
+    </div>
+  </section>
 
 <script>
 (function () {
@@ -2382,6 +2420,169 @@
   function saveSettings() {
     try { localStorage.setItem(settingsKey(), JSON.stringify(settings)); } catch (error) { /* خلاص */ }
     applySettings();
+
+  // ---------- التسجيل بكود على الإيميل ----------
+  var authWrap = document.getElementById('authWrap');
+  var authStep1 = document.getElementById('authStep1');
+  var authStep2 = document.getElementById('authStep2');
+  var authEmail = document.getElementById('authEmail');
+  var authPhone = document.getElementById('authPhone');
+  var authCountry = document.getElementById('authCountry');
+  var authSend = document.getElementById('authSend');
+  var authVerify = document.getElementById('authVerify');
+  var authResend = document.getElementById('authResend');
+  var authCode = document.getElementById('authCode');
+  var authNote = document.getElementById('authNote');
+  var authNote2 = document.getElementById('authNote2');
+  var authErr = document.getElementById('authErr');
+  var authErr2 = document.getElementById('authErr2');
+  var resendTimer = null;
+
+  function showErr(target, message) {
+    if (!target) return;
+    target.textContent = message || '';
+    target.hidden = !message;
+  }
+
+  async function loadCountries() {
+    try {
+      var res = await fetch('/api/countries');
+      var data = await res.json();
+      (data.countries || []).forEach(function (item) {
+        var option = document.createElement('option');
+        option.value = item.code;
+        option.textContent = item.name;
+        option.dataset.dialect = item.dialect;
+        authCountry.appendChild(option);
+      });
+      authCountry.value = 'EG';
+    } catch (error) { /* خلاص */ }
+  }
+
+  function startResendCountdown() {
+    var left = 30;
+    authResend.disabled = true;
+    authResend.textContent = 'ابعته تاني (٣٠)';
+    clearInterval(resendTimer);
+    resendTimer = setInterval(function () {
+      left -= 1;
+      authResend.textContent = 'ابعته تاني (' + left + ')';
+      if (left <= 0) {
+        clearInterval(resendTimer);
+        authResend.disabled = false;
+        authResend.textContent = 'ابعته تاني';
+      }
+    }, 1000);
+  }
+
+  async function sendCode() {
+    showErr(authErr, '');
+    authSend.disabled = true;
+    try {
+      var res = await fetch('/api/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail.value.trim(), phone: authPhone.value.trim(), country: authCountry.value })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) { showErr(authErr, data.error || 'مقدرتش أبعت الكود.'); return; }
+      authStep1.hidden = true;
+      authStep2.hidden = false;
+      var sentLine = document.getElementById('authSentLine');
+      if (sentLine) sentLine.textContent = 'بعتنالك كود على ' + authEmail.value.trim();
+      authCode.focus();
+      if (data.code) {
+        authNote2.textContent = 'مفيش بريد مربوط بالموقع دلوقتي، فالكود ظاهر هنا: ' + data.code + ' (صالح ١٠ دقايق).';
+        authNote2.hidden = false;
+      }
+      startResendCountdown();
+    } catch (error) {
+      showErr(authErr, 'مفيش اتصال بالإنترنت، جرّب تاني.');
+    } finally {
+      authSend.disabled = false;
+    }
+  }
+
+  async function verifyCode() {
+    showErr(authErr2, '');
+    authVerify.disabled = true;
+    try {
+      var res = await fetch('/api/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: authEmail.value.trim(), code: authCode.value.trim() })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) { showErr(authErr2, data.error || 'الكود مش صح.'); return; }
+      authWrap.hidden = true;
+      if (data.user && data.user.dialect) {
+        var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
+        settings.dialect = dialect;
+        saveSettings();
+      }
+      toast('اتسجلت، أهلاً بيك.');
+    } catch (error) {
+      showErr(authErr2, 'مفيش اتصال بالإنترنت، جرّب تاني.');
+    } finally {
+      authVerify.disabled = false;
+    }
+  }
+
+  if (authSend) authSend.addEventListener('click', sendCode);
+  if (authVerify) authVerify.addEventListener('click', verifyCode);
+  if (authResend) authResend.addEventListener('click', sendCode);
+  if (authCode) authCode.addEventListener('keydown', function (event) { if (event.key === 'Enter') verifyCode(); });
+
+  async function checkAccount() {
+    if (!authWrap) return;
+    try {
+      var res = await fetch('/api/me');
+      var data = await res.json();
+      if (data && data.signedIn) {
+        authWrap.hidden = true;
+        if (data.user && data.user.dialect) {
+          var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
+          if (settings.dialect !== dialect) { settings.dialect = dialect; saveSettings(); }
+        }
+        return;
+      }
+    } catch (error) { /* لو السيرفر لسه صاحي */ }
+    await loadCountries();
+    authWrap.hidden = false;
+  }
+
+  var accountUser = null;
+
+  async function refreshAccount() {
+    try {
+      var res = await fetch('/api/me');
+      var data = await res.json();
+      if (data && data.signedIn) {
+        accountUser = data.user || {};
+        if (data.user && data.user.dialect) {
+          var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
+          if (settings.dialect !== dialect) { settings.dialect = dialect; saveSettings(); }
+        }
+      } else {
+        accountUser = null;
+      }
+    } catch (error) { /* خلاص */ }
+    if (settingsList && !settingsPanel.hidden) renderSettings();
+  }
+
+  function openAuth() {
+    if (!authWrap) return;
+    authStep1.hidden = false;
+    authStep2.hidden = true;
+    showErr(authErr, '');
+    showErr(authErr2, '');
+    loadCountries();
+    authWrap.hidden = false;
+  }
+
+  // التسجيل اختياري: مفيش شاشة بتمنع الاستخدام، بيفتح من الإعدادات.
+  refreshAccount();
+
   }
 
   function applySettings() {
@@ -2419,6 +2620,8 @@
     { section: 'البيانات' },
     { key: 'export', label: 'تصدير بياناتك', action: 'export' },
     { key: 'wipe', label: 'مسح كل البيانات', action: 'wipe' },
+    { section: 'حسابك' },
+    { key: 'account', label: 'التسجيل (اختياري) — عشان تحفظ شغلك', action: 'account' },
     { section: 'الدعم' },
     { key: 'support', label: 'الدعم الفني على واتساب', action: 'support' }
   ];
@@ -2465,6 +2668,22 @@
         wipeBtn.type = 'button';
         wipeBtn.addEventListener('click', function () { wipeAll(); });
         row.appendChild(wipeBtn);
+      } else if (item.action === 'account') {
+        if (accountUser && (accountUser.email || accountUser.sub === 'review-owner')) {
+          row.appendChild(el('div', 'setnote', accountUser.email ? 'مسجل بـ ' + accountUser.email : 'داخل بمسار المراجعة'));
+          var outBtn = el('button', 'setbtn', 'خروج');
+          outBtn.type = 'button';
+          outBtn.addEventListener('click', function () {
+            fetch('/api/logout', { method: 'POST' }).then(function () { accountUser = null; renderSettings(); toast('خرجت.'); });
+          });
+          row.appendChild(outBtn);
+        } else {
+          var inBtn = el('button', 'setbtn', 'سجّل أو ادخل');
+          inBtn.type = 'button';
+          inBtn.addEventListener('click', function () { openAuth(); });
+          row.appendChild(inBtn);
+          row.appendChild(el('div', 'setnote', 'تقدر تستخدم ميكي من غير تسجيل. التسجيل بس عشان شغلك يتحفظ ويتفتح من أي جهاز.'));
+        }
       } else if (item.action === 'support') {
         var supportBtn = el('button', 'setbtn', 'كلّم الدعم على واتساب');
         supportBtn.type = 'button';
