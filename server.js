@@ -241,15 +241,20 @@ async function buildProgress(intent) {
     intent.days +
     ' يوم حسب الطلب: ' +
     intent.text;
-  const outcome = await runWithFallback({
-    registry,
-    capability: 'chat',
-    attachments: [],
-    run: (provider) => adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: [], system: system }),
-    emptyMessage: '',
-    allFailedMessage: '',
-  }).catch(() => null);
-  return parseJsonArray(outcome && outcome.result);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: [], system: system }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const parsed = parseJsonArray(outcome && outcome.result);
+    if (parsed && parsed.length) return parsed;
+    await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+  }
+  return null;
 }
 
 // كشف القدرات الكامل: بيتعرض لما المستخدم يسأل «بتعرف تعمل إيه» بأي صيغة.
