@@ -86,6 +86,7 @@ function classifyAttachment(file) {
   const mimeType = String((file && file.mimeType) || '').toLowerCase();
   if (mimeType === 'application/pdf') return 'pdf';
   if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('audio/') || mimeType === 'video/mp4' || mimeType === 'video/webm') return 'audio';
   return 'other';
 }
 
@@ -270,6 +271,7 @@ function capabilitiesAnswer() {
   lines.push('• أدوّر على النت وأجيب لك المصادر مع الإجابة.');
   lines.push('• أفكّرك بحاجة في وقت معيّن، والتذكيرات بتفضل محفوظة حتى لو قفلت الصفحة.');
   lines.push('• أجهز لك ملفات جاهزة (PDF، Word، Excel، PowerPoint، CSV) وتنزّلها على جهازك.');
+  lines.push('• أفرّغ المحاضرات بثلاث نسخ: تفريغ كامل، حرفي بأسطر قصيرة، وأهم النقط بالعربي.');
   lines.push('• أعمل جدول تقدم تفاعلي (أيام ومهام بدواير) وشرايط تقدم ملوّنة للوقت، والتقدم بيتحفظ.');
   lines.push('• أحفظ كل محادثة في سجل، وتفتحها وتكمل فيها وقت ما تحب (وتقدر تسمّيها أو تحذفها).');
   lines.push('');
@@ -1184,6 +1186,72 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (error) {
       return finish({ error: 'حصلت مشكلة وأنا بجهز الملف، جرّب تاني.' });
     }
+  }
+
+  const audioAttachment = attachments.find((file) => file.kind === 'audio');
+  if (audioAttachment) {
+    send({ status: 'بسمع التسجيل…' });
+    const transcribeOutcome = await runWithFallback({
+      registry,
+      capability: 'transcribe',
+      attachments: [],
+      run: (provider) =>
+        adapters.transcribe(provider, {
+          audio: audioAttachment.data,
+          mimeType: audioAttachment.mimeType,
+          language: 'ar',
+        }),
+      emptyMessage: 'تفريغ التسجيلات مش جاهز دلوقتي.',
+      allFailedMessage: 'مقدرتش أسمع التسجيل ده، جرّب تاني.',
+    }).catch(() => null);
+
+    const transcript = transcribeOutcome && transcribeOutcome.result ? String(transcribeOutcome.result) : '';
+    if (!transcript) {
+      return finish({ error: 'مقدرتش أفرّغ التسجيل ده، جرّب تاني.' });
+    }
+
+    send({ status: 'بجهز الثلاث نسخ…' });
+    const shaped = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [{ role: 'user', content: 'النص المفرّغ:\n' + transcript }],
+          attachments: [],
+          system:
+            'عندك نص محاضرة. رجّع JSON بس بالشكل ده: {"literal":"النص الحرفي مقسوم لأسطر قصيرة زي ما اتقال","key":"أهم النقط بالعربي الفصيح، عناوين قصيرة ونقط"}. من غير أي كلام تاني.',
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+
+    let literal = '';
+    let key = '';
+    try {
+      const raw = String((shaped && shaped.result) || '');
+      const start = raw.indexOf('{');
+      const end = raw.lastIndexOf('}');
+      const parsed = JSON.parse(raw.slice(start, end + 1));
+      literal = String(parsed.literal || '');
+      key = String(parsed.key || '');
+    } catch (error) {
+      literal = transcript;
+      key = '';
+    }
+
+    const reply = [
+      '١) التفريغ الكامل:',
+      transcript,
+      '',
+      '٢) التفريغ الحرفي (أسطر قصيرة):',
+      literal || transcript,
+      '',
+      '٣) المهم:',
+      key || 'مش قدرت أستخرج النقط المهمة، بس التفريغ الكامل فوق.',
+    ].join('\n');
+
+    return finish({ done: true, reply: reply, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   const progressReq = progressIntent(lastUserText);
