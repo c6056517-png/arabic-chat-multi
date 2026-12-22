@@ -345,6 +345,33 @@ async function searchWeb(query, limit = 5) {
   return picked;
 }
 
+async function answerFromWeb(question) {
+  const results = await searchWeb(question, 5);
+  if (!results.length) {
+    return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [] };
+  }
+  const top = results.slice(0, 3);
+  let reply = '';
+  try {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.answerWithUrls(provider, { question, urls: top.map((item) => item.url), snippets: results }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    });
+    reply = outcome.result;
+  } catch (error) {
+    reply = '';
+  }
+  if (!reply) {
+    const lines = results.slice(0, 3).map((item) => '• ' + item.title + '\n' + item.snippet).join('\n\n');
+    reply = 'دي أهم اللي لقيته:\n\n' + lines;
+  }
+  return { reply, sources: results.slice(0, 4).map((item) => ({ title: item.title, url: item.url })) };
+}
+
 // المستخدم بيطلب إن الرد يوصله فويس نوت (مش تغيير الصوت).
 function wantsVoiceReplyText(text) {
   return /(بصوت|صوتك|سمعني|سمّعني|فويس|voice note|رد صوت|قولها لي بصوت|قولها بصوت|قول بصوت)/i.test(String(text || ''));
