@@ -222,7 +222,6 @@
   .vwrap { display: inline-flex; align-items: center; gap: 4px; }
   .vsample { font-size: 12px; padding: 5px 8px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
   .vsample:disabled { opacity: .4; cursor: not-allowed; }
-  .extnote { text-align: center; font-size: 11px; line-height: 1.5; opacity: .55; padding: 0 14px 10px; margin: 0; }
   .notice { font-size: 12px; opacity: .7; margin-top: 10px; }
   .clear {
     margin-inline-start: auto;
@@ -285,7 +284,6 @@
     <button class="tool" id="paint" type="button" aria-label="ولّد صورة" title="ولّد صورة">🎨</button>
     <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
   </form>
-  <p class="notice extnote" id="extNote">الصور بتتولّد عن طريق خدمة خارجية (Grex Labs أو Pollinations): وصفك بيتحول لإنجليزي وبيتبعتلهم، والصورة بترجع هنا.</p>
 
   <input type="file" id="pickFile" accept="image/*,application/pdf" multiple hidden />
   <input type="file" id="pickAudio" accept="audio/*" hidden />
@@ -386,10 +384,11 @@
 
   function addTyping() {
     var row = el('div', 'row bot');
-    var bubble = el('div', 'bubble');
+    var bubble = el('div', 'bubble typing-bubble');
     var typing = el('span', 'typing');
     typing.innerHTML = '<i></i><i></i><i></i>';
     bubble.appendChild(typing);
+    bubble.appendChild(el('span', 'typing-label', 'ميكي بيكتب…'));
     row.appendChild(bubble);
     log.appendChild(row);
     scrollDown();
@@ -421,10 +420,9 @@
     scrollDown();
   }
 
+  // الخانة بتفضل مفتوحة على طول عشان يقدر يبعت كذا رسالة ورا بعض.
   function setBusy(value) {
     busy = value;
-    sendBtn.disabled = value;
-    input.disabled = value;
     attachBtn.disabled = value;
     micBtn.disabled = value;
     paintBtn.disabled = value;
@@ -661,18 +659,6 @@
     });
   }
 
-  // السيرفر المجاني بينام بعد فترة خمول: بنقول للمستخدم إننا بنصحّي نفسنا بدل ما يقعد يستنى في صمت.
-  function wakeNoteOn(row) {
-    return setTimeout(function () {
-      if (!row || !row.isConnected) return;
-      var bubble = row.querySelector('.bubble');
-      if (bubble && !bubble.querySelector('.wake')) {
-        bubble.appendChild(el('span', 'wake', ' بصحّي نفسي، ثانية…'));
-        scrollDown();
-      }
-    }, 3000);
-  }
-
   // السيرفر المجاني بينام بعد فترة خمول، وأول طلب بياخد وقت لحد ما يصحى.
   // فبندي مهلة طويلة (٩٠ ثانية) ونحاول تاني مرة واحدة لو الاتصال قطع.
   async function apiFetch(url, options, timeoutMs) {
@@ -697,7 +683,7 @@
 
   function loadCaps() {
     var wakeTimer = setTimeout(function () {
-      if (statusEl.textContent === 'بيحمّل القدرات…') statusEl.textContent = 'بصحّي نفسي، ثانية…';
+      if (statusEl.textContent === 'بيحمّل القدرات…') statusEl.textContent = 'بيحمّل…';
     }, 3000);
     return fetch('/api/capabilities')
       .finally(function () { clearTimeout(wakeTimer); })
@@ -718,9 +704,133 @@
 
   // ---------- الإرسال ----------
 
-  async function send(text) {
+  // طابور: المستخدم يبعت كذا رسالة ورا بعض، والردود تيجي بالترتيب.
+  var queue = [];
+  var draining = false;
+
+  function addStreaming() {
+    var row = el('div', 'row bot');
+    var bubble = el('div', 'bubble');
+    row.appendChild(bubble);
+    log.appendChild(row);
+    scrollDown();
+    return { row: row, bubble: bubble, text: '' };
+  }
+
+  function finishStreaming(node, provider) {
+    var meta = el('div', 'meta');
+    if (provider) meta.appendChild(el('span', null, provider));
+    var speak = el('button', null, '🔊 اسمع');
+    speak.type = 'button';
+    speak.addEventListener('click', function () { speakText(node.text, speak); });
+    meta.appendChild(speak);
+    node.row.appendChild(meta);
+    scrollDown();
+  }
+
+  // الرد بيتبني حرف بحرف من السيرفر.
+  async function streamChat(payload, onDelta) {
+    var res = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = '';
+    var result = null;
+    while (true) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      var cut;
+      while ((cut = buffer.indexOf('\n\n')) >= 0) {
+        var block = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        var line = null;
+        block.split('\n').forEach(function (row) { if (!line && row.indexOf('data:') === 0) line = row; });
+        if (!line) continue;
+        var event = null;
+        try { event = JSON.parse(line.slice(5).trim()); } catch (error) { continue; }
+        if (event.delta) onDelta(event.delta);
+        if (event.error) throw new Error(event.error);
+        if (event.done) result = event;
+      }
+    }
+    return result;
+  }
+
+  async function deliver(item) {
+    var payload = {
+      nowMs: Date.now(),
+      tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
+      attachments: item.files.map(function (file) {
+        return { name: file.name, mimeType: file.mimeType, data: file.data };
+      })
+    };
+
+    var typingRow = addTyping();
+    var node = null;
+
+    try {
+      var data = await streamChat(payload, function (piece) {
+        if (typingRow && typingRow.isConnected) typingRow.remove();
+        if (!node) node = addStreaming();
+        node.text += piece;
+        node.bubble.textContent = node.text;
+        scrollDown();
+      });
+
+      if (typingRow && typingRow.isConnected) typingRow.remove();
+
+      if (!data || !data.reply) {
+        if (node && node.row.isConnected) node.row.remove();
+        addBubble('assistant', (data && data.error) || 'حصلت مشكلة ومقدرتش أجيب الرد. جرّب تاني.', { error: true });
+        return;
+      }
+
+      if (!node) { node = addStreaming(); node.text = data.reply; node.bubble.textContent = data.reply; }
+      else if (node.text !== data.reply) { node.text = data.reply; node.bubble.textContent = data.reply; }
+      finishStreaming(node, 'ميكي');
+
+      if (data.openVoicePanel) {
+        voicePanel.hidden = false;
+        loadVoices();
+      }
+      if (speakOn && hasCap('tts')) { speak(data.reply); }
+      history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
+      save();
+    } catch (err) {
+      if (typingRow && typingRow.isConnected) typingRow.remove();
+      var text = (err && err.message) ? err.message : 'مش قادر أوصل للسيرفر. جرّب تاني.';
+      if (node && node.row.isConnected) {
+        node.text = node.text || text;
+        node.bubble.textContent = node.text;
+        finishStreaming(node, 'ميكي');
+      } else {
+        addBubble('assistant', text, { error: true });
+      }
+    }
+  }
+
+  async function drain() {
+    if (draining) return;
+    draining = true;
+    try {
+      while (queue.length) {
+        var item = queue.shift();
+        await deliver(item);
+      }
+    } finally {
+      draining = false;
+      input.focus();
+    }
+  }
+
+  function send(text) {
     var clean = String(text || '').trim();
-    if (busy) return;
     if (!clean && pending.length === 0) return;
 
     var message = clean || 'اشرح اللي في الملف ده بالتفصيل.';
@@ -736,61 +846,9 @@
     pending = [];
     renderFiles();
     autoGrow();
-    setBusy(true);
-    var typingRow = addTyping();
-    var wakeNote = wakeNoteOn(typingRow);
 
-    try {
-      var res = await apiFetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nowMs: Date.now(),
-          tzOffsetMinutes: -new Date().getTimezoneOffset(),
-          messages: history.map(function (item) { return { role: item.role, content: item.content }; }).slice(-20),
-          attachments: files.map(function (file) {
-            return { name: file.name, mimeType: file.mimeType, data: file.data };
-          })
-        })
-      }, 90000);
-      var data = await res.json().catch(function () { return null; });
-      clearTimeout(wakeNote);
-      typingRow.remove();
-
-      if (!res.ok || !data || !data.reply) {
-        var message2 = (data && data.error) ? data.error : 'حصلت مشكلة ومقدرتش أجيب الرد. جرّب تاني.';
-        if (data && data.attempts && data.attempts.length) {
-          message2 += '\n' + data.attempts.map(function (attempt) {
-            return '• ' + attempt.provider + ': ' + (attempt.error || 'فشل');
-          }).join('\n');
-        }
-        addBubble('assistant', message2, { error: true });
-        if (data && data.attempts && data.attempts.length) {
-          data.attempts.forEach(function (attempt) {
-            if (attempt.status === 429) toast('المزوّد ' + attempt.provider + ' وصل حد الاستخدام المجاني. جرّب بعد شوية أو ضيف مفتاح تاني.');
-          });
-        }
-      } else {
-        var label = 'ميكي';
-        addBubble('assistant', data.reply, { provider: label });
-        if (data.openVoicePanel) {
-          voicePanel.hidden = false;
-          loadVoices();
-        }
-        if (speakOn && hasCap('tts')) { speak(data.reply); }
-        history.push({ role: 'assistant', content: data.reply, provider: label });
-        save();
-      }
-    } catch (err) {
-      clearTimeout(wakeNote);
-      typingRow.remove();
-      addBubble('assistant', 'السيرفر كان بيدور وما ردّش في الوقت. استنى نص دقيقة وجرّب تاني.', { error: true });
-    } finally {
-      clearTimeout(wakeNote);
-      setBusy(false);
-      input.focus();
-      loadCaps();
-    }
+    queue.push({ message: message, files: files });
+    drain();
   }
 
   async function speakText(text, button) {
@@ -838,7 +896,6 @@
     autoGrow();
     setBusy(true);
     var typingRow = addTyping();
-    var wakeNote = wakeNoteOn(typingRow);
 
     try {
       var res = await fetch('/api/image', {
@@ -847,7 +904,6 @@
         body: JSON.stringify({ prompt: prompt })
       });
       var data = await res.json().catch(function () { return null; });
-      clearTimeout(wakeNote);
       typingRow.remove();
       if (!res.ok || !data || !data.image) {
         addBubble('assistant', (data && data.error) || 'مقدرتش أولّد صورة دلوقتي.', { error: true });
@@ -857,7 +913,6 @@
         save();
       }
     } catch (err) {
-      clearTimeout(wakeNote);
       typingRow.remove();
       addBubble('assistant', 'مش قادر أوصل للسيرفر.', { error: true });
     } finally {
