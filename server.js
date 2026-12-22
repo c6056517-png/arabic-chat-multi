@@ -550,8 +550,13 @@ function cardsIntent(text) {
   if (!CARDS_WORDS.test(t)) return null;
   if (!/(اعمل|اعملي|جهز|حوّل|حول|طلع|هات|عايز|عاوز|من الملف|من المحاضره|من المحاضرة)/.test(t)) return null;
   let count = 8;
-  const num = t.match(/([\d٠-٩]{1,2})\s*(بطاقه|بطاقة|بطاقات|كارت|كروت)/) || t.match(/(بطاقه|بطاقة|بطاقات|كارت|كروت)[^\d٠-٩]{0,12}([\d٠-٩]{1,2})/);
-  if (num) count = Math.min(20, Math.max(3, parseInt(toWesternDigits(num[1]), 10)));
+  const numBefore = t.match(/([\d٠-٩]{1,2})\s*(?:بطاقه|بطاقة|بطاقات|كارت|كروت)/);
+  const numAfter = t.match(/(?:بطاقه|بطاقة|بطاقات|كارت|كروت)[^\d٠-٩]{0,12}([\d٠-٩]{1,2})/);
+  const num = numBefore ? numBefore[1] : numAfter ? numAfter[1] : '';
+  if (num) {
+    const parsed = parseInt(toWesternDigits(num), 10);
+    if (parsed) count = Math.min(20, Math.max(3, parsed));
+  }
   return { count: count, text: String(text || '') };
 }
 
@@ -595,8 +600,13 @@ function quizIntent(text) {
   if (!strong && !soft) return null;
   if (/(عندي اسئله|عندي أسئلة|عايز اسال|عاوز اسال|عندي سؤال)/.test(t)) return null;
   let count = 5;
-  const num = t.match(/([\d٠-٩]{1,2})\s*(سؤال|اسئله|أسئلة)/) || t.match(/(سؤال|اسئله|أسئلة)[^\d٠-٩]{0,12}([\d٠-٩]{1,2})/);
-  if (num) count = Math.min(15, Math.max(2, parseInt(toWesternDigits(num[1]), 10)));
+  const qBefore = t.match(/([\d٠-٩]{1,2})\s*(?:سؤال|اسئله|أسئلة)/);
+  const qAfter = t.match(/(?:سؤال|اسئله|أسئلة)[^\d٠-٩]{0,12}([\d٠-٩]{1,2})/);
+  const qNum = qBefore ? qBefore[1] : qAfter ? qAfter[1] : '';
+  if (qNum) {
+    const parsedQ = parseInt(toWesternDigits(qNum), 10);
+    if (parsedQ) count = Math.min(15, Math.max(2, parsedQ));
+  }
   return { count: count, text: String(text || '') };
 }
 
