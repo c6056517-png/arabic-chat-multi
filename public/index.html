@@ -252,6 +252,10 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
+  .longmenu { position: fixed; z-index: 80; display: flex; flex-direction: column; min-width: 160px; background: #101a2c; border: 1px solid #2b3b58; border-radius: 14px; padding: 6px; box-shadow: 0 12px 30px #000000aa; }
+  .longmenu[hidden] { display: none; }
+  .longmenu button { text-align: right; padding: 11px 14px; background: transparent; border: 0; color: #e8eefc; font-size: 15px; border-radius: 10px; cursor: pointer; }
+  .longmenu button:active { background: #1d2a42; }
   .lightbox { position: fixed; inset: 0; background: #000000ee; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px; }
   .lightbox[hidden] { display: none; }
   .lightbox img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 12px; touch-action: pinch-zoom; }
@@ -368,6 +372,185 @@
   function scrollDown() {
     log.scrollTop = log.scrollHeight;
   }
+
+  // ---------- الدوسة المطولة: نسخ النص، وحفظ/مشاركة الوسائط ----------
+
+  var longMenu = document.createElement('div');
+  longMenu.className = 'longmenu';
+  longMenu.hidden = true;
+  document.body.appendChild(longMenu);
+
+  function closeLongMenu() {
+    longMenu.hidden = true;
+    longMenu.innerHTML = '';
+  }
+
+  function openLongMenu(x, y, actions) {
+    longMenu.innerHTML = '';
+    actions.forEach(function (act) {
+      var b = el('button', null, act.label);
+      b.type = 'button';
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        closeLongMenu();
+        act.run();
+      });
+      longMenu.appendChild(b);
+    });
+    longMenu.hidden = false;
+    var w = longMenu.offsetWidth;
+    var h = longMenu.offsetHeight;
+    var left = Math.min(Math.max(8, x - w / 2), window.innerWidth - w - 8);
+    var top = y - h - 12 < 8 ? y + 16 : y - h - 12;
+    longMenu.style.left = left + 'px';
+    longMenu.style.top = top + 'px';
+  }
+
+  function legacyCopy(value) {
+    return new Promise(function (resolve) {
+      var area = document.createElement('textarea');
+      area.value = value;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.focus();
+      area.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(area);
+      resolve();
+    });
+  }
+
+  function copyText(value) {
+    var text = String(value || '');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { return legacyCopy(text); });
+    }
+    return legacyCopy(text);
+  }
+
+  function extFor(type, src) {
+    if (/png/.test(type)) return 'png';
+    if (/jpe?g/.test(type)) return 'jpg';
+    if (/webp/.test(type)) return 'webp';
+    if (/mpeg|mp3/.test(type)) return 'mp3';
+    if (/wav/.test(type)) return 'wav';
+    if (/mp4/.test(type)) return 'mp4';
+    if (/pdf/.test(type)) return 'pdf';
+    var m = String(src || '').match(/^data:([^;]+)/);
+    if (m) return m[1].split('/').pop();
+    return 'bin';
+  }
+
+  async function mediaBlob(src) {
+    var res = await fetch(src);
+    return await res.blob();
+  }
+
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+  }
+
+  async function shareBlob(blob, name) {
+    try {
+      var file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: name });
+        return true;
+      }
+    } catch (error) {
+      if (error && /abort/i.test(String(error.name))) return true;
+    }
+    toast('المشاركة مش متاحة في المتصفح ده — استخدم «حفظ على الجهاز».');
+    return false;
+  }
+
+  function mediaMenu(node, x, y) {
+    var src = node.currentSrc || node.src || '';
+    var type = node.tagName === 'IMG' ? 'image/png' : (node.tagName === 'AUDIO' ? 'audio/mpeg' : 'video/mp4');
+    var name = 'miki-' + Date.now() + '.' + extFor(type, src);
+    openLongMenu(x, y, [
+      {
+        label: '⬇ حفظ على الجهاز',
+        run: function () {
+          mediaBlob(src).then(function (blob) {
+            downloadBlob(blob, name);
+            toast('بيتحفظ على الجهاز.');
+          }).catch(function () { toast('مقدرتش أنزّل الملف ده.'); });
+        }
+      },
+      {
+        label: '↗ مشاركة',
+        run: function () {
+          mediaBlob(src).then(function (blob) { return shareBlob(blob, name); })
+            .catch(function () { toast('مقدرتش أشارك الملف ده.'); });
+        }
+      }
+    ]);
+  }
+
+  function textMenu(bubble, x, y) {
+    var text = bubble.innerText || bubble.textContent || '';
+    if (!String(text).trim()) return;
+    openLongMenu(x, y, [
+      {
+        label: '📋 نسخ',
+        run: function () {
+          copyText(text).then(function () { toast('اتنسخت.'); });
+        }
+      }
+    ]);
+  }
+
+  var pressTimer = null;
+  var pressStart = null;
+
+  function clearPress() {
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    pressStart = null;
+  }
+
+  log.addEventListener('pointerdown', function (event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    var media = event.target.closest ? event.target.closest('img, audio, video') : null;
+    var bubble = event.target.closest ? event.target.closest('.bubble') : null;
+    if (!media && !bubble) return;
+    pressStart = { x: event.clientX, y: event.clientY };
+    var px = event.clientX;
+    var py = event.clientY;
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () {
+      pressTimer = null;
+      if (media) mediaMenu(media, px, py);
+      else textMenu(bubble, px, py);
+      if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+    }, 520);
+  });
+
+  log.addEventListener('pointermove', function (event) {
+    if (!pressStart) return;
+    if (Math.abs(event.clientX - pressStart.x) > 12 || Math.abs(event.clientY - pressStart.y) > 12) clearPress();
+  });
+
+  ['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(function (name) {
+    log.addEventListener(name, clearPress, { passive: true });
+  });
+
+  log.addEventListener('contextmenu', function (event) {
+    if (event.target.closest && event.target.closest('.bubble')) event.preventDefault();
+  });
+
+  document.addEventListener('click', function (event) {
+    if (!longMenu.hidden && !longMenu.contains(event.target)) closeLongMenu();
+  });
+  window.addEventListener('scroll', closeLongMenu, true);
 
   function addBubble(role, text, opts) {
     var options = opts || {};
