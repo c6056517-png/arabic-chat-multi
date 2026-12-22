@@ -726,6 +726,18 @@
     });
   }
 
+  // السيرفر المجاني بينام بعد فترة خمول: بنقول للمستخدم إننا بنصحّي نفسنا بدل ما يقعد يستنى في صمت.
+  function wakeNoteOn(row) {
+    return setTimeout(function () {
+      if (!row || !row.isConnected) return;
+      var bubble = row.querySelector('.bubble');
+      if (bubble && !bubble.querySelector('.wake')) {
+        bubble.appendChild(el('span', 'wake', ' بصحّي نفسي، ثانية…'));
+        scrollDown();
+      }
+    }, 3000);
+  }
+
   // السيرفر المجاني بينام بعد فترة خمول، وأول طلب بياخد وقت لحد ما يصحى.
   // فبندي مهلة طويلة (٩٠ ثانية) ونحاول تاني مرة واحدة لو الاتصال قطع.
   async function apiFetch(url, options, timeoutMs) {
@@ -749,7 +761,11 @@
   }
 
   function loadCaps() {
+    var wakeTimer = setTimeout(function () {
+      if (statusEl.textContent === 'بيحمّل القدرات…') statusEl.textContent = 'بصحّي نفسي، ثانية…';
+    }, 3000);
     return fetch('/api/capabilities')
+      .finally(function () { clearTimeout(wakeTimer); })
       .then(function (res) { return res.json(); })
       .then(function (data) {
         caps = (data && data.capabilities) || [];
@@ -787,15 +803,7 @@
     autoGrow();
     setBusy(true);
     var typingRow = addTyping();
-    var wakeNote = setTimeout(function () {
-      if (!typingRow.isConnected) return;
-      var bubble = typingRow.querySelector('.bubble');
-      if (bubble && !bubble.querySelector('.wake')) {
-        var note = el('span', 'wake', ' السيرفر بيصحى، استنى شوية…');
-        bubble.appendChild(note);
-        scrollDown();
-      }
-    }, 7000);
+    var wakeNote = wakeNoteOn(typingRow);
 
     try {
       var res = await apiFetch('/api/chat', {
@@ -895,6 +903,7 @@
     autoGrow();
     setBusy(true);
     var typingRow = addTyping();
+    var wakeNote = wakeNoteOn(typingRow);
 
     try {
       var res = await fetch('/api/image', {
@@ -903,15 +912,17 @@
         body: JSON.stringify({ prompt: prompt })
       });
       var data = await res.json().catch(function () { return null; });
+      clearTimeout(wakeNote);
       typingRow.remove();
       if (!res.ok || !data || !data.image) {
         addBubble('assistant', (data && data.error) || 'مقدرتش أولّد صورة دلوقتي.', { error: true });
       } else {
         addBubble('assistant', 'الصورة جاهزة.', { provider: 'ميكي', image: data.image });
-        history.push({ role: 'assistant', content: 'الصورة جاهزة.', provider: data.provider_name || data.provider, image: data.image });
+        history.push({ role: 'assistant', content: 'الصورة جاهزة.', provider: 'ميكي', image: data.image });
         save();
       }
     } catch (err) {
+      clearTimeout(wakeNote);
       typingRow.remove();
       addBubble('assistant', 'مش قادر أوصل للسيرفر.', { error: true });
     } finally {
