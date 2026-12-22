@@ -1849,6 +1849,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
   };
   const finish = (event) => {
+    // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
+    try {
+      if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
+        const savedName = String((userPrefs && userPrefs.name) || '').trim();
+        event = Object.assign({}, event, {
+          reply: savedName ? ('أنا ' + savedName + '. اسأل براحتك.') : 'أنا المساعد اللي هنا. اسأل براحتك.',
+        });
+      }
+    } catch (_) {}
     try { if (event && event.reply && !event.error) saveHistory(event.reply); } catch (_) {}
     send(event);
     if (!closed) res.end();
@@ -2253,6 +2262,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const crisis = crisisReply(lastUserText, userCountry);
   if (crisis) {
     return finish({ done: true, reply: crisis, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // سؤال «انت مين / اسمك ايه»: بنجاوب من الاسم المحفوظ، مش بنسيب الموديل
+  // يقول «مساعد شخصي» أو يعدّد قدراته.
+  if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك)\s*[؟?!.\s]*$/i.test(String(lastUserText || '').trim())) {
+    const savedName = String((userPrefs && userPrefs.name) || '').trim();
+    return finish({
+      done: true,
+      reply: savedName ? ('أنا ' + savedName + '.') : 'أنا المساعد اللي هنا. اسأل براحتك.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // تغيير الاسم: بنأكده على طول من غير ما نسأل الموديل.
