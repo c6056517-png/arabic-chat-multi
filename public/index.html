@@ -2059,7 +2059,10 @@
   bootAuth();
   loadConversations()
     .then(function () { return loadServerHistory(); })
-    .then(function () { return loadProgressFor(currentConversationId); });
+    .then(function () { return loadProgressFor(currentConversationId); })
+    .catch(function () { /* خلاص */ });
+  setTimeout(function () { loadProgressFor(currentConversationId); }, 1500);
+  window.__miki = { reloadProgress: function () { return loadProgressFor(currentConversationId); } };
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
