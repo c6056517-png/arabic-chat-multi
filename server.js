@@ -814,8 +814,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
         system: systemPromptFor(),
       }),
     emptyMessage: attachments.length
-      ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
-      : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY أو OPENROUTER_API_KEY (أو DeepSeek / Anthropic / OpenAI) وشغّل السيرفر تاني.',
+      ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
+      : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
     allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
   });
 
@@ -1025,8 +1025,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         system: systemPromptFor(),
       }),
     emptyMessage: attachments.length
-      ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
-      : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY وشغّل السيرفر تاني.',
+      ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
+      : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
     allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
   }).catch((error) => ({ error }));
 
@@ -1174,9 +1174,9 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     run: (provider) =>
       adapters.tts(provider, { text: text.slice(0, 4000), voice: voice || undefined }),
     emptyMessage:
-      'تحويل النص لصوت محتاج مفتاح ElevenLabs، أو edge-tts يكون متسطّب على السيرفر (pip install edge-tts).',
+      'تحويل النص لصوت مش جاهز دلوقتي.',
     allFailedMessage:
-      'مقدرتش أحوّل النص لصوت دلوقتي. لو الرسالة بتقول إن الحد اتعدى، الصوت المجاني مسموح ٣ مرات في الدقيقة — استنى شوية وجرّب تاني.',
+      'مقدرتش أحوّل النص لصوت دلوقتي، جرّب تاني بعد شوية.',
   });
 
   res.json({
