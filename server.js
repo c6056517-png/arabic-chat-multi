@@ -1607,6 +1607,70 @@ async function generateImage(prompt) {
   };
 }
 
+// ---------- فيديو مجاني: صورة مولّدة مجانًا + حركة كاميرا بـffmpeg ----------
+// مفيش أي مفتاح ولا فلوس: صورة من Pollinations (مجانية) وffmpeg بيحرّكها ٦ ثواني.
+async function buildVideo(prompt, options) {
+  const opts = options || {};
+  const clean = String(prompt || '').trim();
+  if (!clean) throw new ApiError(400, 'اكتب وصف الفيديو الأول.');
+  const seconds = Math.min(Math.max(Number(opts.seconds) || 6, 3), 10);
+  // بنستخدم نفس مولّد الصور بتاع التطبيق (بيجرّب كل المزوّدين المجانيين لوحده).
+  let image = '';
+  try {
+    const generated = await generateImage(clean);
+    image = String(generated.image || '');
+  } catch (error) {
+    throw new ApiError(502, 'مقدرتش أولّد صورة الفيديو دلوقتي، جرّب تاني بعد شوية.');
+  }
+  let buffer = null;
+  if (image.indexOf('data:') === 0) {
+    const comma = image.indexOf(',');
+    buffer = Buffer.from(image.slice(comma + 1), 'base64');
+  } else if (/^https?:/i.test(image)) {
+    try {
+      const res = await fetch(image, { signal: AbortSignal.timeout(50000) });
+      if (res.ok) buffer = Buffer.from(await res.arrayBuffer());
+    } catch (error) {
+      buffer = null;
+    }
+  }
+  if (!buffer) throw new ApiError(502, 'مقدرتش أجيب صورة الفيديو، جرّب تاني بعد شوية.');
+  if (buffer.length < 5000) throw new ApiError(502, 'صورة الفيديو رجعت فاضية، جرّب تاني.');
+
+  const { execFile } = require('child_process');
+  const os = require('os');
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'miki-video-'));
+  const imgPath = path.join(dir, 'frame.jpg');
+  const outPath = path.join(dir, 'out.mp4');
+  await fs.promises.writeFile(imgPath, buffer);
+  const frames = Math.round(seconds * 15);
+  const args = [
+    '-y', '-loglevel', 'error', '-loop', '1', '-i', imgPath, '-t', String(seconds),
+    '-filter_complex',
+    "[0:v]scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560," +
+      "zoompan=z='min(zoom+0.0012,1.25)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + frames + ":s=480x854:fps=15,format=yuv420p[v]",
+    '-map', '[v]', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-movflags', '+faststart', outPath,
+  ];
+  try {
+    await new Promise((resolve, reject) => {
+      execFile(process.env.FFMPEG_PATH || 'ffmpeg', args, { timeout: 180000 }, (error, stdout, stderr) => {
+        if (error) reject(new ApiError(500, 'تعذّر تجهيز الفيديو دلوقتي، جرّب تاني.'));
+        else resolve();
+      });
+    });
+    const out = await fs.promises.readFile(outPath);
+    return { video: 'data:video/mp4;base64,' + out.toString('base64'), bytes: out.length, seconds: seconds, prompt: clean.slice(0, 200) };
+  } finally {
+    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+app.post('/api/video', asyncRoute(async (req, res) => {
+  const prompt = String((req.body && req.body.prompt) || '').trim();
+  const result = await buildVideo(prompt, { seconds: req.body && req.body.seconds });
+  res.json(Object.assign({ ok: true }, result));
+}));
+
 app.get('/api/search', asyncRoute(async (req, res) => {
   const query = String((req.query && req.query.q) || '').trim();
   if (!query) throw new ApiError(400, 'اكتب اللي عايز تبحث عنه.');
