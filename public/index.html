@@ -1002,6 +1002,10 @@
     throw lastError || new Error('network');
   }
 
+  setTimeout(function () {
+    if (statusEl.textContent === 'بيحمّل القدرات…' || !statusEl.textContent) renderConnection();
+  }, 4000);
+
   function loadCaps() {
     var wakeTimer = setTimeout(function () {
       if (statusEl.textContent === 'بيحمّل القدرات…') statusEl.textContent = 'بيحمّل…';
@@ -1520,7 +1524,8 @@
   }
 
   if (convWipe) {
-    convWipe.addEventListener('click', function () {
+    convWipe.addEventListener('click', async function () {
+      if (!conversations.length) await loadConversations();
       if (!conversations.length) { toast('مفيش محادثات تتحذف.'); return; }
       selectionMode = true;
       selectedIds = {};
