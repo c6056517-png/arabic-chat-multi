@@ -763,6 +763,7 @@
   function kindOf(mimeType) {
     if (mimeType === 'application/pdf') return 'pdf';
     if (String(mimeType).indexOf('image/') === 0) return 'image';
+    if (String(mimeType).indexOf('audio/') === 0 || mimeType === 'video/mp4') return 'audio';
     return 'other';
   }
 
@@ -772,7 +773,8 @@
     filesBar.hidden = false;
     pending.forEach(function (file, index) {
       var chip = el('span', 'file');
-      chip.appendChild(el('span', null, (file.kind === 'pdf' ? '📄 ' : '🖼 ') + file.name));
+      var icon = file.kind === 'pdf' ? '📄 ' : (file.kind === 'audio' ? '🎧 ' : '🖼 ');
+      chip.appendChild(el('span', null, icon + file.name));
       var remove = el('button', null, '✕');
       remove.type = 'button';
       remove.addEventListener('click', function () {
@@ -1940,7 +1942,7 @@
       var file = files[i];
       if (file.size > MAX_FILE_BYTES) { toast('الملف أكبر من 8 ميجا. صغّره وجرّب تاني.'); continue; }
       var kind = kindOf(file.type);
-      if (kind === 'other') { toast('الملف ده مش صورة ولا PDF.'); continue; }
+      if (kind === 'other') { toast('الملف ده مش صورة ولا PDF ولا تسجيل صوتي.'); continue; }
       if (pending.length >= 3) { toast('٣ ملفات في الرسالة الواحدة كفاية.'); break; }
       try {
         var data = await readFile(file);
