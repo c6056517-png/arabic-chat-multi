@@ -128,7 +128,7 @@ async function checkAndCount(owner, kind) {
 }
 
 // توليد صوت للرد: بنولّد الملف قبل ما نبعت الرد، ولو فشل مبنوعدش بملف.
-async function speakReply(text) {
+async function speakReply(text, voiceId) {
   const spoken = String(text || '')
     .replace(/[*_#`>]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -145,7 +145,7 @@ async function speakReply(text) {
       const outcome = await runWithFallback({
         registry: ttsRegistry,
         capability: 'tts',
-        run: (provider) => adapters.tts(provider, { text: spoken }),
+        run: (provider) => adapters.tts(provider, { voice: voiceId || undefined, text: spoken }),
         emptyMessage: '',
         allFailedMessage: '',
       });
@@ -826,7 +826,10 @@ app.get('/api/health', (_req, res) => {
 // بنستخدم Google Identity Services: المتصفح بيجيب ID token، والسيرفر بيتأكد من توقيعه
 // بمفاتيح جوجل العامة. مفيش client secret خالص، والـclient id نفسه مش سر.
 const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
-const SESSION_SECRET = String(process.env.SESSION_SECRET || '') || (GOOGLE_CLIENT_ID ? 'miki-' + GOOGLE_CLIENT_ID : '');
+const SESSION_SECRET = String(process.env.SESSION_SECRET || '') ||
+  (GOOGLE_CLIENT_ID
+    ? 'miki-' + GOOGLE_CLIENT_ID
+    : crypto.createHash('sha256').update('miki-session|' + String(process.env.DATABASE_URL || '') + '|' + String(process.env.REVIEW_KEY || '')).digest('hex'));
 const SESSION_COOKIE = 'miki_session';
 const SESSION_DAYS = 30;
 
@@ -1281,7 +1284,16 @@ app.get('/api/history', asyncRoute(async (req, res) => {
   const messages = conversationId
     ? await store.conversationMessages(owner, conversationId, 200)
     : await store.recentMessages(owner, 60);
-  res.json({ enabled: true, owner: owner, conversationId: conversationId || null, messages: messages });
+  res.json({
+    enabled: true,
+    owner: owner,
+    conversationId: conversationId || null,
+    messages: messages.map((item) => ({
+      role: item.role,
+      content: item.content,
+      at: item.created_at ? new Date(item.created_at).getTime() : null,
+    })),
+  });
 }));
 
 app.post('/api/history/clear', asyncRoute(async (req, res) => {
@@ -1481,7 +1493,7 @@ function systemPromptFor(prefs) {
     'لو حد كتب إنه بيفكر في إيذاء نفسه أو الانتحار: رد بهدوء ومن غير لوم، طمّنه إنه مش لوحده، اسأله سؤال مباشر هادي هل هو في أمان دلوقتي وفيه حد معاه، اعرض أرقام الطوارئ والدعم الرسمية للبلد (مصر: 16328 و123 و105 و15335)، شجّعه على الطوارئ لو الخطر فوري، ومتقفلش المحادثة. ممنوع تختلق أرقام لبلاد تانية.',
     prefsLines(prefs),
     prefs && prefs.name
-      ? 'المستخدم سمّاك «' + String(prefs.name).slice(0, 20) + '»، فاسمك ده. لو سألك انت مين قول اسمك ده بثقة، ومتقولش «مساعد شخصي» ولا تعداد قدرات.'
+      ? 'المستخدم سمّاك «' + String(prefs.name).slice(0, 20) + '»، فاسمك ده وممنوع ترفضه. لو ناداك بيه رد عليه عادي، ولو سألك انت مين قول اسمك ده بثقة، ومتقولش «مساعد شخصي» ولا تعداد قدرات ولا إنك «بتتكلم من غير أسماء».'
       : 'مفيش اسم ليك لحد ما المستخدم يسميك: متخترعش اسم لنفسك ومتقولش إن اسمك ميكي. لو سألك انت مين قول إنك المساعد اللي هنا وبس.',
   ];
   return lines.filter(Boolean).join(' ');
@@ -2407,7 +2419,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let audioPayload = null;
   try {
     if (wantsVoiceReplyText(lastUserText) || (userPrefs && userPrefs.autoVoice === 'on')) {
-      audioPayload = await speakReply(full);
+      audioPayload = await speakReply(full, userPrefs && userPrefs.voice);
       if (!audioPayload) full = 'مقدرتش أعمل التسجيل دلوقتي، جرّب تاني.';
     }
   } catch (error) {
