@@ -1123,7 +1123,19 @@ app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
 
-function systemPromptFor() {
+function prefsLines(prefs) {
+  const p = prefs && typeof prefs === 'object' ? prefs : {};
+  const lines = [];
+  if (p.dialect === 'fusha') lines.push('اكتب بالفصحى المبسطة، مش بالعامية.');
+  else if (p.dialect === 'eg') lines.push('اكتب بالعامية المصرية.');
+  if (p.brevity === 'long') lines.push('فصّل في الشرح: نقط وعناوين وأمثلة، من غير حشو.');
+  else if (p.brevity === 'short') lines.push('خلي الردود قصيرة ومباشرة.');
+  if (p.tone === 'formal') lines.push('خلي النبرة رسمية ومحترمة من غير مبالغة.');
+  else if (p.tone === 'friendly') lines.push('خلي النبرة ودودة وبسيطة.');
+  return lines.join(' ');
+}
+
+function systemPromptFor(prefs) {
   const base = process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM;
   const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
   const ready = caps.filter((cap) => cap.available).map((cap) => cap.label);
@@ -1145,6 +1157,7 @@ function systemPromptFor() {
 
     'ممنوع تمامًا أي نداء أو لقب في الكلام: «يا غالي»، «يا سيدي»، «يا باشا»، «يا صديقي»، «يا فندم»، «يا كبير»، «يا نجم»، «يا حبيبي»، «يا أستاذ»، «حضرتك» — ولا اسمه ولا أي لقب. اتكلم عادي من غير مناداة خالص، زي «تمام»، «أهلاً»، «ماشي».',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
+    prefsLines(prefs),
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -1379,6 +1392,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: web.reply, sources: web.sources, provider: 'web', provider_name: 'ميكي' });
   }
 
+  const userPrefs = (req.body && req.body.settings) || {};
   const outcome = await runWithFallback({
     registry,
     capability: 'chat',
@@ -1387,7 +1401,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: systemPromptFor(),
+        system: systemPromptFor(userPrefs),
       }),
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
@@ -1667,16 +1681,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       key = '';
     }
 
-    const reply = [
-      '١) التفريغ الكامل:',
-      transcript,
-      '',
-      '٢) التفريغ الحرفي (أسطر قصيرة):',
-      literal || transcript,
-      '',
-      '٣) المهم:',
-      key || 'مش قدرت أستخرج النقط المهمة، بس التفريغ الكامل فوق.',
-    ].join('\n');
+    const versions = {
+      full: 'التفريغ الكامل',
+      literal: 'التفريغ الحرفي (أسطر قصيرة)',
+      key: 'المهم',
+    };
+    const order = (req.body && req.body.settings && req.body.settings.transcript) || 'full';
+    const blocks = {
+      full: [transcript],
+      literal: [literal || transcript],
+      key: [key || 'مش قدرت أستخرج النقط المهمة، بس التفريغ الكامل موجود فوق.'],
+    };
+    const sequence = order === 'key' ? ['key', 'full', 'literal'] : order === 'literal' ? ['literal', 'full', 'key'] : ['full', 'literal', 'key'];
+    const reply = sequence
+      .map((name, index) => '‏' + ['١', '٢', '٣'][index] + ') ' + versions[name] + ':\n' + blocks[name].join('\n'))
+      .join('\n\n');
 
     return finish({ done: true, reply: reply, provider: 'ميكي', provider_name: 'ميكي' });
   }
@@ -1923,7 +1942,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // لو المستخدم طلب صوت: الملف بيتولد الأول، والرد بيتعدّل لو فشل.
   let audioPayload = null;
-  if (wantsVoiceReplyText(lastUserText)) {
+  if (wantsVoiceReplyText(lastUserText) || userPrefs.autoVoice === 'on') {
     audioPayload = await speakReply(full);
     if (!audioPayload) {
       full = 'مقدرتش أعمل التسجيل دلوقتي، جرّب تاني.';
