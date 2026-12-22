@@ -1470,6 +1470,10 @@ function renameRequest(text) {
   if (!m || !m[1]) return '';
   const name = m[1].replace(/[.،!؟]/g, '').trim();
   if (!name || name === 'ميكي') return '';
+  // سؤال مش تسمية: «اسمك ايه؟» أو «مين سماك» مش معناه إن الاسم بقى «ايه».
+  const questionWords = ['ايه', 'إيه', 'ايوه', 'مين', 'ايش', 'إيش', 'شنو', 'ليه', 'ازاي', 'فين', 'امتى', 'كام', 'هل', 'بتاع', 'دلوقتي'];
+  if (questionWords.includes(name)) return '';
+  if (/[؟?]/.test(t.slice(m.index + m[0].length, m.index + m[0].length + 2))) return '';
   return name;
 }
 
