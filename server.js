@@ -1309,6 +1309,15 @@ function prefsLines(prefs) {
   return lines.join(' ');
 }
 
+function renameRequest(text) {
+  const t = reminders.normalize(text);
+  const m = t.match(/(?:انا هسميك|هسميك|اسمك|هتنادي|هناديك)\s+([\u0600-\u06FF]{2,15})/);
+  if (!m || !m[1]) return '';
+  const name = m[1].replace(/[.،!؟]/g, '').trim();
+  if (!name || name === 'ميكي') return '';
+  return name;
+}
+
 function systemPromptFor(prefs) {
   const base = process.env.SYSTEM_PROMPT || adapters.DEFAULT_SYSTEM;
   const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
@@ -1332,6 +1341,7 @@ function systemPromptFor(prefs) {
     'ممنوع تمامًا أي نداء أو لقب في الكلام: «يا غالي»، «يا سيدي»، «يا باشا»، «يا صديقي»، «يا فندم»، «يا كبير»، «يا نجم»، «يا حبيبي»، «يا أستاذ»، «حضرتك» — ولا اسمه ولا أي لقب. اتكلم عادي من غير مناداة خالص، زي «تمام»، «أهلاً»، «ماشي».',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
     prefsLines(prefs),
+    prefs && prefs.name ? 'المستخدم سمّاك «' + String(prefs.name).slice(0, 20) + '»، فاسمك ده. لو سألك انت مين قول اسمك ده بثقة، ومتقولش «مساعد شخصي» ولا تعداد قدرات.' : '',
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -2045,6 +2055,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
       progress: table,
+    });
+  }
+
+  // تغيير الاسم: بنأكده على طول من غير ما نسأل الموديل.
+  const newName = renameRequest(lastUserText);
+  if (newName) {
+    return finish({
+      done: true,
+      reply: 'تمام، من دلوقتي اسمي ' + newName + '. نادّي براحتك.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      name: newName,
     });
   }
 
