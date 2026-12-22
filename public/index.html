@@ -89,6 +89,7 @@
   .row { display: flex; flex-direction: column; gap: 4px; }
   .row.me { align-items: flex-start; }
   .row.bot { align-items: flex-end; }
+  .msg-time { font-size: 10.5px; color: var(--muted); margin: 2px 6px 0; }
   .bubble {
     max-width: 82%;
     -webkit-user-select: text;
@@ -451,6 +452,16 @@
   </div>
   <div class="toast" id="toast" hidden></div>
 
+  <section class="authwrap" id="voiceWrap" hidden>
+    <div class="authcard">
+      <h2>اختار صوتك</h2>
+      <p>دوس 🔊 تسمع عينة قصيرة، وبعدين اختار الصوت اللي يعجبك.</p>
+      <div id="voiceList" style="display:flex;flex-direction:column;gap:8px;max-height:52vh;overflow:auto"></div>
+      <div class="setnote" id="voiceHint" style="margin-top:10px"></div>
+      <button class="go" id="voiceClose" type="button" style="background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.14)">قفل</button>
+    </div>
+  </section>
+
   <section class="authwrap" id="authWrap" hidden>
     <div class="authcard">
       <h2 id="authTitle">تسجيل سريع</h2>
@@ -771,6 +782,16 @@
   });
   window.addEventListener('scroll', closeLongMenu, true);
 
+  function formatTime(value) {
+    var date = value ? new Date(value) : new Date();
+    if (isNaN(date.getTime())) date = new Date();
+    var hours = date.getHours();
+    var suffix = hours < 12 ? 'ص' : 'م';
+    var hour12 = hours % 12;
+    if (hour12 === 0) hour12 = 12;
+    return hour12 + ':' + String(date.getMinutes()).padStart(2, '0') + ' ' + suffix;
+  }
+
   function addBubble(role, text, opts) {
     var options = opts || {};
     var row = el('div', 'row ' + (role === 'user' ? 'me' : 'bot') + (options.error ? ' error' : ''));
@@ -800,6 +821,8 @@
       row.appendChild(el('div', 'tag', '📎 ' + options.files.join('، ')));
     }
 
+    var timeRow = el('div', 'msg-time', formatTime(options.at));
+    row.appendChild(timeRow);
     log.appendChild(row);
     scrollDown();
     return row;
@@ -875,7 +898,8 @@
       addBubble(item.role, item.content, {
         provider: (item.provider === 'ميكي' || item.provider === 'تذكير') ? item.provider : undefined,
         image: item.image,
-        files: item.files
+        files: item.files,
+        at: item.at
       });
     });
     renderProgressCards();
@@ -938,9 +962,17 @@
 
   // ---------- الصوت ----------
 
-  // مفيش إعدادات صوت في الواجهة: الصوت بيتبعت بس لما المستخدم يطلبه في الرسالة.
-  var voiceListEl = null;
-  var voiceHintEl = null;
+  var voiceWrap = document.getElementById('voiceWrap');
+  var voiceListEl = document.getElementById('voiceList');
+  var voiceHintEl = document.getElementById('voiceHint');
+  var voiceCloseBtn = document.getElementById('voiceClose');
+  if (voiceCloseBtn) voiceCloseBtn.addEventListener('click', function () { voiceWrap.hidden = true; });
+
+  window.openVoicePanel = function () {
+    if (!voiceWrap) return;
+    voiceWrap.hidden = false;
+    loadVoices();
+  };
   // الصوت مش تلقائي خالص: الشات نصي، والصوت بيتبعت بس لما المستخدم يطلبه.
   var chosenVoice = localStorage.getItem('miki_voice') || '';
   var voicesData = null;
@@ -989,6 +1021,14 @@
     }
   }
 
+  function chooseVoice(voice) {
+    chosenVoice = voice.id;
+    try { localStorage.setItem('miki_voice', chosenVoice); } catch (error) { /* خلاص */ }
+    if (voiceHintEl) voiceHintEl.textContent = 'صوتك بقى: ' + voice.label;
+    toast('اتحفظ الصوت: ' + voice.label);
+    renderVoices();
+  }
+
   function renderVoices() {
     if (!voicesData || !voiceListEl) return;
     voiceListEl.innerHTML = '';
@@ -1008,12 +1048,17 @@
         toast('تمام، ' + voice.id + ' بقى صوتك الرسمي.');
       });
       wrap.appendChild(btn);
+      var pick = el('button', 'vitem' + (voice.id === chosenVoice ? ' on' : ''), 'اختار');
+      pick.type = 'button';
+      pick.disabled = !voice.available;
+      pick.addEventListener('click', function () { chooseVoice(voice); });
       var sample = el('button', 'vsample', '🔊');
       sample.type = 'button';
       sample.title = 'اسمع عينة';
       sample.disabled = !voice.available;
       sample.addEventListener('click', function () { playSample(voice, sample); });
       wrap.appendChild(sample);
+      wrap.appendChild(pick);
       voiceListEl.appendChild(wrap);
     });
   }
@@ -1424,6 +1469,9 @@
   }
 
   function finishStreaming(node, provider) {
+    if (node && node.row && node.row.isConnected && !node.row.querySelector('.msg-time')) {
+      node.row.appendChild(el('div', 'msg-time', formatTime(Date.now())));
+    }
     var meta = el('div', 'meta');
     if (provider) meta.appendChild(el('span', null, provider));
     var speak = el('button', null, '🔊 اسمع');
@@ -1435,7 +1483,7 @@
   }
 
   // الرد بيتبني حرف بحرف من السيرفر.
-  async function streamChat(payload, onDelta, onWake) {
+  async function streamChat(payload, onDelta, onWake, onReset) {
     var res = null;
     var lastError = null;
     // الاستضافة المجانية بتنام، وأول طلب بعد النوم بيرجع فشل: بنستنى ونعيد لحد ما تصحى.
@@ -1448,6 +1496,7 @@
           body: JSON.stringify(payload)
         });
         if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < waits.length) {
+          if (onReset) onReset();
           if (attempt === 1 && onWake) onWake();
           await new Promise(function (r) { setTimeout(r, waits[attempt]); });
           res = null;
@@ -1456,6 +1505,7 @@
         break;
       } catch (error) {
         lastError = error;
+        if (onReset) onReset();
         if (attempt === 1 && onWake) onWake();
         if (attempt === waits.length) break;
         await new Promise(function (r) { setTimeout(r, waits[attempt]); });
@@ -1495,7 +1545,7 @@
     if (!currentConversationId) await ensureConversation();
     var payload = {
       conversationId: currentConversationId,
-      settings: settings,
+      settings: Object.assign({}, settings, { voice: chosenVoice || '' }),
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
@@ -1516,6 +1566,9 @@
         scrollDown();
       }, function () {
         if (typingRow && typingRow.isConnected) toast('لحظة واحدة…');
+      }, function () {
+        // إعادة المحاولة بتبدأ الرد من الأول: بنمسح النص اللي اتكتب قبل كده.
+        if (node) { node.text = ''; node.bubble.textContent = ''; }
       });
 
       if (typingRow && typingRow.isConnected) typingRow.remove();
@@ -1578,7 +1631,7 @@
         if (node) { node.text = honest; node.bubble.textContent = honest; }
       }
 
-      history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
+      history.push({ role: 'assistant', content: data.reply, provider: 'ميكي', at: Date.now() });
       save();
     } catch (err) {
       // لو الاتصال المتدفّق اتخنق، بنجرب الطريق العادي مرة واحدة قبل ما نطلع خطأ.
@@ -1606,7 +1659,7 @@
             if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
               lastUserRow.appendChild(el('span', 'react', plainData.reaction));
             }
-            history.push({ role: 'assistant', content: plainData.reply, provider: 'ميكي' });
+            history.push({ role: 'assistant', content: plainData.reply, provider: 'ميكي', at: Date.now() });
             save();
             return;
           }
@@ -1668,7 +1721,7 @@
 
     if (log.querySelector('.empty')) log.innerHTML = '';
     lastUserRow = addBubble('user', message, { files: fileNames });
-    history.push({ role: 'user', content: message, files: fileNames.length ? fileNames : undefined });
+    history.push({ role: 'user', content: message, files: fileNames.length ? fileNames : undefined, at: Date.now() });
     save();
 
     input.value = '';
@@ -2653,7 +2706,7 @@
         });
         row.appendChild(opts);
       } else if (item.action === 'voices') {
-        var voiceBtn = el('button', 'setbtn', 'افتح قايمة الأصوات');
+        var voiceBtn = el('button', 'setbtn', 'اختار الصوت' + (chosenVoice ? ' (الحالي: ' + chosenVoice + ')' : ''));
         voiceBtn.type = 'button';
         voiceBtn.addEventListener('click', function () {
           if (window.openVoicePanel) window.openVoicePanel();
