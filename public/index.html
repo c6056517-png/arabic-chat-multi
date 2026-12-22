@@ -277,7 +277,26 @@
   .convitem .cdate { font-size: 11px; color: var(--muted); margin-top: 2px; }
   .convitem button { background: transparent; border: 0; color: var(--muted); font-size: 15px; padding: 6px; cursor: pointer; }
   .convsearch { width: 100%; margin: 6px 0 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 14px; font-family: inherit; }
-  .convfoot { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .convfoot { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; position: sticky; bottom: -14px; background: var(--panel); padding: 10px 0 0; z-index: 2; }
+  body.light {
+    --bg: #f6f8fc; --panel: #ffffff; --panel-2: #eef2f9; --text: #0f172a;
+    --muted: #5b6b85; --bot: #eef2f9; --line: #dde5f0;
+  }
+  body.light .bubble { color: #0f172a; }
+  body.light .row.me .bubble { color: #fff; }
+  body.light .convitem, body.light .chip, body.light .quiz-opt { background: #fff; }
+  body.light .progress-card { background: #fff; border-color: #dbe4f2; }
+  body.light .progress-top, body.light .quiz-why { color: #5b6b85; }
+  .setrow { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.07); }
+  body.light .setrow { border-color: #e6edf7; }
+  .setlabel { font-size: 12.5px; color: var(--muted); }
+  .setopts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .setopt { background: var(--panel-2); border: 1px solid rgba(255,255,255,.09); color: var(--text); border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .setopt.on { background: var(--me); border-color: var(--me); color: #fff; }
+  .setsection { font-size: 13px; font-weight: 600; color: var(--text); padding: 14px 0 2px; }
+  .setbtn { background: var(--panel-2); border: 1px solid rgba(255,255,255,.09); color: var(--text); border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .setbtn.danger { border-color: #7f1d1d; color: #fca5a5; }
+  .setnote { font-size: 11.5px; color: var(--muted); line-height: 1.7; }
   .convfoot .clear.danger { border-color: #7f1d1d; color: #fca5a5; }
   .convcheck { width: 20px; height: 20px; accent-color: #2563eb; flex: 0 0 auto; }
   .quiz-q { border-top: 1px solid rgba(255,255,255,.07); padding-top: 10px; margin-top: 10px; }
@@ -342,7 +361,7 @@
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <div class="auth" id="authArea"></div>
-    <button class="clear" id="newChat" type="button">＋ محادثة جديدة</button>
+    <button class="clear" id="settingsBtn" type="button" title="الإعدادات">⚙</button>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
     <button class="clear" id="historyBtn" type="button">☰ المحادثات</button>
   </header>
@@ -351,6 +370,7 @@
   <section class="convpanel" id="convPanel" hidden>
     <div class="convhead">
       <span class="convtitle">المحادثات</span>
+      <button class="clear" id="newChat" type="button">＋ محادثة جديدة</button>
       <button class="clear" id="convClose" type="button">✕</button>
     </div>
     <input class="convsearch" id="convSearch" type="search" placeholder="ابحث في المحادثات" />
@@ -363,6 +383,14 @@
       <button class="clear danger" id="convDeleteSelected" type="button" hidden>حذف</button>
     </div>
   </section>
+  <section class="convpanel" id="settingsPanel" hidden>
+    <div class="convhead">
+      <span class="convtitle">الإعدادات</span>
+      <button class="clear" id="settingsClose" type="button">✕</button>
+    </div>
+    <div id="settingsList"></div>
+  </section>
+
   <main id="log" aria-live="polite"></main>
 
   <div class="files" id="files" hidden></div>
@@ -1016,6 +1044,8 @@
 
   function showReminder(item) {
     if (seenReminders[item.id]) return;
+    if (typeof settings === 'object' && settings && settings.notif === 'off') { seenReminders[item.id] = true; return; }
+    if (typeof quietNow === 'function' && quietNow()) { seenReminders[item.id] = true; return; }
     seenReminders[item.id] = true;
     var late = Date.now() - item.dueAt > 120000;
     var when = (item.label && item.label !== 'undefined') ? String(item.label) : '';
@@ -1274,6 +1304,7 @@
 
   function addSources(row, sources) {
     if (!row || !sources || !sources.length) return;
+    if (settings && settings.sources === 'hide') return;
     var box = el('div', 'sources');
     box.appendChild(el('div', 'src-label', 'المصادر:'));
     sources.forEach(function (item, index) {
@@ -1350,6 +1381,7 @@
     if (!currentConversationId) await ensureConversation();
     var payload = {
       conversationId: currentConversationId,
+      settings: settings,
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       messages: history.map(function (entry) { return { role: entry.role, content: entry.content }; }).slice(-20),
@@ -2209,6 +2241,195 @@
     .then(function () { return loadServerHistory(); })
     .then(function () { return loadProgressFor(currentConversationId); })
     .catch(function () { /* خلاص */ });
+  // ---------- الإعدادات ----------
+  var settingsBtn = document.getElementById('settingsBtn');
+  var settingsPanel = document.getElementById('settingsPanel');
+  var settingsClose = document.getElementById('settingsClose');
+  var settingsList = document.getElementById('settingsList');
+
+  var DEFAULT_SETTINGS = {
+    theme: 'dark',
+    fontSize: 'md',
+    accent: 'blue',
+    dialect: 'eg',
+    brevity: 'short',
+    tone: 'friendly',
+    autoVoice: 'off',
+    sources: 'show',
+    transcript: 'full',
+    notif: 'on',
+    quiet: 'off'
+  };
+  var settings = loadSettings();
+
+  function settingsKey() {
+    return 'miki_settings' + (currentUser && currentUser.sub ? ':' + currentUser.sub : '');
+  }
+
+  function loadSettings() {
+    var base = {};
+    Object.keys(DEFAULT_SETTINGS).forEach(function (key) { base[key] = DEFAULT_SETTINGS[key]; });
+    try {
+      var raw = localStorage.getItem(settingsKey());
+      if (raw) {
+        var saved = JSON.parse(raw);
+        Object.keys(base).forEach(function (key) {
+          if (saved && typeof saved[key] === 'string') base[key] = saved[key];
+        });
+      }
+    } catch (error) { /* خلاص */ }
+    return base;
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(settingsKey(), JSON.stringify(settings)); } catch (error) { /* خلاص */ }
+    applySettings();
+  }
+
+  function applySettings() {
+    document.body.classList.toggle('light', settings.theme === 'light');
+    var accents = { blue: '#2563eb', green: '#16a34a', purple: '#7c3aed' };
+    document.documentElement.style.setProperty('--me', accents[settings.accent] || accents.blue);
+    var sizes = { sm: '14px', md: '15px', lg: '17px' };
+    document.body.style.fontSize = sizes[settings.fontSize] || sizes.md;
+  }
+
+  function quietNow() {
+    if (settings.quiet !== 'on') return false;
+    var hour = new Date().getHours();
+    return hour >= 23 || hour < 8;
+  }
+
+  var SETTINGS_SPEC = [
+    { section: 'شكل التطبيق' },
+    { key: 'theme', label: 'الوضع', options: [['dark', 'داكن'], ['light', 'فاتح']] },
+    { key: 'fontSize', label: 'حجم الخط', options: [['sm', 'صغير'], ['md', 'متوسط'], ['lg', 'كبير']] },
+    { key: 'accent', label: 'لون الواجهة', options: [['blue', 'أزرق'], ['green', 'أخضر'], ['purple', 'بنفسجي']] },
+    { section: 'طريقة الرد' },
+    { key: 'dialect', label: 'اللهجة', options: [['eg', 'مصري'], ['fusha', 'فصحى']] },
+    { key: 'brevity', label: 'طول الرد', options: [['short', 'مختصر'], ['long', 'مفصل']] },
+    { key: 'tone', label: 'النبرة', options: [['friendly', 'ودي'], ['formal', 'رسمي']] },
+    { section: 'الصوت' },
+    { key: 'autoVoice', label: 'الرد الصوتي التلقائي', options: [['off', 'مقفول'], ['on', 'شغال']] },
+    { key: 'voicePick', label: 'اختيار الصوت', action: 'voices' },
+    { section: 'التذكيرات' },
+    { key: 'notif', label: 'إشعارات التذكير', options: [['on', 'مفعّلة'], ['off', 'مقفولة']] },
+    { key: 'quiet', label: 'أوقات عدم الإزعاج (١١ م – ٨ ص)', options: [['off', 'مقفولة'], ['on', 'مفعّلة']] },
+    { section: 'البحث والملفات' },
+    { key: 'sources', label: 'مصادر البحث', options: [['show', 'إظهار'], ['hide', 'إخفاء']] },
+    { key: 'transcript', label: 'النسخة الأولى في تفريغ المحاضرة', options: [['full', 'كامل'], ['literal', 'حرفي'], ['key', 'المهم']] },
+    { section: 'البيانات' },
+    { key: 'export', label: 'تصدير بياناتك', action: 'export' },
+    { key: 'wipe', label: 'مسح كل البيانات', action: 'wipe' },
+    { section: 'الدعم' },
+    { key: 'support', label: 'الدعم الفني على واتساب', action: 'support' }
+  ];
+
+  function renderSettings() {
+    if (!settingsList) return;
+    settingsList.innerHTML = '';
+    SETTINGS_SPEC.forEach(function (item) {
+      if (item.section) {
+        settingsList.appendChild(el('div', 'setsection', item.section));
+        return;
+      }
+      var row = el('div', 'setrow');
+      row.appendChild(el('div', 'setlabel', item.label));
+      if (item.options) {
+        var opts = el('div', 'setopts');
+        item.options.forEach(function (pair) {
+          var btn = el('button', 'setopt' + (settings[item.key] === pair[0] ? ' on' : ''), pair[1]);
+          btn.type = 'button';
+          btn.addEventListener('click', function () {
+            settings[item.key] = pair[0];
+            saveSettings();
+            renderSettings();
+          });
+          opts.appendChild(btn);
+        });
+        row.appendChild(opts);
+      } else if (item.action === 'voices') {
+        var voiceBtn = el('button', 'setbtn', 'افتح قايمة الأصوات');
+        voiceBtn.type = 'button';
+        voiceBtn.addEventListener('click', function () {
+          if (window.openVoicePanel) window.openVoicePanel();
+          else toast('قايمة الأصوات هتفتح من أي رد صوتي.');
+        });
+        row.appendChild(voiceBtn);
+      } else if (item.action === 'export') {
+        var exportBtn = el('button', 'setbtn', 'نزّل نسخة من بياناتك');
+        exportBtn.type = 'button';
+        exportBtn.addEventListener('click', function () { exportData(); });
+        row.appendChild(exportBtn);
+        row.appendChild(el('div', 'setnote', 'بيتحفظ على جهازك: المحادثات وإعداداتك. على السيرفر: الرسايل والتذكيرات والجداول عشان تفضل بعد ما تقفل. الصور والملفات بتتبعت للمزوّد وقت الطلب بس، مش بتتخزن عندنا.'));
+      } else if (item.action === 'wipe') {
+        var wipeBtn = el('button', 'setbtn danger', 'امسح كل المحادثات والبيانات');
+        wipeBtn.type = 'button';
+        wipeBtn.addEventListener('click', function () { wipeAll(); });
+        row.appendChild(wipeBtn);
+      } else if (item.action === 'support') {
+        var supportBtn = el('button', 'setbtn', 'كلّم الدعم على واتساب');
+        supportBtn.type = 'button';
+        supportBtn.addEventListener('click', function () { openSupport(); });
+        row.appendChild(supportBtn);
+      }
+      settingsList.appendChild(row);
+    });
+  }
+
+  function exportData() {
+    var dump = { settings: settings, history: history, exportedAt: new Date().toISOString() };
+    var blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'miki-data.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  function wipeAll() {
+    if (offlineBlocked()) return;
+    if (!confirm('هيتمسح كل حاجة: المحادثات والملفات والجداول والتذكيرات. متأكد؟')) return;
+    fetch('/api/history/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(function () {
+        try {
+          Object.keys(localStorage).forEach(function (key) {
+            if (key.indexOf('arabic-chat-history') === 0) localStorage.removeItem(key);
+          });
+        } catch (error) { /* خلاص */ }
+        history = [];
+        progressTables = [];
+        currentConversationId = '';
+        localStorage.removeItem('miki_conversation');
+        render();
+        loadConversations();
+        toast('اتمسحت كل البيانات.');
+      })
+      .catch(function () { toast('لا يوجد اتصال بالإنترنت، حاول مرة أخرى'); });
+  }
+
+  function openSupport() {
+    var phone = '201143303423';
+    var text = encodeURIComponent('عندي مشكلة في ميكي');
+    window.open('https://wa.me/' + phone + '?text=' + text, '_blank');
+  }
+
+  if (settingsBtn) {
+    settingsBtn.addEventListener('click', function () {
+      if (convPanel) convPanel.hidden = true;
+      renderSettings();
+      settingsPanel.hidden = false;
+    });
+  }
+  if (settingsClose) {
+    settingsClose.addEventListener('click', function () { settingsPanel.hidden = true; });
+  }
+
+  applySettings();
+
   setTimeout(function () { loadProgressFor(currentConversationId); }, 1500);
   window.__miki = { reloadProgress: function () { return loadProgressFor(currentConversationId); } };
   loadCaps();
