@@ -17,7 +17,7 @@ try {
   console.warn('تنبيه: ملف .env موجود بس مقدرتش أقراه:', error.message);
 }
 
-const { buildRegistry, capabilityStatus } = require('./providers');
+const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers');
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback } = require('./lib/pipeline');
 const reminders = require('./lib/reminders');
@@ -100,6 +100,9 @@ function systemPromptFor() {
       ? 'والقدرات دي مقفولة دلوقتي (متوعدش بيها): ' + off.join('، ') + '.'
       : '',
     'لو المستخدم سأل بأي صياغة — «بتعرف تعمل إيه»، «إمكانياتك إيه»، «تقدر تساعدني في إيه»، «انت بتعمل إيه»، أو أي سؤال بنفس المعنى — افهم إنه بيسأل عن قدراتك ورد بقايمة القدرات الشغالة دي بالعامية وباختصار.',
+    'مهم جدًا: أي قدرة مكتوبة فوق إنها شغالة تعتبرها متاحة تمامًا ومتقلش أبدًا إنها مش متاحة أو «محدودة» أو «مش في نسختك». توليد الصور شغال، والصوت شغال، وقراءة الصور والـPDF شغالة، والتذكيرات شغالة، لو مكتوبين في القايمة الشغالة.',
+    'متذكرش أبدًا أي اسم شركة أو موديل أو خدمة خارجية، ومتقولش للمستخدم إن فيه حاجة بتتبعت لموقع تاني.',
+    'اللي تقول عليه «مش متاح» هو بس اللي مكتوب فوق إنه مقفول. متخمنش ومتزوّدش قيود من عندك.',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
   ];
   return lines.filter(Boolean).join(' ');
@@ -288,6 +291,108 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     model: outcome.model,
     attempts: outcome.attempts,
   });
+}));
+
+// نسخة متدفّقة من الشات: الرد بيوصل للصفحة وهو بيتكتب بدل ما يستنى لآخره.
+app.post('/api/chat/stream', asyncRoute(async (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (res.flushHeaders) res.flushHeaders();
+
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  const send = (event) => {
+    if (closed) return;
+    try { res.write('data: ' + JSON.stringify(event) + '\n\n'); } catch (error) { closed = true; }
+  };
+  const finish = (event) => { send(event); if (!closed) res.end(); };
+
+  const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
+  const attachments = cleanAttachments(req.body && req.body.attachments);
+  if (attachments.find((file) => file.kind === 'other')) {
+    return finish({ error: 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF.' });
+  }
+  const usable = adapters.normalizeMessages(messages);
+  if (!usable.length || usable[usable.length - 1].role !== 'user') {
+    return finish({ error: 'مفيش رسالة مبعوتة.' });
+  }
+  const lastUserText = usable[usable.length - 1].content;
+
+  // اختيار الصوت والتذكيرات: قواعد سريعة من غير أي نداء للموديل.
+  const voiceText = reminders.normalize(lastUserText);
+  const voiceIntent = /(صوت|اصوات|نبره)/.test(voiceText) &&
+    /(اختار|اختيار|خيارات|اغير|غير|تغيير|بدل|اسمع|عايز اصوت|عايز اغير)/.test(voiceText) &&
+    !reminders.isReminderRequest(lastUserText);
+  if (voiceIntent) {
+    return finish({
+      done: true,
+      reply: 'تحت أمرك. دي قايمة الأصوات، دوس على 🔊 جنب أي صوت تسمعه الأول، ولما تختار اللي يعجبك هيفضل هو صوتك الرسمي في كل الردود.',
+      provider: 'voice',
+      provider_name: 'ميكي',
+      openVoicePanel: true,
+    });
+  }
+  const reminderIntent = reminders.parseRequest(lastUserText, {
+    nowMs: req.body && req.body.nowMs,
+    tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
+  });
+  if (reminderIntent) {
+    if (!reminderIntent.ok) {
+      return finish({ done: true, reply: reminderIntent.reply, provider: 'reminders', provider_name: 'التذكيرات' });
+    }
+    const item = reminders.add({
+      text: reminderIntent.subject || lastUserText,
+      dueAt: reminderIntent.dueAt,
+      label: reminderIntent.label,
+      nowMs: req.body && req.body.nowMs,
+    });
+    return finish({
+      done: true,
+      reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.',
+      provider: 'reminders',
+      provider_name: 'التذكيرات',
+      reminder: item,
+    });
+  }
+
+  const candidates = candidatesFor(registry, 'chat', { attachments });
+  if (!candidates.length) {
+    return finish({
+      error: attachments.length
+        ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
+        : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY وشغّل السيرفر تاني.',
+    });
+  }
+
+  const attempts = [];
+  for (const provider of candidates) {
+    let started = false;
+    try {
+      const reply = await adapters.chatStream(
+        provider,
+        { messages: usable.slice(-20), attachments, system: systemPromptFor() },
+        (piece) => {
+          started = true;
+          send({ delta: piece });
+        }
+      );
+      attempts.push({ provider: provider.id, ok: true });
+      return finish({
+        done: true,
+        reply,
+        provider: provider.id,
+        provider_name: provider.name,
+        model: provider.model,
+        attempts,
+      });
+    } catch (error) {
+      attempts.push({ provider: provider.id, ok: false, status: (error && error.status) || 0, error: String((error && error.message) || '').slice(0, 300) });
+      if (started) return finish({ error: 'الرد اتقطع في النص. جرّب تاني.' });
+    }
+  }
+  finish({ error: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.', attempts });
 }));
 
 app.post('/api/transcribe', asyncRoute(async (req, res) => {
