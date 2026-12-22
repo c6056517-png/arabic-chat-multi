@@ -2489,6 +2489,7 @@
   function saveSettings() {
     try { localStorage.setItem(settingsKey(), JSON.stringify(settings)); } catch (error) { /* خلاص */ }
     applySettings();
+  }
 
   // ---------- التسجيل بكود على الإيميل ----------
   var authWrap = document.getElementById('authWrap');
@@ -2679,8 +2680,6 @@
     await refreshAccount();
     if (!accountUser) openAuth();
   })();
-
-  }
 
   function applySettings() {
     document.body.classList.toggle('light', settings.theme === 'light');
