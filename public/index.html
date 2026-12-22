@@ -740,7 +740,10 @@
         var event = null;
         try { event = JSON.parse(line.slice(5).trim()); } catch (error) { continue; }
         if (event.delta) onDelta(event.delta);
-        if (event.error) throw new Error(event.error);
+        if (event.error) {
+          try { reader.cancel(); } catch (cancelError) { /* خلاص */ }
+          throw new Error(event.error);
+        }
         if (event.done) result = event;
       }
     }
