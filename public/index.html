@@ -280,15 +280,8 @@
     </div>
     <div class="auth" id="authArea"></div>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
-    <button class="clear" id="settings" type="button">⚙ الصوت</button>
     <button class="clear" id="clear" type="button">مسح المحادثة</button>
   </header>
-  <section class="voicepanel" id="voicePanel" hidden>
-    <div class="vrow">
-      <span class="vhint" id="voiceHint"></span>
-    </div>
-    <div class="vlist" id="voiceList"></div>
-  </section>
 
 
   <main id="log" aria-live="polite"></main>
@@ -505,19 +498,13 @@
 
   // ---------- الصوت ----------
 
-  var settingsBtn = document.getElementById('settings');
-  var voicePanel = document.getElementById('voicePanel');
-  var voiceListEl = document.getElementById('voiceList');
-  var voiceHintEl = document.getElementById('voiceHint');
+  // مفيش إعدادات صوت في الواجهة: الصوت بيتبعت بس لما المستخدم يطلبه في الرسالة.
+  var voiceListEl = null;
+  var voiceHintEl = null;
   // الصوت مش تلقائي خالص: الشات نصي، والصوت بيتبعت بس لما المستخدم يطلبه.
   var chosenVoice = localStorage.getItem('miki_voice') || '';
   var voicesData = null;
   var currentAudio = null;
-
-  settingsBtn.addEventListener('click', function () {
-    voicePanel.hidden = !voicePanel.hidden;
-    if (!voicePanel.hidden) loadVoices();
-  });
 
   async function loadVoices() {
     if (voicesData) { renderVoices(); return voicesData; }
@@ -527,7 +514,7 @@
       if (!chosenVoice && voicesData.defaultVoice) chosenVoice = voicesData.defaultVoice;
       renderVoices();
     } catch (e) {
-      voiceHintEl.textContent = 'مقدرتش أقرا الأصوات دلوقتي.';
+      if (voiceHintEl) voiceHintEl.textContent = 'مقدرتش أقرا الأصوات دلوقتي.';
     }
     return voicesData;
   }
@@ -563,7 +550,7 @@
   }
 
   function renderVoices() {
-    if (!voicesData) return;
+    if (!voicesData || !voiceListEl) return;
     voiceListEl.innerHTML = '';
     voiceHintEl.textContent = voicesData.ttsAvailable
       ? (chosenVoice ? 'صوتك الرسمي: ' + chosenVoice + ' — دوس 🔊 تسمع أي صوت قبل ما تختار.' : '')
@@ -669,7 +656,8 @@
     if (seenReminders[item.id]) return;
     seenReminders[item.id] = true;
     var late = Date.now() - item.dueAt > 120000;
-    var body = '⏰ تذكير: ' + item.text + (late ? ' — فات وقته (كان ' + item.label + ')' : '');
+    var when = (item.label && item.label !== 'undefined') ? String(item.label) : '';
+    var body = '⏰ تذكير: ' + item.text + (late && when ? ' — فات وقته (كان ' + when + ')' : '');
     if (log.querySelector('.empty')) log.innerHTML = '';
     addBubble('assistant', body, { provider: 'تذكير' });
     if ('Notification' in window && Notification.permission === 'granted') {
@@ -679,7 +667,7 @@
 
   async function checkReminders() {
     try {
-      var res = await fetch('/api/reminders/due?now=' + Date.now());
+      var res = await fetch('/api/reminders/due?now=' + Date.now() + '&tz=' + (-new Date().getTimezoneOffset()));
       if (!res.ok) return;
       var data = await res.json();
       (data.reminders || []).forEach(showReminder);
@@ -785,11 +773,22 @@
 
   // الرد بيتبني حرف بحرف من السيرفر.
   async function streamChat(payload, onDelta) {
-    var res = await fetch('/api/chat/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
+    var res = null;
+    var lastError = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        break;
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0) await new Promise(function (r) { setTimeout(r, 1200); });
+      }
+    }
+    if (!res) throw new Error('مفيش اتصال، جرّب تاني');
     if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
@@ -863,12 +862,8 @@
         var react = el('span', 'react', data.reaction);
         lastUserRow.appendChild(react);
       }
-      if (data.speak || wantsVoiceReply(item.message)) await sendVoiceReply(data.reply);
+      if (wantsVoiceReply(item.message)) await sendVoiceReply(data.reply);
 
-      if (data.openVoicePanel) {
-        voicePanel.hidden = false;
-        loadVoices();
-      }
       history.push({ role: 'assistant', content: data.reply, provider: 'ميكي' });
       save();
     } catch (err) {
@@ -906,7 +901,10 @@
         }
       }
       if (typingRow && typingRow.isConnected) typingRow.remove();
-      var text = (err && err.message) ? err.message : 'مش قادر أوصل للسيرفر. جرّب تاني.';
+      var text = (err && err.message) ? String(err.message) : 'مفيش اتصال، جرّب تاني';
+      if (/Failed to fetch|NetworkError|Load failed|network/i.test(text) || (err && err.name === 'TypeError')) {
+        text = 'مفيش اتصال، جرّب تاني';
+      }
       if (node && node.row.isConnected) {
         node.text = node.text || text;
         node.bubble.textContent = node.text;
@@ -1353,9 +1351,6 @@
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
-  if (location.search.indexOf('voices=1') !== -1) {
-    voicePanel.hidden = false;
-  }
   input.focus();
 })();
 </script>
