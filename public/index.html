@@ -258,6 +258,8 @@
   .lightbox-bar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   .lightbox-bar button { padding: 10px 16px; border-radius: 999px; border: 1px solid #2b3b58; background: #101a2c; color: #e8eefc; font-size: 14px; cursor: pointer; }
   .lightbox-bar button:first-child { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.tool.recording { background: #7f1d1d; color: #fff; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
   .sources { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .sources .src-label { opacity: .6; }
   .sources a { color: #8fb8ff; text-decoration: none; word-break: break-word; }
@@ -1235,9 +1237,64 @@
     renderFiles();
   });
 
-  micBtn.addEventListener('click', function () {
+  var recorder = null;
+  var recorderChunks = [];
+  var recorderStream = null;
+
+  async function transcribeBlob(blob) {
+    micBtn.classList.add('busy');
+    toast('بفرّغ التسجيل…');
+    try {
+      var data = await readFile(blob);
+      var res = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audio: data, mimeType: blob.type || 'audio/webm' })
+      });
+      var payload = await res.json().catch(function () { return null; });
+      if (!res.ok || !payload || !payload.text) {
+        toast((payload && payload.error) || 'مقدرتش أفرّغ التسجيل.');
+        return;
+      }
+      input.value = (input.value ? input.value + ' ' : '') + payload.text;
+      autoGrow();
+      toast('التفريغ جاهز — دوس إرسال.');
+      input.focus();
+    } catch (error) {
+      toast('مقدرتش أفرّغ التسجيل.');
+    } finally {
+      micBtn.classList.remove('busy');
+    }
+  }
+
+  micBtn.addEventListener('click', async function () {
     if (!hasCap('transcribe')) { toast('التفريغ الصوتي مقفول. ' + reasonFor('transcribe')); return; }
-    pickAudio.click();
+    if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      pickAudio.click();
+      return;
+    }
+    try {
+      recorderStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      toast('مش قادر أوصل للمايك. اسمح للمتصفح بالتسجيل وجرّب تاني.');
+      return;
+    }
+    recorderChunks = [];
+    recorder = new MediaRecorder(recorderStream);
+    recorder.ondataavailable = function (event) {
+      if (event.data && event.data.size) recorderChunks.push(event.data);
+    };
+    recorder.onstop = function () {
+      if (recorderStream) recorderStream.getTracks().forEach(function (track) { track.stop(); });
+      micBtn.classList.remove('recording');
+      var blob = new Blob(recorderChunks, { type: recorder.mimeType || 'audio/webm' });
+      recorderChunks = [];
+      if (blob.size > 0) transcribeBlob(blob);
+    };
+    recorder.start();
+    micBtn.classList.add('recording');
+    toast('بسجّل… دوس على المايك تاني لما تخلص.');
   });
 
   pickAudio.addEventListener('change', async function () {
