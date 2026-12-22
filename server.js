@@ -652,6 +652,23 @@ app.post('/api/conversations', asyncRoute(async (req, res) => {
   res.json({ enabled: true, conversation: { id: id, title: title, messageCount: 0 } });
 }));
 
+app.get('/api/conversations/search', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, conversations: [] });
+  const term = String((req.query && req.query.q) || '').trim();
+  if (!term) return res.json({ enabled: true, conversations: await store.listConversations(store.ownerOf(req)) });
+  const conversations = await store.searchConversations(store.ownerOf(req), term);
+  res.json({ enabled: true, conversations: conversations });
+}));
+
+app.post('/api/conversations/bulk-delete', asyncRoute(async (req, res) => {
+  const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.filter((id) => typeof id === 'string' && id) : [];
+  if (!ids.length) throw new ApiError(400, 'مفيش محادثات محددة.');
+  if (store.enabled()) {
+    for (const id of ids) await store.deleteConversation(store.ownerOf(req), id);
+  }
+  res.json({ ok: true, deleted: ids.length });
+}));
+
 app.patch('/api/conversations/:id', asyncRoute(async (req, res) => {
   const title = String((req.body && req.body.title) || '').trim();
   if (!title) throw new ApiError(400, 'اكتب اسم المحادثة.');
