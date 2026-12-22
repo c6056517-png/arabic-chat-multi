@@ -148,7 +148,7 @@ function capabilitiesAnswer() {
   lines.push('• أدوّر على النت وأجيب لك المصادر مع الإجابة.');
   lines.push('• أفكّرك بحاجة في وقت معيّن، والتذكيرات بتفضل محفوظة حتى لو قفلت الصفحة.');
   lines.push('• أجهز لك ملفات جاهزة (PDF، Word، Excel، PowerPoint، CSV) وتنزّلها على جهازك.');
-  lines.push('• أحفظ المحادثة، وترجعلي بيها في أي وقت.');
+  lines.push('• أحفظ كل محادثة في سجل، وتفتحها وتكمل فيها وقت ما تحب (وتقدر تسمّيها أو تحذفها).');
   lines.push('');
   lines.push('اكتب طلبك على طول وأنا أنفذه.');
   return lines.join('\n');
@@ -562,13 +562,44 @@ app.get('/api/search', asyncRoute(async (req, res) => {
 app.get('/api/history', asyncRoute(async (req, res) => {
   const owner = store.ownerOf(req);
   if (!store.enabled()) return res.json({ enabled: false, messages: [] });
-  const messages = await store.recentMessages(owner, 60);
-  res.json({ enabled: true, owner: owner, messages: messages });
+  const conversationId = String((req.query && req.query.conversationId) || '').trim();
+  const messages = conversationId
+    ? await store.conversationMessages(owner, conversationId, 200)
+    : await store.recentMessages(owner, 60);
+  res.json({ enabled: true, owner: owner, conversationId: conversationId || null, messages: messages });
 }));
 
 app.post('/api/history/clear', asyncRoute(async (req, res) => {
   if (store.enabled()) await store.clearMessages(store.ownerOf(req));
   res.json({ ok: true });
+}));
+
+// ---------- سجل المحادثات ----------
+
+app.get('/api/conversations', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, conversations: [] });
+  const list = await store.listConversations(store.ownerOf(req));
+  res.json({ enabled: true, conversations: list });
+}));
+
+app.post('/api/conversations', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, conversation: null });
+  const title = String((req.body && req.body.title) || 'محادثة جديدة').slice(0, 120);
+  const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  await store.ensureConversation(store.ownerOf(req), id, title);
+  res.json({ enabled: true, conversation: { id: id, title: title, messageCount: 0 } });
+}));
+
+app.patch('/api/conversations/:id', asyncRoute(async (req, res) => {
+  const title = String((req.body && req.body.title) || '').trim();
+  if (!title) throw new ApiError(400, 'اكتب اسم المحادثة.');
+  if (store.enabled()) await store.renameConversation(store.ownerOf(req), req.params.id, title.slice(0, 120));
+  res.json({ ok: true, id: req.params.id, title: title.slice(0, 120) });
+}));
+
+app.delete('/api/conversations/:id', asyncRoute(async (req, res) => {
+  if (store.enabled()) await store.deleteConversation(store.ownerOf(req), req.params.id);
+  res.json({ ok: true, id: req.params.id });
 }));
 
 app.get('/api/capabilities', (_req, res) => {
@@ -1086,9 +1117,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     send({ delta: piece });
     await new Promise((resolve) => setTimeout(resolve, 18));
   }
+  const conversationId = String((req.body && req.body.conversationId) || '').trim();
   store
-    .addMessage(store.ownerOf(req), 'user', lastUserText)
-    .then(() => store.addMessage(store.ownerOf(req), 'assistant', full))
+    .addMessage(store.ownerOf(req), 'user', lastUserText, conversationId || null)
+    .then(() => store.addMessage(store.ownerOf(req), 'assistant', full, conversationId || null))
+    .then(async () => {
+      if (!conversationId) return;
+      const list = await store.listConversations(store.ownerOf(req));
+      const current = list.find((item) => item.id === conversationId);
+      if (current && (!current.title || current.title === 'محادثة جديدة')) {
+        await store.renameConversation(store.ownerOf(req), conversationId, lastUserText.slice(0, 60));
+      }
+    })
     .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
 
   finish({
