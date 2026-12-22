@@ -558,14 +558,25 @@ app.get('/api/voices', (_req, res) => {
 
 // ---------- التذكيرات ----------
 
-app.get('/api/reminders', (_req, res) => {
+app.get('/api/reminders', asyncRoute(async (req, res) => {
+  if (store.enabled()) {
+    const items = await store.listReminders(store.ownerOf(req));
+    return res.json({ reminders: items });
+  }
   res.json({ reminders: reminders.pending() });
-});
+}));
 
-app.get('/api/reminders/due', (req, res) => {
+app.get('/api/reminders/due', asyncRoute(async (req, res) => {
   const now = Number(req.query.now) || Date.now();
+  if (store.enabled()) {
+    const owner = store.ownerOf(req);
+    const items = await store.listReminders(owner);
+    const due = items.filter((item) => Number(item.dueAt) <= now);
+    for (const item of due) await store.deleteReminder(owner, item.id);
+    return res.json({ reminders: due, now });
+  }
   res.json({ reminders: reminders.takeDue(now), now });
-});
+}));
 
 app.post('/api/reminders', (req, res) => {
   const body = req.body || {};
@@ -575,6 +586,7 @@ app.post('/api/reminders', (req, res) => {
     throw new ApiError(400, 'محتاج أعرف الوقت: اكتب مثلاً «فكرني بكرة الساعة ٧» أو «فكرني بعد ساعة».');
   }
   const item = reminders.add({ text, dueAt: parsed.dueAt, label: parsed.label, nowMs: body.nowMs });
+  store.saveReminder(store.ownerOf(req), item).catch(() => {});
   res.json({ reminder: item, reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.' });
 });
 
@@ -663,6 +675,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       label: reminderIntent.label,
       nowMs: req.body && req.body.nowMs,
     });
+    store.saveReminder(store.ownerOf(req), item).catch(() => {});
     return res.json({
       reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.',
       provider: 'reminders',
@@ -801,6 +814,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       label: reminderIntent.label,
       nowMs: req.body && req.body.nowMs,
     });
+    store.saveReminder(store.ownerOf(req), item).catch(() => {});
     return finish({
       done: true,
       reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.',
