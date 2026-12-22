@@ -4,6 +4,7 @@
 // المفاتيح بتتقرأ من process.env بس (أو من ملف .env محلي مش بيتنشر).
 // كل مسار بيشتغل لو فيه مزوّد متاح، وإلا بيرجّع رسالة عربية واضحة من غير كراش.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
@@ -80,6 +81,111 @@ function asyncRoute(handler) {
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
+});
+
+// ---------- تسجيل الدخول بجوجل (اختياري) ----------
+// بنستخدم Google Identity Services: المتصفح بيجيب ID token، والسيرفر بيتأكد من توقيعه
+// بمفاتيح جوجل العامة. مفيش client secret خالص، والـclient id نفسه مش سر.
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+const SESSION_SECRET = String(process.env.SESSION_SECRET || '') || (GOOGLE_CLIENT_ID ? 'miki-' + GOOGLE_CLIENT_ID : '');
+const SESSION_COOKIE = 'miki_session';
+const SESSION_DAYS = 30;
+
+let googleKeys = { at: 0, keys: [] };
+
+async function googlePublicKeys() {
+  if (googleKeys.keys.length && Date.now() - googleKeys.at < 3600 * 1000) return googleKeys.keys;
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/certs');
+  const data = await res.json();
+  googleKeys = { at: Date.now(), keys: (data && data.keys) || [] };
+  return googleKeys.keys;
+}
+
+function b64urlToBuffer(value) {
+  return Buffer.from(String(value).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+
+async function verifyGoogleIdToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) throw new ApiError(400, 'الرمز مش صالح.');
+  const header = JSON.parse(b64urlToBuffer(parts[0]).toString('utf8'));
+  const payload = JSON.parse(b64urlToBuffer(parts[1]).toString('utf8'));
+  const keys = await googlePublicKeys();
+  const jwk = keys.find((key) => key.kid === header.kid);
+  if (!jwk) throw new ApiError(400, 'مفتاح جوجل مش موجود.');
+  const key = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+  const ok = crypto.verify(
+    'RSA-SHA256',
+    Buffer.from(parts[0] + '.' + parts[1]),
+    key,
+    b64urlToBuffer(parts[2])
+  );
+  if (!ok) throw new ApiError(401, 'توقيع الرمز غلط.');
+  const issuer = String(payload.iss || '');
+  if (issuer !== 'accounts.google.com' && issuer !== 'https://accounts.google.com') {
+    throw new ApiError(401, 'مصدر الرمز مش جوجل.');
+  }
+  if (payload.aud !== GOOGLE_CLIENT_ID) throw new ApiError(401, 'الرمز مش بتاع التطبيق ده.');
+  if (!payload.exp || payload.exp * 1000 < Date.now()) throw new ApiError(401, 'الرمز انتهت صلاحيته.');
+  if (payload.email && payload.email_verified === false) throw new ApiError(401, 'الإيميل مش متأكد.');
+  return payload;
+}
+
+function signSession(sub) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(String(sub)).digest('base64url');
+}
+
+function readCookie(req, name) {
+  const raw = String((req.headers && req.headers.cookie) || '');
+  const found = raw.split(';').map((part) => part.trim()).find((part) => part.indexOf(name + '=') === 0);
+  return found ? decodeURIComponent(found.slice(name.length + 1)) : '';
+}
+
+function currentUser(req) {
+  if (!SESSION_SECRET) return null;
+  const raw = readCookie(req, SESSION_COOKIE);
+  if (!raw) return null;
+  const dot = raw.lastIndexOf('.');
+  if (dot < 0) return null;
+  const sub = raw.slice(0, dot);
+  const signature = raw.slice(dot + 1);
+  if (signSession(sub) !== signature) return null;
+  return { sub: sub };
+}
+
+function setSessionCookie(res, sub) {
+  const value = sub + '.' + signSession(sub);
+  const maxAge = SESSION_DAYS * 24 * 3600;
+  res.setHeader(
+    'Set-Cookie',
+    SESSION_COOKIE + '=' + encodeURIComponent(value) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAge + (process.env.NODE_ENV === 'production' ? '; Secure' : '')
+  );
+}
+
+app.get('/api/auth/config', (_req, res) => {
+  res.json({ enabled: Boolean(GOOGLE_CLIENT_ID), clientId: GOOGLE_CLIENT_ID });
+});
+
+app.post('/api/auth/google', asyncRoute(async (req, res) => {
+  if (!GOOGLE_CLIENT_ID) throw new ApiError(503, 'الدخول بجوجل مش متظبط دلوقتي.');
+  const credential = String((req.body && req.body.credential) || '');
+  const payload = await verifyGoogleIdToken(credential);
+  setSessionCookie(res, payload.sub);
+  res.json({
+    ok: true,
+    user: { sub: payload.sub, email: payload.email || '', name: payload.name || '', picture: payload.picture || '' },
+  });
+}));
+
+app.get('/api/me', (req, res) => {
+  const user = currentUser(req);
+  if (!user) return res.json({ signedIn: false });
+  res.json({ signedIn: true, user: user });
+});
+
+app.post('/api/logout', (req, res) => {
+  res.setHeader('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  res.json({ ok: true });
 });
 
 // الموديل أحيانًا بيرد بطلب أداة على شكل JSON بدل ما ينفّذ.
