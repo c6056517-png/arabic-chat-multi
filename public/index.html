@@ -270,7 +270,8 @@
   .convfoot { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .convfoot .clear.danger { border-color: #7f1d1d; color: #fca5a5; }
   .convcheck { width: 20px; height: 20px; accent-color: #2563eb; flex: 0 0 auto; }
-  .progress-card { margin-top: 8px; background: #101a2c; border: 1px solid #2b3b58; border-radius: 14px; padding: 12px; }
+  .progress-card { margin-top: 8px; width: 100%; min-width: 260px; background: #101a2c; border: 1px solid #2b3b58; border-radius: 14px; padding: 14px; }
+  .row.bot .progress-card { max-width: 100%; }
   .progress-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; color: #9db2d6; }
   .progress-bar { height: 10px; border-radius: 999px; background: #1d2a42; overflow: hidden; margin-bottom: 10px; }
   .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #16a34a); transition: width .25s ease; }
@@ -281,8 +282,9 @@
   .ptable-row.done .ptable-task { text-decoration: line-through; color: #7f93b5; }
   .pcircle { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #3b4d6f; background: transparent; cursor: pointer; flex: 0 0 auto; display: flex; align-items: center; justify-content: center; color: transparent; font-size: 13px; }
   .ptable-row.done .pcircle { border-color: #22c55e; background: #22c55e; color: #04121f; }
-  .pbars-row { margin: 10px 0; }
-  .pbars-head { display: flex; justify-content: space-between; font-size: 13px; color: #cfe0ff; margin-bottom: 4px; }
+  .pbars-row { margin: 12px 0; }
+  .pbars-head { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: #cfe0ff; margin-bottom: 5px; }
+  .pbars-head b { font-weight: 600; }
   .pbars-track { height: 12px; border-radius: 999px; background: #1d2a42; overflow: hidden; }
   .pbars-fill { height: 100%; width: 0%; border-radius: 999px; }
   .pbars-total { margin-top: 10px; font-size: 13px; color: #9db2d6; border-top: 1px solid #1b2740; padding-top: 8px; }
@@ -321,8 +323,8 @@
     </div>
     <div class="auth" id="authArea"></div>
     <button class="clear" id="newChat" type="button">＋ محادثة جديدة</button>
-    <button class="clear left" id="historyBtn" type="button">☰ المحادثات</button>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
+    <button class="clear" id="historyBtn" type="button">☰ المحادثات</button>
   </header>
 
 
@@ -730,6 +732,7 @@
         files: item.files
       });
     });
+    renderProgressCards();
     scrollDown();
   }
 
@@ -1120,6 +1123,7 @@
       top.appendChild(el('span', null, table.title || 'توزيع الوقت'));
       card.appendChild(top);
       var totalValue = 0;
+      var palette = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ef4444', '#14b8a6'];
       items.forEach(function (item, index) {
         var value = Number(item.value) || 0;
         var max = Number(item.max) || 0;
@@ -1128,12 +1132,13 @@
         var wrap = el('div', 'pbars-row');
         var head = el('div', 'pbars-head');
         head.appendChild(el('span', null, item.name || ''));
-        head.appendChild(el('span', null, value + ' من ' + max));
+        var valueLabel = el('b', null, value + ' من ' + max);
+        head.appendChild(valueLabel);
         wrap.appendChild(head);
         var track = el('div', 'pbars-track');
         var fill = el('div', 'pbars-fill');
         fill.style.width = pct + '%';
-        fill.style.background = item.color || '#2563eb';
+        fill.style.background = item.color && item.color !== '#2563eb' ? item.color : palette[index % palette.length];
         track.appendChild(fill);
         wrap.appendChild(track);
         card.appendChild(wrap);
@@ -1146,6 +1151,18 @@
     return card;
   }
 
+  function renderProgressCards() {
+    var existing = log.querySelectorAll('[data-progress-row="1"]');
+    for (var i = 0; i < existing.length; i++) existing[i].remove();
+    progressTables.forEach(function (table) {
+      var row = el('div', 'row bot');
+      row.dataset.progressRow = '1';
+      row.appendChild(renderProgress(table));
+      log.appendChild(row);
+    });
+    if (progressTables.length) scrollDown();
+  }
+
   async function loadProgressFor(conversationId) {
     try {
       var url = conversationId
@@ -1153,14 +1170,10 @@
         : '/api/progress';
       var res = await fetch(url);
       var data = await res.json();
-      var tables = (data && data.tables) || [];
-      tables.forEach(function (table) {
-        if (log.querySelector('[data-progress-id="' + table.id + '"]')) return;
-        var row = el('div', 'row bot');
-        row.appendChild(renderProgress(table));
-        log.appendChild(row);
+      progressTables = ((data && data.tables) || []).filter(function (table) {
+        return !table.conversationId || !conversationId || table.conversationId === conversationId;
       });
-      if (tables.length) scrollDown();
+      renderProgressCards();
     } catch (error) { /* خلاص */ }
   }
 
@@ -1289,7 +1302,8 @@
         node.row.appendChild(card);
       }
       if (data.progress && data.progress.id) {
-        node.row.appendChild(renderProgress(data.progress));
+        progressTables.push(data.progress);
+        renderProgressCards();
       }
       addSources(node.row, data.sources);
       if (data.reaction && lastUserRow && lastUserRow.isConnected) {
@@ -1503,6 +1517,7 @@
   var convWipe = document.getElementById('convWipe');
   var convDeleteSelected = document.getElementById('convDeleteSelected');
   var convClearCurrent = document.getElementById('convClearCurrent');
+  var progressTables = [];
   var selectionMode = false;
   var selectedIds = {};
 
