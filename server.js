@@ -229,8 +229,10 @@ function wantsWebSearch(text) {
   return /(ابحث|دور لي|دور على|دورلي|اعمل بحث|هات لي لينك|هات لينك|لينكات عن|search the web|google it)/i.test(String(text || ''));
 }
 
-async function searchWeb(query, limit = 5) {
-  const url = 'https://freeserp.ai/api.php?index=web&size=' + limit + '&q=' + encodeURIComponent(String(query).slice(0, 200));
+async function searchIndex(query, index, limit) {
+  const url =
+    'https://freeserp.ai/api.php?index=' + encodeURIComponent(index) +
+    '&size=' + limit + '&q=' + encodeURIComponent(String(query).slice(0, 200));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -238,39 +240,109 @@ async function searchWeb(query, limit = 5) {
     const data = await res.json();
     return ((data && data.results) || []).map((item) => ({
       url: item.url,
+      domain: item.domain || '',
       title: item.title || item.domain || item.url,
       snippet: String(item.snippet || '').slice(0, 400),
+      index: index,
     }));
+  } catch (error) {
+    return [];
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function answerFromWeb(question) {
-  const results = await searchWeb(question, 5);
-  if (!results.length) {
-    return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [] };
-  }
-  const top = results.slice(0, 2);
-  let reply = '';
+// مواقع ضعيفة أو سبام بتطلع كتير في نتايج العربي: بنستبعدها بالاسم.
+const SPAM_DOMAINS = [
+  'indiasmayaguez', 'icartea', 'w3ask', 'askvila', 'qaqoot', 'mhtwyat',
+  'arabic-trends', 'top10a', 'ar.wikibio', 'almrsal-news', 'sotor-arab',
+];
+const TRUSTED_DOMAINS = [
+  'wikipedia.org', 'youm7.com', 'masrawy.com', 'ahram.org.eg', 'almasryalyoum.com',
+  'elwatannews.com', 'skynewsarabia.com', 'aljazeera.net', 'bbc.com', 'reuters.com',
+  'cnn.com', 'alarabiya.net', 'asharqbusiness.com', 'enterprise.press', 'filgoal.com',
+  'yallakora.com', 'amazon.eg', 'noon.com', 'jumia.com.eg', 'olx.com.eg', 'dubizzle',
+  'openai.com', 'github.com', 'microsoft.com', 'google.com', 'apple.com',
+];
+
+function isSpammy(item) {
+  const domain = String(item.domain || '').toLowerCase();
+  const url = String(item.url || '');
+  if (!domain || !url) return true;
+  if (SPAM_DOMAINS.some((bad) => domain.indexOf(bad) > -1)) return true;
+  if (/^[0-9]+\./.test(domain)) return true;
+  if (domain.split('.').length > 4) return true;
+  if (!item.title || item.title.trim().length < 10) return true;
+  // صفحات الفهرس الرئيسية (index=sites) بتيجي من غير مقتطف، وده مقبول.
+  if (item.index !== 'sites' && (!item.snippet || item.snippet.trim().length < 40)) return true;
+  return false;
+}
+
+function domainScore(domain) {
+  const value = String(domain || '').toLowerCase();
+  if (TRUSTED_DOMAINS.some((good) => value === good || value.endsWith('.' + good))) return 2;
+  if (value.endsWith('.eg') || value.endsWith('.gov.eg') || value.endsWith('.edu.eg')) return 1;
+  return 0;
+}
+
+async function englishQuery(text) {
   try {
-    reply = await runWithFallback({
+    const outcome = await runWithFallback({
       registry,
       capability: 'chat',
       attachments: [],
-      run: (provider) => adapters.answerWithUrls(provider, { question, urls: top.map((item) => item.url), snippets: results }),
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [
+            {
+              role: 'user',
+              content:
+                'Turn this Arabic web-search request into one short English search query. Reply with the query only, no quotes:\n' + String(text).slice(0, 300),
+            },
+          ],
+          attachments: [],
+          system: 'You turn Arabic search requests into short English search queries. Output only the query.',
+        }),
       emptyMessage: '',
       allFailedMessage: '',
-    }).then((outcome) => outcome.result);
+    });
+    return String(outcome.result || '').trim().split('\n')[0].slice(0, 160);
   } catch (error) {
-    reply = '';
+    return '';
   }
-  if (!reply) {
-    // لو قراءة اللينكات مش متاحة، بنلخص المقتطفات نفسها.
-    const lines = results.slice(0, 3).map((item) => '• ' + item.title + '\n' + item.snippet).join('\n\n');
-    reply = 'دي أهم اللي لقيته:\n\n' + lines;
+}
+
+async function searchWeb(query, limit = 5) {
+  // بنسأل أكتر من فهرس وأكتر من لغة في نفس الوقت، وبعدين بندمج وننضّف.
+  const english = await englishQuery(query);
+  const queries = [
+    searchIndex(query, 'web', limit),
+    searchIndex(query, 'sites', limit),
+    english ? searchIndex(english, 'web', limit) : Promise.resolve([]),
+  ];
+  const batches = await Promise.all(queries);
+  const seen = new Set();
+  const merged = [];
+  batches.flat().forEach((item) => {
+    const key = item.url.split('#')[0];
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(item);
+  });
+  const clean = merged.filter((item) => !isSpammy(item));
+  const score = (item) => domainScore(item.domain) * 3 + (item.snippet && item.snippet.length > 60 ? 2 : 0) + (item.index === 'web' ? 1 : 0);
+  clean.sort((a, b) => score(b) - score(a));
+  // مش أكتر من نتيجتين من نفس الدومين.
+  const perDomain = {};
+  const picked = [];
+  for (const item of clean) {
+    const domain = item.domain.toLowerCase();
+    perDomain[domain] = (perDomain[domain] || 0) + 1;
+    if (perDomain[domain] > 2) continue;
+    picked.push(item);
+    if (picked.length >= 6) break;
   }
-  return { reply, sources: results.slice(0, 3).map((item) => ({ title: item.title, url: item.url })) };
+  return picked;
 }
 
 // المستخدم بيطلب إن الرد يوصله فويس نوت (مش تغيير الصوت).
