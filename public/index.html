@@ -2593,11 +2593,7 @@
       authStep1.hidden = true;
       authStep2.hidden = false;
       var sentLine = document.getElementById('authSentLine');
-      if (sentLine) {
-        sentLine.textContent = (data && data.code)
-          ? 'مقدرناش نبعت الإيميل دلوقتي — كودك: ' + data.code
-          : 'بعتنالك كود على ' + authEmail.value.trim();
-      }
+      if (sentLine) sentLine.textContent = 'بعتنالك كود على ' + authEmail.value.trim();
       authCode.focus();
       startResendCountdown();
     } catch (error) {
@@ -2642,6 +2638,10 @@
           var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
           if (settings.dialect !== dialect) { settings.dialect = dialect; saveSettings(); }
         }
+        if (data.user && data.user.userName && settings.userName !== data.user.userName) {
+          settings.userName = data.user.userName;
+          saveSettings();
+        }
         return;
       }
     } catch (error) { /* لو السيرفر لسه صاحي */ }
@@ -2660,6 +2660,10 @@
         if (data.user && data.user.dialect) {
           var dialect = /فصحى/.test(data.user.dialect) ? 'fusha' : 'eg';
           if (settings.dialect !== dialect) { settings.dialect = dialect; saveSettings(); }
+        }
+        if (data.user && data.user.userName && settings.userName !== data.user.userName) {
+          settings.userName = data.user.userName;
+          saveSettings();
         }
       } else {
         accountUser = null;
