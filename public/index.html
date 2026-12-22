@@ -656,6 +656,7 @@
   function welcomeOnce() {
     if (localStorage.getItem('miki_welcomed')) return;
     localStorage.setItem('miki_welcomed', '1');
+    if (log.querySelector('.empty')) log.innerHTML = '';
     addBubble('assistant', 'أهلاً! أنا ميكي — مساعدك في الشات: أقرا ملفاتك وصورك، ألخص، أجهز ملفات، أولّد صور، أبحث في النت، أفرّغ الصوت، وأفكّرك بأي حاجة. اكتب طلبك وأنا أنفذه.', { provider: 'ميكي' });
   }
 
