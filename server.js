@@ -105,6 +105,50 @@ function systemPromptFor() {
   return lines.filter(Boolean).join(' ');
 }
 
+// الأصوات: edge-tts مجاني من غير حد يومي (محتاج بايثون على السيرفر)،
+// وGemini TTS بيشتغل بنفس المفتاح بس الحد المجاني ١٠ طلبات في اليوم.
+const EDGE_VOICES = [
+  { id: 'ar-EG-ShakirNeural', label: 'شاكر — مصري رجالي', engine: 'edge-tts' },
+  { id: 'ar-EG-SalmaNeural', label: 'سلمى — مصري نسائي', engine: 'edge-tts' },
+  { id: 'ar-SA-HamedNeural', label: 'حامد — خليجي رجالي', engine: 'edge-tts' },
+  { id: 'ar-SA-ZariyahNeural', label: 'زارية — خليجي نسائي', engine: 'edge-tts' },
+];
+
+const GEMINI_VOICES = [
+  { id: 'Algenib', label: 'Algenib — رجالي هادي (Gemini)', engine: 'gemini-tts' },
+  { id: 'Kore', label: 'Kore — نسائي واضح (Gemini)', engine: 'gemini-tts' },
+  { id: 'Puck', label: 'Puck — شبابي حيوي (Gemini)', engine: 'gemini-tts' },
+  { id: 'Aoede', label: 'Aoede — نسائي ناعم (Gemini)', engine: 'gemini-tts' },
+  { id: 'Zephyr', label: 'Zephyr — رجالي مشرق (Gemini)', engine: 'gemini-tts' },
+];
+
+function ttsEngineReady(engine) {
+  if (engine === 'edge-tts') return edgeTtsReady;
+  const provider = registry.find((item) => item.id === engine);
+  return Boolean(provider && provider.configured);
+}
+
+app.get('/api/voices', (_req, res) => {
+  const all = EDGE_VOICES.concat(GEMINI_VOICES).map((voice) => {
+    const ready = ttsEngineReady(voice.engine);
+    return {
+      ...voice,
+      available: ready,
+      reason: ready
+        ? null
+        : voice.engine === 'edge-tts'
+        ? 'edge-tts مش متسطّب على السيرفر.'
+        : 'المفتاح مش متضاف.',
+    };
+  });
+  const available = all.filter((voice) => voice.available);
+  res.json({
+    ttsAvailable: available.length > 0,
+    defaultVoice: available.length ? available[0].id : null,
+    voices: all,
+  });
+});
+
 // ---------- التذكيرات ----------
 
 app.get('/api/reminders', (_req, res) => {
@@ -145,6 +189,54 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   const lastUserText = usable[usable.length - 1].content;
+
+  // نية اختيار الصوت: المستخدم بيقول إنه عايز يختار صوته.
+  const voiceText = reminders.normalize(lastUserText);
+  const voiceIntent = /(صوت|اصوات|نبره)/.test(voiceText) &&
+    /(اختار|اختيار|خيارات|اغير|غير|تغيير|بدل|اسمع|عايز اصوت|عايز اغير)/.test(voiceText) &&
+    !reminders.isReminderRequest(lastUserText);
+  let wantsVoicePicker = voiceIntent;
+
+  // لو الكلام فيه ذكر للصوت بس مش مطابق للصيغ المباشرة، نسأل الموديل يفهم النية.
+  if (!wantsVoicePicker && /(صوت|اصوات|نبره)/.test(voiceText)) {
+    try {
+      const verdict = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) =>
+          adapters.chat(provider, {
+            messages: [
+              {
+                role: 'user',
+                content:
+                  'الرسالة دي طلب من المساعد إنه يغيّر أو يختار صوته (صوت الرد)؟ رد بكلمة واحدة: نعم أو لا.\nالرسالة: «' +
+                  String(lastUserText).slice(0, 400) +
+                  '»',
+              },
+            ],
+            attachments: [],
+            system: 'انت مصنّف نيات. رد بكلمة واحدة بس: نعم أو لا.',
+          }),
+        emptyMessage: 'لا',
+        allFailedMessage: 'لا',
+      });
+      if (/نعم|yes/i.test(String(verdict.result || ''))) wantsVoicePicker = true;
+    } catch (error) {
+      // لو التصنيف فشل، نكمّل شات عادي.
+    }
+  }
+
+  if (wantsVoicePicker) {
+    return res.json({
+      reply:
+        'تحت أمرك. دي قايمة الأصوات، دوس على 🔊 جنب أي صوت تسمعه الأول، ولما تختار اللي يعجبك هيفضل هو صوتك الرسمي في كل الردود.',
+      provider: 'voice',
+      provider_name: 'ميكي',
+      model: 'rules',
+      openVoicePanel: true,
+    });
+  }
   const reminderIntent = reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
@@ -233,14 +325,21 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     throw new ApiError(400, 'مفيش نص اتحوّل لصوت.');
   }
 
+  const voice = typeof body.voice === 'string' ? body.voice.trim() : '';
+  const engine = /^ar-/.test(voice) ? 'edge-tts' : 'gemini-tts';
+  const ttsRegistry = registry
+    .filter((provider) => provider.capabilities.includes('tts'))
+    .sort((a, b) => (a.id === engine ? -1 : b.id === engine ? 1 : 0));
+
   const outcome = await runWithFallback({
-    registry,
+    registry: ttsRegistry,
     capability: 'tts',
     run: (provider) =>
-      adapters.tts(provider, { text: text.slice(0, 4000), voice: body.voice }),
+      adapters.tts(provider, { text: text.slice(0, 4000), voice: voice || undefined }),
     emptyMessage:
       'تحويل النص لصوت محتاج مفتاح ElevenLabs، أو edge-tts يكون متسطّب على السيرفر (pip install edge-tts).',
-    allFailedMessage: 'مقدرتش أحوّل النص لصوت دلوقتي. جرّب تاني بعد شوية.',
+    allFailedMessage:
+      'مقدرتش أحوّل النص لصوت دلوقتي. لو الرسالة بتقول إن الحد اتعدى، الصوت المجاني مسموح ٣ مرات في الدقيقة — استنى شوية وجرّب تاني.',
   });
 
   res.json({
