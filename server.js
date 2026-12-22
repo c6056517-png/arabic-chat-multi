@@ -145,7 +145,13 @@ async function speakReply(text, voiceId) {
       const outcome = await runWithFallback({
         registry: ttsRegistry,
         capability: 'tts',
-        run: (provider) => adapters.tts(provider, { voice: voiceId || undefined, text: spoken }),
+        run: (provider) => {
+          const wanted = String(voiceId || '');
+          const usable = /^ar-/.test(wanted)
+            ? provider.kind === 'edge-tts' && edgeTtsReady
+            : provider.kind !== 'edge-tts';
+          return adapters.tts(provider, { voice: usable && wanted ? wanted : undefined, text: spoken });
+        },
         emptyMessage: '',
         allFailedMessage: '',
       });
@@ -1509,11 +1515,11 @@ const EDGE_VOICES = [
 ];
 
 const GEMINI_VOICES = [
-  { id: 'Algenib', label: 'Algenib — رجالي هادي (Gemini)', engine: 'gemini-tts' },
-  { id: 'Kore', label: 'Kore — نسائي واضح (Gemini)', engine: 'gemini-tts' },
-  { id: 'Puck', label: 'Puck — شبابي حيوي (Gemini)', engine: 'gemini-tts' },
-  { id: 'Aoede', label: 'Aoede — نسائي ناعم (Gemini)', engine: 'gemini-tts' },
-  { id: 'Zephyr', label: 'Zephyr — رجالي مشرق (Gemini)', engine: 'gemini-tts' },
+  { id: 'Algenib', label: 'رجالي هادي', engine: 'gemini-tts' },
+  { id: 'Kore', label: 'نسائي واضح', engine: 'gemini-tts' },
+  { id: 'Puck', label: 'شبابي حيوي', engine: 'gemini-tts' },
+  { id: 'Aoede', label: 'نسائي ناعم', engine: 'gemini-tts' },
+  { id: 'Zephyr', label: 'رجالي مشرق', engine: 'gemini-tts' },
 ];
 
 function ttsEngineReady(engine) {
@@ -1819,7 +1825,30 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       res.write('data: ' + JSON.stringify(clean) + '\n\n');
     } catch (error) { closed = true; }
   };
-  const finish = (event) => { send(event); if (!closed) res.end(); };
+  let historySaved = false;
+  const saveHistory = (reply) => {
+    if (historySaved || !reply) return;
+    historySaved = true;
+    const convId = String((req.body && req.body.conversationId) || '').trim();
+    const owner = store.ownerOf(req);
+    store
+      .addMessage(owner, 'user', lastUserText, convId || null)
+      .then(() => store.addMessage(owner, 'assistant', String(reply), convId || null))
+      .then(async () => {
+        if (!convId) return;
+        const list = await store.listConversations(owner);
+        const current = list.find((item) => item.id === convId);
+        if (current && (!current.title || current.title === 'محادثة جديدة')) {
+          await store.renameConversation(owner, convId, lastUserText.slice(0, 60));
+        }
+      })
+      .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
+  };
+  const finish = (event) => {
+    try { if (event && event.reply && !event.error) saveHistory(event.reply); } catch (_) {}
+    send(event);
+    if (!closed) res.end();
+  };
 
   const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
   const attachments = cleanAttachments(req.body && req.body.attachments);
@@ -2401,19 +2430,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     send({ delta: piece });
     await new Promise((resolve) => setTimeout(resolve, 18));
   }
-  const conversationId = String((req.body && req.body.conversationId) || '').trim();
-  store
-    .addMessage(store.ownerOf(req), 'user', lastUserText, conversationId || null)
-    .then(() => store.addMessage(store.ownerOf(req), 'assistant', full, conversationId || null))
-    .then(async () => {
-      if (!conversationId) return;
-      const list = await store.listConversations(store.ownerOf(req));
-      const current = list.find((item) => item.id === conversationId);
-      if (current && (!current.title || current.title === 'محادثة جديدة')) {
-        await store.renameConversation(store.ownerOf(req), conversationId, lastUserText.slice(0, 60));
-      }
-    })
-    .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
 
   // لو المستخدم طلب صوت: الملف بيتولد الأول، والرد بيتعدّل لو فشل.
   let audioPayload = null;
@@ -2498,8 +2514,14 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     throw new ApiError(400, 'مفيش نص اتحوّل لصوت.');
   }
 
-  const voice = typeof body.voice === 'string' ? body.voice.trim() : '';
-  const engine = /^ar-/.test(voice) ? 'edge-tts' : 'gemini-tts';
+  let voice = typeof body.voice === 'string' ? body.voice.trim() : '';
+  let engine = /^ar-/.test(voice) ? 'edge-tts' : 'gemini-tts';
+  // لو الصوت المطلوب محركه مش جاهز، بنروح لأقرب صوت جاهز بدل ما نفشل.
+  if (engine === 'edge-tts' && !edgeTtsReady) {
+    const fallback = GEMINI_VOICES[0];
+    voice = fallback ? fallback.id : '';
+    engine = 'gemini-tts';
+  }
   const ttsRegistry = registry
     .filter((provider) => provider.capabilities.includes('tts'))
     .sort((a, b) => (a.id === engine ? -1 : b.id === engine ? 1 : 0));
@@ -2508,7 +2530,10 @@ app.post('/api/tts', asyncRoute(async (req, res) => {
     registry: ttsRegistry,
     capability: 'tts',
     run: (provider) =>
-      adapters.tts(provider, { text: text.slice(0, 4000), voice: voice || undefined }),
+      adapters.tts(provider, {
+        text: text.slice(0, 4000),
+        voice: provider.id === engine ? (voice || undefined) : undefined,
+      }),
     emptyMessage:
       'تحويل النص لصوت مش جاهز دلوقتي.',
     allFailedMessage:
