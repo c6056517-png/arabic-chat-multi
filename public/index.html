@@ -265,7 +265,9 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
-  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: auto; padding: 10px 14px 14px; }
+  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .convpanel .convlist { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .convpanel .convfoot { position: static; margin-top: 4px; padding-top: 6px; }
   #settingsPanel { max-height: 72vh; }
   .convpanel[hidden] { display: none; }
   .convhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -1380,23 +1382,33 @@
   }
 
   // الرد بيتبني حرف بحرف من السيرفر.
-  async function streamChat(payload, onDelta) {
+  async function streamChat(payload, onDelta, onWake) {
     var res = null;
     var lastError = null;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    // الاستضافة المجانية بتنام، وأول طلب بعد النوم بيرجع فشل: بنستنى ونعيد لحد ما تصحى.
+    var waits = [1500, 3000, 5000, 7000, 9000, 11000, 13000, 15000];
+    for (var attempt = 0; attempt <= waits.length; attempt++) {
       try {
         res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < waits.length) {
+          if (attempt === 1 && onWake) onWake();
+          await new Promise(function (r) { setTimeout(r, waits[attempt]); });
+          res = null;
+          continue;
+        }
         break;
       } catch (error) {
         lastError = error;
-        await new Promise(function (r) { setTimeout(r, 1200 * (attempt + 1)); });
+        if (attempt === 1 && onWake) onWake();
+        if (attempt === waits.length) break;
+        await new Promise(function (r) { setTimeout(r, waits[attempt]); });
       }
     }
-    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'تعذّر إكمال الطلب، جرّب تاني');
+    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'بجهز نفسي، جرّب تاني بعد ثانية');
     if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
     var reader = res.body.getReader();
     var decoder = new TextDecoder();
@@ -1449,6 +1461,8 @@
         node.text += piece;
         node.bubble.textContent = node.text;
         scrollDown();
+      }, function () {
+        if (typingRow && typingRow.isConnected) toast('بجهز نفسي، لحظة…');
       });
 
       if (typingRow && typingRow.isConnected) typingRow.remove();
@@ -1551,6 +1565,11 @@
       var text = (err && err.message) ? String(err.message) : 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى';
       if (/Failed to fetch|NetworkError|Load failed|network/i.test(text) || (err && err.name === 'TypeError')) {
         text = 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى';
+      }
+      // نص المستخدم بيرجع الخانة تاني لو الإرسال فشل، عشان ميكتبهوش تاني.
+      if (!input.value && item && item.message) {
+        input.value = item.message;
+        autoGrow();
       }
       if (node && node.row.isConnected) {
         node.text = node.text || text;
