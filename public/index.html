@@ -2593,7 +2593,11 @@
       authStep1.hidden = true;
       authStep2.hidden = false;
       var sentLine = document.getElementById('authSentLine');
-      if (sentLine) sentLine.textContent = 'بعتنالك كود على ' + authEmail.value.trim();
+      if (sentLine) {
+        sentLine.textContent = (data && data.code)
+          ? 'مقدرناش نبعت الإيميل دلوقتي — كودك: ' + data.code
+          : 'بعتنالك كود على ' + authEmail.value.trim();
+      }
       authCode.focus();
       startResendCountdown();
     } catch (error) {
