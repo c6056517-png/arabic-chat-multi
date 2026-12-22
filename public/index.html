@@ -258,6 +258,8 @@
   .lightbox-bar { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   .lightbox-bar button { padding: 10px 16px; border-radius: 999px; border: 1px solid #2b3b58; background: #101a2c; color: #e8eefc; font-size: 14px; cursor: pointer; }
   .lightbox-bar button:first-child { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .auth { display: flex; align-items: center; gap: 6px; }
+  .auth .who { font-size: 11px; opacity: .7; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toast[hidden] { display: none; }
 </style>
 </head>
@@ -268,6 +270,7 @@
       <h1>ميكي</h1>
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
+    <div class="auth" id="authArea"></div>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
     <button class="clear" id="settings" type="button">⚙ الصوت</button>
     <button class="clear" id="clear" type="button">مسح المحادثة</button>
@@ -307,6 +310,11 @@
 <script>
 (function () {
   var STORAGE_KEY = 'arabic-chat-history-v2';
+  var currentUser = null;
+
+  function storageKey() {
+    return currentUser && currentUser.sub ? STORAGE_KEY + ':' + currentUser.sub : STORAGE_KEY;
+  }
   var MAX_FILE_BYTES = 8 * 1024 * 1024;
 
   var log = document.getElementById('log');
@@ -333,7 +341,7 @@
 
   function load() {
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
+      var raw = localStorage.getItem(storageKey());
       var parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.filter(function (m) {
         return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
@@ -342,7 +350,7 @@
   }
 
   function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(-60))); } catch (e) {}
+    try { localStorage.setItem(storageKey(), JSON.stringify(history.slice(-60))); } catch (e) {}
   }
 
   function el(tag, cls, text) {
@@ -897,6 +905,103 @@
     drain();
   }
 
+  // ---------- تسجيل الدخول بجوجل ----------
+
+  var authArea = document.getElementById('authArea');
+
+  function renderAuth() {
+    if (!authArea) return;
+    authArea.innerHTML = '';
+    if (currentUser && currentUser.sub) {
+      var chip = el('span', 'who', currentUser.email || currentUser.name || 'حسابي');
+      authArea.appendChild(chip);
+      var out = el('button', 'clear', 'خروج');
+      out.type = 'button';
+      out.addEventListener('click', signOut);
+      authArea.appendChild(out);
+    } else if (authArea.dataset.enabled === '1') {
+      var btn = el('button', 'clear', 'الدخول بجوجل');
+      btn.type = 'button';
+      btn.addEventListener('click', signInWithGoogle);
+      authArea.appendChild(btn);
+    }
+  }
+
+  function applyUser(user) {
+    currentUser = user || null;
+    history = load();
+    render();
+    renderAuth();
+  }
+
+  async function signOut() {
+    try { await fetch('/api/logout', { method: 'POST' }); } catch (error) { /* خلاص */ }
+    applyUser(null);
+    toast('خرجت من الحساب.');
+  }
+
+  async function signInWithGoogle() {
+    var config = authArea.dataset.clientId || '';
+    if (!config) { toast('الدخول بجوجل مش متظبط دلوقتي.'); return; }
+    try {
+      if (!window.google || !window.google.accounts) {
+        await new Promise(function (resolve, reject) {
+          var script = document.createElement('script');
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.async = true;
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+      window.google.accounts.id.initialize({
+        client_id: config,
+        callback: async function (response) {
+          try {
+            var res = await fetch('/api/auth/google', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ credential: response.credential })
+            });
+            var data = await res.json().catch(function () { return null; });
+            if (!res.ok || !data || !data.user) {
+              toast((data && data.error) || 'الدخول فشل. جرّب تاني.');
+              return;
+            }
+            applyUser(data.user);
+            toast('أهلاً ' + (data.user.name || data.user.email || '') + '!');
+          } catch (error) {
+            toast('الدخول فشل. جرّب تاني.');
+          }
+        }
+      });
+      window.google.accounts.id.prompt();
+    } catch (error) {
+      toast('مش قادر أفتح تسجيل الدخول دلوقتي.');
+    }
+  }
+
+  async function bootAuth() {
+    try {
+      var res = await fetch('/api/auth/config');
+      var config = await res.json();
+      if (config && config.enabled && config.clientId) {
+        authArea.dataset.enabled = '1';
+        authArea.dataset.clientId = config.clientId;
+      }
+      var me = await fetch('/api/me');
+      var meData = await me.json();
+      if (meData && meData.signedIn && meData.user) {
+        currentUser = meData.user;
+        history = load();
+        render();
+      }
+    } catch (error) {
+      // لو السيرفر مش متظبط، بنكمل كضيف.
+    }
+    renderAuth();
+  }
+
   // ---------- عرض الصورة كبيرة وتنزيلها ----------
 
   var lightbox = document.getElementById('lightbox');
@@ -1120,6 +1225,7 @@
 
   render();
   renderFiles();
+  bootAuth();
   loadCaps();
   setTimeout(checkReminders, 800);
   loadVoices();
