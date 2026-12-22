@@ -377,7 +377,6 @@
   var form = document.getElementById('form');
   var input = document.getElementById('input');
   var sendBtn = document.getElementById('send');
-  var clearBtn = document.getElementById('clear');
   var capsBar = document.getElementById('caps');
   var statusEl = document.getElementById('status');
   var dot = document.getElementById('dot');
@@ -1928,16 +1927,6 @@
     }
   });
 
-  clearBtn.addEventListener('click', function () {
-    if (!history.length && !pending.length) return;
-    history = [];
-    pending = [];
-    renderFiles();
-    save();
-    render();
-    input.focus();
-   fetch('/api/history/clear', { method: 'POST' }).catch(function () {});
-  });
 
   attachBtn.addEventListener('click', function () {
     if (!hasCap('vision')) { toast('قراءة الصور والـPDF مقفولة. ' + reasonFor('vision')); return; }
