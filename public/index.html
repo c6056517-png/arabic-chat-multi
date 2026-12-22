@@ -138,6 +138,8 @@
   }
   .typing i:nth-child(2) { animation-delay: .15s; }
   .typing i:nth-child(3) { animation-delay: .3s; }
+  .typing-label { font-size: 12px; opacity: .6; margin-inline-start: 6px; }
+  .react { display: inline-block; margin-inline-start: 6px; font-size: 14px; }
   @keyframes b { 0%,80%,100% { opacity:.25; transform: translateY(0); } 40% { opacity:1; transform: translateY(-3px); } }
 
   .empty {
@@ -636,27 +638,11 @@
 
   // ---------- القدرات ----------
 
+  // مفيش شريط قدرات في الواجهة: الشات بس، والنقطة بتوري إن الاتصال شغال.
   function renderCaps() {
-    capsBar.innerHTML = '';
     var ready = caps.filter(function (cap) { return cap.available; }).length;
     statusEl.textContent = '';
     dot.className = 'dot' + (ready > 0 ? '' : ' off');
-
-    caps.forEach(function (cap) {
-      var chip = el('button', 'chip' + (cap.available ? '' : ' off'));
-      chip.type = 'button';
-      chip.appendChild(el('span', 'mark'));
-      chip.appendChild(el('span', null, cap.label));
-      chip.title = cap.available ? 'شغالة عبر: ' + cap.providers.join(', ') : (cap.reason || '');
-      chip.addEventListener('click', function () {
-        if (cap.available) {
-          toast(cap.label + ': شغالة عبر ' + cap.providers.join('، '));
-        } else {
-          toast(cap.label + ': مقفولة. ' + (cap.reason || 'محتاجة مفتاح.'));
-        }
-      });
-      capsBar.appendChild(chip);
-    });
   }
 
   // السيرفر المجاني بينام بعد فترة خمول، وأول طلب بياخد وقت لحد ما يصحى.
@@ -707,6 +693,7 @@
   // طابور: المستخدم يبعت كذا رسالة ورا بعض، والردود تيجي بالترتيب.
   var queue = [];
   var draining = false;
+  var lastUserRow = null;
 
   function addStreaming() {
     var row = el('div', 'row bot');
@@ -793,7 +780,17 @@
 
       if (!node) { node = addStreaming(); node.text = data.reply; node.bubble.textContent = data.reply; }
       else if (node.text !== data.reply) { node.text = data.reply; node.bubble.textContent = data.reply; }
+      if (data.image) {
+        var pic = el('img');
+        pic.src = data.image;
+        pic.alt = 'صورة مولّدة';
+        node.bubble.appendChild(pic);
+      }
       finishStreaming(node, 'ميكي');
+      if (data.reaction && lastUserRow && lastUserRow.isConnected) {
+        var react = el('span', 'react', data.reaction);
+        lastUserRow.appendChild(react);
+      }
 
       if (data.openVoicePanel) {
         voicePanel.hidden = false;
@@ -838,7 +835,7 @@
     var fileNames = files.map(function (file) { return file.name; });
 
     if (log.querySelector('.empty')) log.innerHTML = '';
-    addBubble('user', message, { files: fileNames });
+    lastUserRow = addBubble('user', message, { files: fileNames });
     history.push({ role: 'user', content: message, files: fileNames.length ? fileNames : undefined });
     save();
 
@@ -896,13 +893,15 @@
     autoGrow();
     setBusy(true);
     var typingRow = addTyping();
+    var waitLabel = typingRow.querySelector('.typing-label');
+    if (waitLabel) waitLabel.textContent = 'بجهز الصورة…';
 
     try {
-      var res = await fetch('/api/image', {
+      var res = await apiFetch('/api/image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: prompt })
-      });
+      }, 120000);
       var data = await res.json().catch(function () { return null; });
       typingRow.remove();
       if (!res.ok || !data || !data.image) {
