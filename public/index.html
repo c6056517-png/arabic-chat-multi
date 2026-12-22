@@ -300,6 +300,19 @@
   .setnote { font-size: 11.5px; color: var(--muted); line-height: 1.7; }
   .convfoot .clear.danger { border-color: #7f1d1d; color: #fca5a5; }
   .convcheck { width: 20px; height: 20px; accent-color: #2563eb; flex: 0 0 auto; }
+  .cards-wrap { display: flex; flex-direction: column; gap: 8px; }
+  .flash { perspective: 900px; height: 150px; cursor: pointer; }
+  .flash-inner { position: relative; width: 100%; height: 100%; transition: transform .45s; transform-style: preserve-3d; }
+  .flash.flipped .flash-inner { transform: rotateY(180deg); }
+  .flash-face {
+    position: absolute; inset: 0; backface-visibility: hidden;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.12);
+    background: #16223a; color: var(--text); font-size: 14px; line-height: 1.7;
+  }
+  .flash-face.back { transform: rotateY(180deg); background: #12324a; font-size: 13px; }
+  .cards-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .cards-nav button { background: var(--panel-2); border: 1px solid rgba(255,255,255,.1); color: var(--text); border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   .quiz-q { border-top: 1px solid rgba(255,255,255,.07); padding-top: 10px; margin-top: 10px; }
   .quiz-text { font-size: 13.5px; line-height: 1.7; margin-bottom: 8px; color: var(--text); }
   .quiz-opts { display: grid; gap: 6px; }
@@ -1266,7 +1279,47 @@
       });
     }
 
+    var cardIndex = 0;
+
+    function paintCards() {
+      card.innerHTML = '';
+      var top = el('div', 'progress-top');
+      top.appendChild(el('span', null, table.title || 'بطاقات مراجعة'));
+      top.appendChild(el('span', null, (cardIndex + 1) + ' من ' + items.length));
+      card.appendChild(top);
+      var wrap = el('div', 'cards-wrap');
+      var current = items[cardIndex] || {};
+      var flash = el('div', 'flash' + (current.flipped ? ' flipped' : ''));
+      var inner = el('div', 'flash-inner');
+      inner.appendChild(el('div', 'flash-face', current.front || ''));
+      inner.appendChild(el('div', 'flash-face back', current.back || ''));
+      flash.appendChild(inner);
+      flash.addEventListener('click', function () {
+        current.flipped = !current.flipped;
+        paintCards();
+        saveProgressState();
+      });
+      wrap.appendChild(flash);
+      var nav = el('div', 'cards-nav');
+      var prev = el('button', null, 'السابق');
+      prev.type = 'button';
+      prev.addEventListener('click', function () {
+        if (cardIndex > 0) { cardIndex--; paintCards(); }
+      });
+      var next = el('button', null, 'التالي');
+      next.type = 'button';
+      next.addEventListener('click', function () {
+        if (cardIndex < items.length - 1) { cardIndex++; paintCards(); }
+      });
+      nav.appendChild(prev);
+      nav.appendChild(el('span', null, 'دوس على البطاقة تقلبها'));
+      nav.appendChild(next);
+      wrap.appendChild(nav);
+      card.appendChild(wrap);
+    }
+
     if (table.kind === 'bars') paintBars();
+    else if (table.kind === 'cards') paintCards();
     else if (table.kind === 'quiz') paintQuiz();
     else paintChecklist();
     return card;
