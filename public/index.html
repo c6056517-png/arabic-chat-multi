@@ -222,15 +222,7 @@
   .vwrap { display: inline-flex; align-items: center; gap: 4px; }
   .vsample { font-size: 12px; padding: 5px 8px; border-radius: 999px; border: 1px solid #2b3b58; background: transparent; color: inherit; cursor: pointer; }
   .vsample:disabled { opacity: .4; cursor: not-allowed; }
-  .pingate { position: fixed; inset: 0; background: #070d18ee; display: flex; align-items: center; justify-content: center; z-index: 50; }
-  .pingate[hidden] { display: none; }
   .extnote { text-align: center; font-size: 11px; line-height: 1.5; opacity: .55; padding: 0 14px 10px; margin: 0; }
-  .pinbox { background: #101a2c; border: 1px solid #22304a; border-radius: 14px; padding: 22px; width: min(90vw, 340px); text-align: center; }
-  .pinbox h2 { margin: 0 0 6px; }
-  .pinbox p { font-size: 13px; opacity: .8; margin: 6px 0 12px; }
-  .pinbox input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #2b3b58; background: #0b1220; color: inherit; font-size: 16px; text-align: center; }
-  .pinbox button { margin-top: 10px; width: 100%; padding: 10px; border-radius: 10px; border: 0; background: #2563eb; color: #fff; font-size: 15px; cursor: pointer; }
-  .pinerr { color: #f87171; }
   .notice { font-size: 12px; opacity: .7; margin-top: 10px; }
   .clear {
     margin-inline-start: auto;
@@ -298,16 +290,6 @@
   <input type="file" id="pickFile" accept="image/*,application/pdf" multiple hidden />
   <input type="file" id="pickAudio" accept="audio/*" hidden />
   <div class="toast" id="toast" hidden></div>
-
-  <div class="pingate" id="pinGate" hidden>
-    <div class="pinbox">
-      <h2>ميكي</h2>
-      <p>اكتب رمز الدخول مرة واحدة وهيفضل محفوظ على الجهاز ده.</p>
-      <input type="password" id="pinInput" inputmode="numeric" placeholder="رمز الدخول" autocomplete="off">
-      <button type="button" id="pinBtn">دخول</button>
-      <p class="pinerr" id="pinErr" hidden>الرمز غلط، جرّب تاني.</p>
-    </div>
-  </div>
 
 <script>
 (function () {
@@ -492,53 +474,6 @@
 
   // ---------- رمز الدخول ----------
 
-  var pinGate = document.getElementById('pinGate');
-  var pinInput = document.getElementById('pinInput');
-  var pinBtn = document.getElementById('pinBtn');
-  var pinErr = document.getElementById('pinErr');
-  var storedPin = localStorage.getItem('miki_pin') || '';
-
-  var rawFetch = window.fetch.bind(window);
-  window.fetch = function (url, options) {
-    var opts = options || {};
-    if (typeof url === 'string' && url.indexOf('/api/') === 0) {
-      opts.headers = Object.assign({}, opts.headers || {}, { 'x-app-pin': localStorage.getItem('miki_pin') || '' });
-    }
-    return rawFetch(url, opts).then(function (res) {
-      if (res.status === 401 && pinGate) {
-        pinGate.hidden = false;
-        pinInput.focus();
-      }
-      return res;
-    });
-  };
-
-  function tryPin() {
-    var value = pinInput.value.trim();
-    if (!value) return;
-    pinErr.hidden = true;
-    rawFetch('/api/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: value })
-    })
-      .then(function (res) { return res.json().then(function (data) { return { res: res, data: data }; }); })
-      .then(function (out) {
-        if (out.res.ok && out.data && out.data.ok) {
-          localStorage.setItem('miki_pin', value);
-          storedPin = value;
-          pinGate.hidden = true;
-          loadCaps();
-          loadVoices();
-        } else {
-          pinErr.hidden = false;
-        }
-      })
-      .catch(function () { pinErr.hidden = false; });
-  }
-
-  if (pinBtn) pinBtn.addEventListener('click', tryPin);
-  if (pinInput) pinInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') tryPin(); });
 
   // ---------- الصوت ----------
 
