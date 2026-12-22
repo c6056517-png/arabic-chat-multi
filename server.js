@@ -223,6 +223,11 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: raw.slice(match[0].length).trim() };
 }
 
+// المستخدم بيطلب إن الرد يوصله فويس نوت (مش تغيير الصوت).
+function wantsVoiceReplyText(text) {
+  return /(بصوت|صوتك|سمعني|سمّعني|فويس|voice note|رد صوت|قولها لي بصوت|قولها بصوت|قول بصوت)/i.test(String(text || ''));
+}
+
 // لو المستخدم طلب صورة بالكلام والموديل مردّش بصورة، نولّدها بنفسنا.
 function looksLikeImageRequest(text) {
   const value = String(text || '');
@@ -396,13 +401,13 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   // نية اختيار الصوت: المستخدم بيقول إنه عايز يختار صوته.
   const voiceText = reminders.normalize(lastUserText);
-  const voiceIntent = /(صوت|اصوات|نبره)/.test(voiceText) &&
+  const voiceIntent = !wantsVoiceReplyText(lastUserText) && /(صوت|اصوات|نبره)/.test(voiceText) &&
     /(اختار|اختيار|خيارات|اغير|غير|تغيير|بدل|اسمع|عايز اصوت|عايز اغير)/.test(voiceText) &&
     !reminders.isReminderRequest(lastUserText);
   let wantsVoicePicker = voiceIntent;
 
   // لو الكلام فيه ذكر للصوت بس مش مطابق للصيغ المباشرة، نسأل الموديل يفهم النية.
-  if (!wantsVoicePicker && /(صوت|اصوات|نبره)/.test(voiceText)) {
+  if (!wantsVoicePicker && !wantsVoiceReplyText(lastUserText) && /(صوت|اصوات|نبره)/.test(voiceText)) {
     try {
       const verdict = await runWithFallback({
         registry,
@@ -528,6 +533,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   res.json({
     reply: split.reply,
     reaction: split.reaction,
+    speak: wantsVoiceReplyText(lastUserText),
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
@@ -566,7 +572,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // اختيار الصوت والتذكيرات: قواعد سريعة من غير أي نداء للموديل.
   const voiceText = reminders.normalize(lastUserText);
-  const voiceIntent = /(صوت|اصوات|نبره)/.test(voiceText) &&
+  const voiceIntent = !wantsVoiceReplyText(lastUserText) && /(صوت|اصوات|نبره)/.test(voiceText) &&
     /(اختار|اختيار|خيارات|اغير|غير|تغيير|بدل|اسمع|عايز اصوت|عايز اغير)/.test(voiceText) &&
     !reminders.isReminderRequest(lastUserText);
   if (voiceIntent) {
@@ -677,6 +683,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     done: true,
     reply: full,
     reaction: split.reaction,
+    speak: wantsVoiceReplyText(lastUserText),
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
