@@ -108,6 +108,35 @@ function capabilitiesPayload() {
   };
 }
 
+// كشف القدرات الكامل: بيتعرض لما المستخدم يسأل «بتعرف تعمل إيه» بأي صيغة.
+function capabilitiesAnswer() {
+  const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
+  const on = new Set(caps.filter((cap) => cap.available).map((cap) => cap.id));
+  const lines = ['أهلاً! دي الحاجات اللي بعرف أعملها دلوقتي:'];
+  if (on.has('chat')) lines.push('• كلام ومحادثة عادية، بأي موضوع، وبالعامية المصرية.');
+  if (on.has('vision')) lines.push('• أقرا صور وملفات PDF وأشرحها أو ألخصها.');
+  if (on.has('image')) lines.push('• أولّد صور من وصف بالكلام.');
+  if (on.has('transcribe')) lines.push('• أفرّغ التسجيلات الصوتية لنص مكتوب.');
+  if (on.has('tts')) lines.push('• أحوّل الكلام لصوت أسمعه لك (فويس نوت) لما تطلبه.');
+  lines.push('• أدوّر على النت وأجيب لك المصادر مع الإجابة.');
+  lines.push('• أفكّرك بحاجة في وقت معيّن، والتذكيرات بتفضل محفوظة حتى لو قفلت الصفحة.');
+  lines.push('• أحفظ المحادثة، وترجعلي بيها في أي وقت.');
+  lines.push('');
+  lines.push('اكتب طلبك على طول وأنا أنفذه.');
+  return lines.join('\n');
+}
+
+const CAPS_INTENT = /(بتعرف\s*(تعمل|تعملي)?|تعرف\s*(تعمل|تعملي)|تقدر\s*(تعمل|تعملي|تساعدني|تساعدني\s*في\s*ايه)|امكانيات|امكانيتك|قدراتك|قدرات|بتعمل\s*ايه|بتشتغل\s*ازاي|خدماتك|ايه\s*اللي\s*بتعمله|عايز\s*اعرف\s*بتعرف|help|مساعدة|مساعده)/;
+
+function asksAboutCapabilities(text) {
+  const t = reminders.normalize(text);
+  if (!t || t.length > 90) return false;
+  if (!CAPS_INTENT.test(t)) return false;
+  // أسئلة عامة عن الشغل مش عن القدرات.
+  if (/(الطقس|الجو|سعر|اسعار|مباراة|اخبار)/.test(t)) return false;
+  return true;
+}
+
 function asyncRoute(handler) {
   return (req, res, next) => {
     Promise.resolve(handler(req, res, next)).catch(next);
@@ -688,6 +717,24 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       openVoicePanel: true,
     });
   }
+  if (asksAboutCapabilities(lastUserText)) {
+    return finish({
+      done: true,
+      reply: capabilitiesAnswer(),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  if (asksAboutCapabilities(lastUserText)) {
+    return finish({
+      done: true,
+      reply: capabilitiesAnswer(),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   const reminderIntent = reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
