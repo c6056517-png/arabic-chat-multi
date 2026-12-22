@@ -153,7 +153,17 @@
     line-height: 1.9;
     padding: 0 24px;
   }
-  .empty b { color: var(--text); font-weight: 600; }
+  .empty b { color: var(--text); font-weight: 600; display: block; margin-bottom: 14px; }
+  .chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: start; }
+  .chip {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 12px; padding: 9px 10px; color: var(--text);
+    font: inherit; font-size: 12.5px; line-height: 1.35; cursor: pointer; text-align: start;
+  }
+  .chip i { font-style: normal; font-size: 15px; line-height: 1; }
+  .chip:active { background: rgba(255,255,255,.08); }
+  @media (max-width: 360px) { .chips { grid-template-columns: 1fr; } }
 
   .files {
     flex: 0 0 auto;
@@ -392,6 +402,9 @@
   var busy = false;
   var caps = [];
   var toastTimer = null;
+
+  // القايمة بتختفي أول ما يبدأ يكتب.
+  input.addEventListener('input', hideStart);
 
   function load() {
     try {
@@ -705,20 +718,48 @@
   function welcomeOnce() {
     if (localStorage.getItem('miki_welcomed')) return;
     localStorage.setItem('miki_welcomed', '1');
-    if (log.querySelector('.empty')) log.innerHTML = '';
-    addBubble('assistant', 'أهلاً! أنا ميكي. اسألني عن أي شيء أو ارفع ملف وأنا أساعدك.', { provider: 'ميكي' });
+  }
+
+  // قايمة البداية: كل بند شغال فعلًا، والدوسة بتكتب سؤال جاهز في الخانة.
+  var START_CHIPS = [
+    { icon: '💬', label: 'اسأل أي سؤال', ask: 'اشرح لي فكرة صعبة بأبسط طريقة' },
+    { icon: '🖼️', label: 'اقرا صورة أو PDF', ask: 'اقرا الملف اللي هرفعه ولخص لي أهم حاجة فيه' },
+    { icon: '🔎', label: 'بحث في النت بمصادر', ask: 'ابحث لي في النت وقولي المصادر' },
+    { icon: '🎧', label: 'فرّغ محاضرة بثلاث نسخ', ask: 'فرّغ المحاضرة دي بثلاث نسخ' },
+    { icon: '🔊', label: 'رد بصوت', ask: 'قول لي معلومة مفيدة بصوت' },
+    { icon: '⏰', label: 'ذكّرني بحاجة', ask: 'فكرني بكرة الساعة ٩ الصبح' },
+    { icon: '📊', label: 'ملف PDF أو إكسل', ask: 'اعمل لي ملف إكسل بمصاريف الشهر' },
+    { icon: '📈', label: 'جدول تقدم', ask: 'اعمل لي جدول تقدم للمذاكرة' }
+  ];
+
+  var startBox = null;
+
+  function hideStart() {
+    if (startBox && startBox.isConnected) startBox.remove();
+    startBox = null;
   }
 
   function renderEmpty() {
     log.innerHTML = '';
     var box = el('div', 'empty');
-    var lines = [
-      'اسأل عن أي شيء، أو ارفع صورة أو ملف.',
-      ''
-    ];
-    box.appendChild(el('b', null, lines[0]));
-    box.appendChild(el('div', null, lines[1]));
+    box.appendChild(el('b', null, 'أهلاً! أنا ميكي. اسأل عن أي شيء أو ارفع ملف.'));
+    var grid = el('div', 'chips');
+    START_CHIPS.forEach(function (chip) {
+      var btn = el('button', 'chip');
+      btn.type = 'button';
+      btn.appendChild(el('i', null, chip.icon));
+      btn.appendChild(el('span', null, chip.label));
+      btn.addEventListener('click', function () {
+        input.value = chip.ask;
+        autoGrow();
+        hideStart();
+        input.focus();
+      });
+      grid.appendChild(btn);
+    });
+    box.appendChild(grid);
     log.appendChild(box);
+    startBox = box;
   }
 
   function render() {
@@ -1303,7 +1344,11 @@
         node.row.appendChild(card);
       }
       if (data.progress && data.progress.id) {
-        progressTables.push(data.progress);
+        var sameTable = false;
+        for (var pi = 0; pi < progressTables.length; pi++) {
+          if (progressTables[pi].id === data.progress.id) { progressTables[pi] = data.progress; sameTable = true; break; }
+        }
+        if (!sameTable) progressTables.push(data.progress);
         renderProgressCards();
       }
       addSources(node.row, data.sources);
