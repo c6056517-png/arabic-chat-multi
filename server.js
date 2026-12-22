@@ -376,7 +376,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
       : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY أو OPENROUTER_API_KEY (أو DeepSeek / Anthropic / OpenAI) وشغّل السيرفر تاني.',
-    allFailedMessage: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.',
+    allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
   });
 
   const actionPrompt = extractActionPrompt(outcome.result);
@@ -451,8 +451,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF.' });
   }
   const usable = adapters.normalizeMessages(messages);
-  if (!usable.length || usable[usable.length - 1].role !== 'user') {
-    return finish({ error: 'مفيش رسالة مبعوتة.' });
+  // لو آخر رسالة مش من المستخدم، بنشيل الزيادة بدل ما نرفض الطلب.
+  while (usable.length && usable[usable.length - 1].role !== 'user') usable.pop();
+  if (!usable.length) {
+    return finish({ error: 'السيرفر مشغول، جرّب تاني بعد لحظة.' });
   }
   const lastUserText = usable[usable.length - 1].content;
 
@@ -506,7 +508,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF محتاجة مفتاح Gemini أو OpenAI. ضيف واحد منهم في متغيرات البيئة.'
       : 'مفيش مفتاح شات متضاف. ضيف GEMINI_API_KEY وشغّل السيرفر تاني.',
-    allFailedMessage: 'كل مزوّدين الشات رفضوا يردوا دلوقتي. جرّب تاني بعد شوية.',
+    allFailedMessage: 'السيرفر مشغول دلوقتي، جرّب تاني بعد لحظة.',
   }).catch((error) => ({ error }));
 
   if (outcome.error) {
