@@ -120,6 +120,37 @@ async function checkAndCount(owner, kind) {
   return { allowed: true, usage: next || usage };
 }
 
+// توليد صوت للرد: بنولّد الملف قبل ما نبعت الرد، ولو فشل مبنوعدش بملف.
+async function speakReply(text) {
+  const spoken = String(text || '')
+    .replace(/[*_#`>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+  if (!spoken) return null;
+  const ttsRegistry = registry
+    .filter((provider) => provider.capabilities.includes('tts'))
+    .sort((a, b) => (a.kind === 'edge-tts' ? -1 : b.kind === 'edge-tts' ? 1 : 0));
+  if (!ttsRegistry.length) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const outcome = await runWithFallback({
+        registry: ttsRegistry,
+        capability: 'tts',
+        run: (provider) => adapters.tts(provider, { text: spoken }),
+        emptyMessage: '',
+        allFailedMessage: '',
+      });
+      if (outcome && outcome.result && outcome.result.data) {
+        return { mimeType: outcome.result.mimeType || 'audio/mpeg', data: outcome.result.data };
+      }
+    } catch (error) { /* بنجرب تاني */ }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  return null;
+}
+
 function capabilitiesPayload() {
   return {
     capabilities: capabilityStatus(registry, { edgeTts: edgeTtsReady }),
@@ -659,6 +690,8 @@ function systemPromptFor() {
     'متذكرش أبدًا أي اسم شركة أو موديل أو خدمة خارجية، ومتقولش للمستخدم إن فيه حاجة بتتبعت لموقع تاني.',
     'اللي تقول عليه «مش متاح» هو بس اللي مكتوب فوق إنه مقفول. متخمنش ومتزوّدش قيود من عندك.',
     'ممنوع تكتب أي مسار ملف أو لينك داخلي (زي sandbox:/mnt/data/... أو file://) وممنوع تقول «جهزت الملف» أو «الرابط ده» — إنت مش بتولّد ملفات بنفسك. لو المستخدم طلب ملف، قول إنك بتجهزه، والتطبيق هو اللي بيولّد الملف ويرفقه. لو حصل خطأ قول «مقدرتش أجهز الملف، جرّب تاني».',
+    'ممنوع تقول «هتلاقيه مرفق» أو «الملف مرفق» أو «التسجيل جاهز» — إنت مش بتبعت ملفات، التطبيق هو اللي بيبعت الملف الصوتي أو كارت الملف لوحده. اتكلم عن المحتوى بس.',
+
     'ممنوع تمامًا أي نداء أو لقب في الكلام: «يا غالي»، «يا سيدي»، «يا باشا»، «يا صديقي»، «يا فندم»، «يا كبير»، «يا نجم»، «يا حبيبي»، «يا أستاذ»، «حضرتك» — ولا اسمه ولا أي لقب. اتكلم عادي من غير مناداة خالص، زي «تمام»، «أهلاً»، «ماشي».',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
   ];
@@ -1172,11 +1205,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     })
     .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
 
+  // لو المستخدم طلب صوت: الملف بيتولد الأول، والرد بيتعدّل لو فشل.
+  let audioPayload = null;
+  if (wantsVoiceReplyText(lastUserText)) {
+    audioPayload = await speakReply(full);
+    if (!audioPayload) {
+      full = 'مقدرتش أعمل التسجيل دلوقتي، جرّب تاني.';
+    }
+  }
+
   finish({
     done: true,
     reply: full,
     reaction: split.reaction,
-    speak: wantsVoiceReplyText(lastUserText),
+    audio: audioPayload,
+    speak: false,
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
