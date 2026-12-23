@@ -1970,6 +1970,36 @@ function extractMemoryNote(text) {
   return raw.replace(/\s+/g, ' ').slice(0, 150);
 }
 
+// ---------- الرجوع لكلام قديم من أي محادثة ----------
+const HISTORY_RECALL = /(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|بنتكلم في ايه|كنا بنقول|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه)/;
+
+function historyRecallTerm(text) {
+  const normalized = reminders.normalize(text);
+  if (!normalized || !HISTORY_RECALL.test(normalized)) return { isRecall: false, term: '' };
+  const term = String(text || '')
+    .replace(/(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|اتكلمنا|بنتكلم|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه)/g, ' ')
+    .replace(/[؟?!.،]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { isRecall: true, term: term.slice(0, 60) };
+}
+
+function formatWhen(value) {
+  try {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString('ar-EG', {
+      timeZone: 'Africa/Cairo',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch (error) {
+    return '';
+  }
+}
+
 function memorySummary(memory, prefs, user) {
   const lines = [];
   const name = safeName(memory && memory.name) || safeName(prefs && prefs.userName);
@@ -2871,6 +2901,35 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({
       done: true,
       reply: memorySummary(memory, userPrefs, req.mikiUser),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // «كنا بنتكلم في ايه» و«فاكر لما قلت…» — بيدور في كل رسايله من أي محادثة.
+  const recallReq = historyRecallTerm(lastUserText);
+  if (recallReq.isRecall && store.enabled()) {
+    send({ status: 'بدور في كلامنا القديم…' });
+    const found = await store.searchMessages(memoryOwner, recallReq.term, 12).catch(() => []);
+    if (found && found.length) {
+      const lines = found
+        .slice()
+        .reverse()
+        .map((row) => {
+          const when = formatWhen(row.at);
+          const who = row.role === 'user' ? 'أنت' : 'أنا';
+          return '• ' + (when ? when + ' — ' : '') + who + ': ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160);
+        });
+      return finish({
+        done: true,
+        reply: 'دي اللي لقيته في كلامنا:\n' + lines.join('\n'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    return finish({
+      done: true,
+      reply: 'دورت في كلامنا القديم وم لقيتش حاجة عن ده. جرّب كلمة تانية أو قوللي الموضوع.',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
