@@ -79,6 +79,21 @@ function stripTrailingNameAsk(reply, userText) {
   return out || text;
 }
 
+// أي نداء لقاعدة البيانات ممكن يعلّق. الرد مش هيستنى قاعدة البيانات أكتر من كده.
+function withStoreTimeout(promise, ms, label) {
+  const limit = Number.isFinite(ms) && ms > 0 ? ms : 4000;
+  return Promise.race([
+    Promise.resolve(promise).catch((error) => {
+      console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
+      return null;
+    }),
+    new Promise((resolve) => setTimeout(() => {
+      console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
+      resolve(null);
+    }, limit)),
+  ]);
+}
+
 function sanitizeReply(text) {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
@@ -88,8 +103,14 @@ function sanitizeReply(text) {
   // أي مسار ملف داخلي أو رابط وهمي: ممنوع يظهر للمستخدم، والادعاء بيتحول لرسالة صادقة.
   const fakePath = /(sandbox:\S*|\/mnt\/data\S*|file:\/\/\S*|\/tmp\/\S+|data:audio\/[^\s]+|data:application\/[^\s]+)/g;
   if (fakePath.test(out)) {
-    out = out.replace(fakePath, '').replace(/[ \t]{2,}/g, ' ');
-    out = 'مقدرتش أجهز الملف ده دلوقتي، جرّب تاني.';
+    // بنشيل المسار بس ونسيب الإجابة. الرد كله كان بيتشال عشان كلمة مسار واحدة.
+    const cleaned = out
+      .replace(fakePath, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\s+([،,.!؟])/g, '$1')
+      .trim();
+    const meaningful = cleaned.replace(/[،,.;؛:!؟\s]/g, '');
+    out = meaningful.length >= 8 ? cleaned : 'مقدرتش أجهز الملف ده دلوقتي، جرّب تاني.';
   }
   return out.trim() ? out : text;
 }
@@ -4086,18 +4107,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     historySaved = true;
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
-    return store
-      .addMessage(owner, 'user', lastUserText, convId || null)
-      .then(() => store.addMessage(owner, 'assistant', String(reply), convId || null))
-      .then(async () => {
-        if (!convId) return;
-        const list = await store.listConversations(owner);
-        const current = list.find((item) => item.id === convId);
-        if (current && (!current.title || current.title === 'محادثة جديدة')) {
-          await store.renameConversation(owner, convId, lastUserText.slice(0, 60));
-        }
-      })
-      .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
+    const save = (async () => {
+      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 4000, 'addMessage(user)');
+      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 4000, 'addMessage(assistant)');
+      if (!convId) return;
+      const list = await withStoreTimeout(store.listConversations(owner), 4000, 'listConversations');
+      const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
+      if (current && (!current.title || current.title === 'محادثة جديدة')) {
+        await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
+      }
+    })();
+    return withStoreTimeout(save, 9000, 'saveHistory').catch(() => null);
   };
   const finish = async (event) => {
     try { if (watchdog) clearTimeout(watchdog); } catch (_) {}
