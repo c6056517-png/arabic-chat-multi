@@ -2014,6 +2014,14 @@ function extractMemoryNote(text) {
   const raw = String(text || '').trim();
   if (!raw) return '';
   const t = reminders.normalize(raw);
+  // سؤال مش حقيقة: الأسئلة مش بتتحفظ في الذاكرة.
+  if (/[؟?]\s*$/.test(raw)) return '';
+  if (/^(?:هل|ايه|إيه|كام|امتى|امته|متى|فين|مين|ليه|ازاي|إزاي)\b/.test(t)) return '';
+  // تعريف بالاسم: «اسمي أحمد» — بنحفظه حتى لو الكلام فيه حاجة تانية.
+  const nameDecl = t.match(/(?:^|\s)(?:اسمي|انا\s+اسمي|أنا\s+اسمي)\s+([\u0600-\u06FF]{2,15})/);
+  if (nameDecl && nameDecl[1] && !['ايه','إيه','مين','ايش','إيش'].includes(nameDecl[1])) {
+    return ('اسمي ' + nameDecl[1]).slice(0, 60);
+  }
   // برومبت تعريفي: «اعرف عني…» أو «معلومات عني…» — بنحفظه كله كملف شخصي.
   if (/(?:اعرف عني|أعرف عني|اتعرف عليا|اتعرف علي|تعرف عليا|معلومات عني|معلوماتي|معلوماتى|احفظ عني|خد فكرة عني|ده ملفي|ده بروفايلي|بروفايلي|الملف الشخصي|برومبت تعريفي)/.test(t)) {
     const body = raw
@@ -2264,6 +2272,13 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   const lastUserText = usable[usable.length - 1].content;
+
+  // إعدادات المستخدم وذاكرته: لازم يتعرفوا هنا كمان، مش في مسار الستريم بس.
+  const userPrefs = (req.body && req.body.settings) || {};
+  let memory = { name: '', notes: [] };
+  if (store.enabled()) {
+    memory = await store.getMemory(store.ownerOf(req)).catch(() => ({ name: '', notes: [] }));
+  }
 
   // نية اختيار الصوت: المستخدم بيقول إنه عايز يختار صوته.
   const voiceText = reminders.normalize(lastUserText);
