@@ -1939,13 +1939,25 @@ function safeName(value) {
 function isRecallRequest(text) {
   const t = reminders.normalize(text);
   const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
-  return /(?:فاكر|تفتكر|متذكر|افتكر|فاكرة|ريكال|recall)/.test(bare) && /(?:عني|عليا|عنى|عنيا|اسمي|حاجات|حاجه|مين انا)/.test(bare);
+  return (
+    /(?:فاكر|تفتكر|متذكر|افتكر|فاكرة|ريكال|recall|تعرف|عارف|بتعرف|تعرفي|بتعرفي)/.test(bare) &&
+    /(?:عني|عليا|عنى|عنيا|اسمي|حاجات|حاجه|مين انا|معلومات|ملفي|بروفايل)/.test(bare)
+  );
 }
 
 function extractMemoryNote(text) {
   const raw = String(text || '').trim();
-  if (!raw || raw.length < 8 || raw.length > 200) return '';
+  if (!raw) return '';
   const t = reminders.normalize(raw);
+  // برومبت تعريفي: «اعرف عني…» أو «معلومات عني…» — بنحفظه كله كملف شخصي.
+  if (/(?:اعرف عني|أعرف عني|اتعرف عليا|اتعرف علي|تعرف عليا|معلومات عني|معلوماتي|معلوماتى|احفظ عني|خد فكرة عني|ده ملفي|ده بروفايلي|بروفايلي|الملف الشخصي|برومبت تعريفي)/.test(t)) {
+    const body = raw
+      .replace(/^\s*(?:اعرف عني|أعرف عني|اتعرف عليا|اتعرف علي|معلومات عني|احفظ عني|خد فكرة عني|ده ملفي|ده بروفايلي)\s*[:\-]?\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return String(body || raw).slice(0, 1500);
+  }
+  if (raw.length < 8 || raw.length > 200) return '';
   const patterns = [
     /(?:انا|أنا)\s+(?:بذاكر|بدرس|بشتغل|بطبخ|بحب|مش بحب|بعمل|ساكن|عايش|طالب|خريج|متجوز|عندي|محتاج|بفكر|ناوي|بخطط)/,
     /(?:بحب|مش بحب|بكره|بفضل|افضل)\s+\S/,
@@ -1969,7 +1981,7 @@ function memorySummary(memory, prefs, user) {
   const notes = (memory && memory.notes) || [];
   if (notes.length) {
     lines.push('• حاجات قلتها لي:');
-    notes.slice(-6).forEach((note) => lines.push('  - ' + String(note).slice(0, 120)));
+    notes.slice(-10).forEach((note) => lines.push('  - ' + String(note).slice(0, 500)));
   }
   if (lines.length <= 1 && !notes.length) {
     return 'لسه معنديش حاجات كتير عنك. قول لي اسمك أو أي حاجة عنك وأنا هفتكرها.';
@@ -3056,7 +3068,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: systemPromptFor(),
+        system: systemPromptFor(userPrefs, memory),
       }),
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
