@@ -3523,8 +3523,9 @@ function extractMemoryNote(text) {
   const raw = String(text || '').trim();
   if (!raw) return '';
   const t = reminders.normalize(raw);
-  // سؤال مش حقيقة: الأسئلة مش بتتحفظ في الذاكرة.
-  if (/[؟?]\s*$/.test(raw)) return '';
+  // سؤال مش حقيقة: الأسئلة مش بتتحفظ في الذاكرة — لا في أولها ولا في آخرها.
+  if (/[؟?]/.test(raw)) return '';
+  if (/^(?:هل|ايه|إيه|كام|امتى|امته|متى|فين|مين|ليه|ازاي|إزاي|عايز\s+تعرف|قولي|قوللي|ذكرني|فكرني)(?![\u0600-\u06FF])/.test(t)) return '';
   // \b في جافاسكريبت ASCII بس، فمش بيطابق حرف عربي — بنستخدم lookahead بدلها.
   if (/^(?:هل|ايه|إيه|كام|امتى|امته|متى|فين|مين|ليه|ازاي|إزاي)(?![\u0600-\u06FF])/.test(t)) return '';
   // تعريف بالاسم: «اسمي أحمد» — بنحفظه حتى لو الكلام فيه حاجة تانية.
@@ -5038,12 +5039,23 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // استخراج الحقايق الشخصية من الرسالة وحفظها.
+  // الكتابة كانت صامتة: أي فشل بيتبلع في catch، فالحقايق كانت بتضيع من غير أثر.
   const newNote = extractMemoryNote(lastUserText);
   if (newNote && store.enabled()) {
     const exists = memory.notes.some((item) => String(item).includes(newNote) || newNote.includes(String(item)));
     if (!exists) {
       memory.notes.push(newNote);
-      store.addMemoryNote(memoryOwner, newNote).catch(() => {});
+      const saveNote = async (attempt) => {
+        try {
+          const ok = await withStoreTimeout(store.addMemoryNote(memoryOwner, newNote), 5000, 'addMemoryNote');
+          console.log('[memory] saved=' + ok + ' attempt=' + attempt + ' note=' + String(newNote).slice(0, 40));
+          if (ok === false && attempt < 2) return saveNote(attempt + 1);
+        } catch (error) {
+          console.log('[memory] FAILED attempt=' + attempt + ' ' + String((error && error.message) || error).slice(0, 160));
+          if (attempt < 2) return saveNote(attempt + 1);
+        }
+      };
+      saveNote(1);
     }
   }
 
