@@ -2164,7 +2164,7 @@ async function searchAndAnswer(question, options) {
   // فتح الصفحات بالتوازي بدل واحدة ورا التانية: نفس النتيجة في وقت أقل بكتير.
   const attempts = await Promise.all(
     targets.map((item) =>
-      readPage(item.url, { browser: false, budgetMs: 9000, httpTimeout: 7000, readerTimeout: 6000, settle: 200 })
+      readPage(item.url, { browser: false, budgetMs: 6000, httpTimeout: 5000, readerTimeout: 4500, settle: 200 })
         .then((page) => ({ item: item, page: page }))
         .catch(() => ({ item: item, page: null }))
     )
@@ -2183,7 +2183,7 @@ async function searchAndAnswer(question, options) {
   }
   // لو مفيش ولا صفحة نافعة، بنجرب واحدة بس بمتصفح حقيقي بدل ما نضيع وقت في كلهم.
   if (!pages.length && targets.length) {
-    const page = await readPage(targets[0].url, { browser: true, budgetMs: 14000, settle: 400 }).catch(() => null);
+    const page = await readPage(targets[0].url, { browser: true, budgetMs: 8000, settle: 300 }).catch(() => null);
     if (page && pageIsUseful(page)) {
       pages.push({ url: targets[0].url, title: page.title || targets[0].title, text: String(page.text).slice(0, 1800), via: page.via, publishedDate: page.publishedDate || '' });
     }
@@ -2701,10 +2701,19 @@ function wantsWebSearch(text) {
 
 // البحث ممنوع يعلّق الشات: لو عدّى ٤٥ ثانية بنرد بسرعة.
 async function answerFromWebSafe(question) {
+  // سقف البحث ١٢ ثانية: أسرع وأصدق من إنه يستنى ٢٨ ثانية وبعدين يقول «واخد وقت».
+  // لو ملقاش حاجة مؤكدة في الوقت ده، بيقول الحقيقة بدل ما يخترع رقم.
+  const SEARCH_CAP_MS = (() => {
+    const n = Number(process.env.SEARCH_CAP_MS);
+    return Number.isFinite(n) && n >= 5000 && n <= 28000 ? n : 12000;
+  })();
   const fallback = new Promise((resolve) =>
     setTimeout(
-      () => resolve({ reply: 'السؤال ده واخد وقت في البحث. توضّحلي أكتر أو جرّب تسألني تاني بعد شوية.', sources: [] }),
-      28000
+      () => resolve({
+        reply: 'مقدرتش أوصل لمعلومة حديثة ومؤكدة عن ده دلوقتي. مش هخترع رقم — جرّب تسألني تاني بعد شوية.',
+        sources: [],
+      }),
+      SEARCH_CAP_MS
     )
   );
   const attempt = answerFromWeb(question).catch(() => ({
