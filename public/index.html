@@ -2064,7 +2064,8 @@
         return;
       }
 
-      var finalReply = stripNameAsk(data.reply);
+      // لو السيرفر طلب سؤال الاسم بنفسه (مرة واحدة في العمر)، بنسيبه يظهر.
+      var finalReply = data.askName ? String(data.reply || '') : stripNameAsk(data.reply);
       if (!node) { node = addStreaming(); node.text = finalReply; node.bubble.textContent = finalReply; }
       else if (node.text !== finalReply) { node.text = finalReply; node.bubble.textContent = finalReply; }
       if (data.image) {
