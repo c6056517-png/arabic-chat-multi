@@ -1953,6 +1953,11 @@
   async function deliver(item) {
     await warmUp();
     if (!currentConversationId) await ensureConversation();
+    // شبكة أمان: لو السجل اتفضّى لأي سبب، الرسالة الحالية تتبعت برضه.
+    var hasUserMsg = history.some(function (entry) { return entry.role === 'user'; });
+    if (!hasUserMsg && item && item.message) {
+      history.push({ role: 'user', content: item.message, at: Date.now() });
+    }
     var payload = {
       conversationId: currentConversationId,
       settings: Object.assign({}, settings, { voice: chosenVoice || '', userName: settings.userName || '', name: settings.name || '' }),
@@ -1969,6 +1974,14 @@
         return { name: file.name, mimeType: file.mimeType, data: file.data };
       })
     };
+
+
+    // ممنوع يخرج طلب فاضي من المتصفح مهما حصل.
+    if (!payload.messages.length && !payload.attachments.length) {
+      toast('مفيش رسالة تتبعت.');
+      setBusy(false);
+      return;
+    }
 
     var typingRow = addTyping();
     var node = null;
@@ -2439,7 +2452,7 @@
     renderConversations();
   }
 
-  async function startNewConversation(silent) {
+  async function startNewConversation(silent, keepHistory) {
     try {
       var res = await apiFetch('/api/conversations', {
         method: 'POST',
@@ -2450,7 +2463,9 @@
       if (data && data.conversation) {
         currentConversationId = data.conversation.id;
         localStorage.setItem('miki_conversation', currentConversationId);
-        history = [];
+        // مسح السجل مسموح بس لما المستخدم يبدأ محادثة جديدة بنفسه.
+        // وقت إرسال رسالة، السجل فيه الرسالة نفسها — مسحه بيخلي السيرفر يستلم رسايل فاضية.
+        if (!keepHistory) history = [];
         render();
         save();
         await loadConversations();
@@ -2557,7 +2572,7 @@
 
   async function ensureConversation() {
     if (currentConversationId) return currentConversationId;
-    await startNewConversation(true);
+    await startNewConversation(true, true);
     return currentConversationId;
   }
 
