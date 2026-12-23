@@ -2064,25 +2064,37 @@ async function searchAndAnswer(question, options) {
   if (!found.length) {
     return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [], opened: [] };
   }
-  const targets = found.slice(0, Math.max(opts.open || 3, 6));
+  const targets = found.slice(0, Math.max(opts.open || 3, 3));
   const pages = [];
   const opened = [];
-  let browserBudget = 1;
-  for (const item of targets) {
-    if (Date.now() - started > (opts.timeBudgetMs || 20000)) break;
-    const page = await readPage(item.url, { browser: browserBudget > 0, budgetMs: 16000, settle: 400 });
-    const enough = pageIsUseful(page);
-    if (enough && page.via === 'browser') browserBudget -= 1;
+  // فتح الصفحات بالتوازي بدل واحدة ورا التانية: نفس النتيجة في وقت أقل بكتير.
+  const attempts = await Promise.all(
+    targets.map((item) =>
+      readPage(item.url, { browser: false, budgetMs: 9000, httpTimeout: 7000, readerTimeout: 6000, settle: 200 })
+        .then((page) => ({ item: item, page: page }))
+        .catch(() => ({ item: item, page: null }))
+    )
+  );
+  for (const entry of attempts) {
+    const page = entry.page;
+    const enough = !!(page && pageIsUseful(page));
     opened.push({
-      url: item.url,
-      title: (page && page.title) || item.title,
+      url: entry.item.url,
+      title: (page && page.title) || entry.item.title,
       via: (page && page.via) || '',
       ok: enough,
       error: enough ? '' : ((page && page.error) || 'محتوى قليل'),
     });
-    if (enough) pages.push({ url: item.url, title: page.title || item.title, text: String(page.text).slice(0, 2600), via: page.via, publishedDate: page.publishedDate || '' });
-    if (pages.length >= (opts.maxPages || 2)) break;
+    if (enough) pages.push({ url: entry.item.url, title: page.title || entry.item.title, text: String(page.text).slice(0, 2600), via: page.via, publishedDate: page.publishedDate || '' });
   }
+  // لو مفيش ولا صفحة نافعة، بنجرب واحدة بس بمتصفح حقيقي بدل ما نضيع وقت في كلهم.
+  if (!pages.length && targets.length) {
+    const page = await readPage(targets[0].url, { browser: true, budgetMs: 14000, settle: 400 }).catch(() => null);
+    if (page && pageIsUseful(page)) {
+      pages.push({ url: targets[0].url, title: page.title || targets[0].title, text: String(page.text).slice(0, 2600), via: page.via, publishedDate: page.publishedDate || '' });
+    }
+  }
+  pages.splice(opts.maxPages || 2);
 
   // فلتر الموضوع: سؤال قصير وواضح، لو مفيش صفحة واحدة فيها كلمة من كلماته تبقى الصفحات مش عن الموضوع.
   const topicWords = cleanSearchQuery(question)
@@ -2128,14 +2140,14 @@ async function searchAndAnswer(question, options) {
                 '\n\nدي محتويات الصفحات اللي فتحتها بنفسي وقرأتها:\n' +
                 context +
                 (extra ? '\n\nومقتطفات من نتايج تانية مفتوحتش (استخدمها بس لو الصفحات مش كفاية):\n' + extra : '') +
-                '\n\nجاوب على السؤال بالعامية المصرية من المحتوى ده بس، واذكر رقم الصفحة بين قوسين جنب كل معلومة زي (١) أو (2). لو السؤال بيطلب أسعار أو مواعيد أو أسماء، اكتب اللي في الصفحات بالظبط. ولو المعلومة مش موجودة في الصفحات، قول إنها مش موجودة ومتألفش حاجة.\n' +
+                '\n\nجاوب على السؤال بالعامية المصرية من المحتوى ده بس. لو السؤال بيطلب أسعار أو مواعيد أو أسماء، اكتب اللي في الصفحات بالظبط. ولو المعلومة مش موجودة في الصفحات، قول إنها مش موجودة ومتألفش حاجة.\n' +
                 'قواعد صارمة: (١) متقولش أبدًا إن المستخدم بعت الصفحات دي — هي صفحات أنت فتحتها من البحث، قول «الصفحات اللي فتحتها». ' +
                 '(٢) أي صفحة محتواها مش عن نفس موضوع السؤال، اتجاهلها تمامًا ومتكتبش عنها ولا سطر. ' +
-                '(٣) في آخر الرد اكتب سطر لكل صفحة استخدمتها بالشكل: «المصدر: عنوان الصفحة — اللينك». ' +
+                '(٣) ممنوع تكتب لينكات أو مصادر أو أرقام مراجع في الرد خالص. التحقق من المصادر بيحصل من غير ما يظهر للقارئ. الاستثناء الوحيد: لو المستخدم سأل بنفسه عن المصدر أو اللينك، ساعتها ابعتهوله. ' +
                 '(٤) لو مفيش صفحة منها عن موضوع السؤال، قول «ملقتش نتايج عن الموضوع ده» وخلاص، من غير أي كلام عن مواضيع تانية. ' +
-                '(٥) قاعدة الأرقام: الكلام عن أي سعر أو رقم أو إحصائية مسموح بس لو السؤال نفسه عن رقم أو سعر أو إحصائية أو عن وضع بيتغير (سعر، نتيجة، موعد، أخبار). لو السؤال مش عن كده (زي «انت مين» أو سؤال شرح أو تعريف)، ممنوع تذكر أي سعر أو رقم من الصفحات، وممنوع تفتح الرد بجملة السعر خالص. ولو السؤال عن رقم حالي: لازم يبقى معاه مصدر تاريخه خلال آخر شهر. لو أحدث مصدر عندك أقدم من كده أو تاريخه مش مكتوب، ابدأ الرد بجملة «مش لاقي رقم/سعر حديث مؤكد» واذكر تاريخ أقدم مصدر لقيته، وبعدها بس اذكر الرقم القديم ووضّح إنه قديم. ممنوع تحط رقم قديم في أول الرد كإنه الإجابة. ' +
+                '(٥) قاعدة الأرقام: الكلام عن أي سعر أو رقم أو إحصائية مسموح بس لو السؤال نفسه عن رقم أو سعر أو إحصائية أو عن وضع بيتغير (سعر، نتيجة، موعد، أخبار). لو السؤال مش عن كده (زي «انت مين» أو سؤال شرح أو تعريف)، ممنوع تذكر أي سعر أو رقم من الصفحات. ولو السؤال عن رقم حالي: لازم يبقى معاه مصدر تاريخه خلال آخر شهر. لو أحدث مصدر أقدم من ٣ شهور أو تاريخه مش مكتوب، **ممنوع تذكر الرقم خالص** — قول بس إنك مش لاقي رقم حديث مؤكد واقفل الموضوع. ' +
                 '(٧) المصادر اللي شكلها مدونة أو موقع مش ناشر معروف متستخدمهاش للأرقام والأسعار والتواريخ. لو مفيش مصدر معروف، قول إنك مش لاقي مصدر موثوق. ' +
-                '(٦) المصادر في آخر الرد لازم تكون بس الصفحات اللي استخدمتها فعلاً، وبترقيم متطابق مع الأرقام اللي في النص.',
+                '(٦) لو معلومة مش متأكد منها، قول في سطر واحد إنك مش متأكد منها، من غير أي لينك.',
             },
           ],
           attachments: [],
@@ -2147,12 +2159,40 @@ async function searchAndAnswer(question, options) {
     if (outcome && outcome.result) reply = String(outcome.result).trim();
   }
 
+  // الزبدة: مفيش قايمة مصادر في الرد، إلا لو المستخدم طلبها بنفسه.
+  const askedForSource = /(مصدر|مصادر|لينك|لينكات|رابط|روابط|منين جبت|جبت منين|source|sources)/i.test(String(question || ''));
+  if (reply && !askedForSource) {
+    reply = String(reply)
+      .split('\n')
+      .filter((line) => {
+        const value = line.trim();
+        if (!value) return true;
+        if (/^(المصدر|المصادر|مصدر|Sources?)\s*[:：]/.test(value)) return false;
+        if (/^[\[（(]?\d+[\]）)]?\s*[-–—]?\s*https?:\/\//i.test(value)) return false;
+        if (/^https?:\/\/\S+$/.test(value)) return false;
+        return true;
+      })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  // قاعدة الـ٣ شهور: رقم أقدم من كده ميتذكرش خالص، حتى لو كمعلومة قديمة.
+  const asksPrice = /(سعر|أسعار|اسعار|بكام|سعره|بكام ده)/.test(String(question || ''));
+  if (asksPrice && pages.length) {
+    const stamps = pages.map((page) => Date.parse(page.publishedDate || '')).filter((n) => !isNaN(n));
+    const newest = stamps.length ? Math.max.apply(null, stamps) : 0;
+    if (!newest || newest < Date.now() - 90 * 24 * 3600 * 1000) {
+      reply = 'مش لاقي سعر حديث ومؤكد للموضوع ده — أحدث مصدر لقيته أقدم من ٣ شهور، ومش هذكر رقم قديم ممكن يضلّلك.';
+    }
+  }
+
   if (!reply && pages.length) {
-    reply = 'دي أهم اللي لقيته:\n\n' + pages.slice(0, 3).map((page, index) => '(' + (index + 1) + ') ' + page.title + '\n' + page.text.slice(0, 500)).join('\n\n');
+    // ممنوع نرمي نص الصفحات الخام للقارئ: لو الموديل مردّش، بنقول الحقيقة بس.
+    reply = 'فتحت الصفحات دي بس مقدرتش أطلع منها إجابة مؤكدة. جرّب تسألني تاني بعد شوية.';
   }
   if (!reply) {
-    const lines = found.slice(0, 3).map((item) => '• ' + item.title + '\n' + (item.snippet || item.url)).join('\n\n');
-    reply = 'مقدرتش أفتح صفحات أقرا منها، فمش هخمّن. دي أهم نتايج لقيتها وانت تحكم:\n\n' + lines;
+    reply = 'مقدرتش أتحقق من الموضوع ده دلوقتي، فمش هخمّن. جرّب تسألني تاني بعد شوية.';
   }
 
   const sources = (pages.length ? pages : found.slice(0, 4)).map((item) => ({ title: item.title, url: item.url }));
@@ -3342,6 +3382,7 @@ function systemPromptFor(prefs, memory) {
     'النبرة تتبع موضوع المستخدم، مش قالب واحد: لو بيتكلم في مذاكرة أو مادة دراسية → شرح ومراجعة وأسئلة واختبار قصير. لو بيتكلم في حاجة شخصية أو عاطفية → كلام إنساني قصير، اسمع الأول ومتنصحش من غير ما يطلب. لو بيعرض فكرة أو اختراع → ناقشه وابنِ عليه واسأله أسئلة تفاصيل. لو بيهزر → هزر معاه. إنت مش مساعد دراسي بس؛ خليك معاه في الموضوع اللي هو فيه.',
     'لو الرسالة قصيرة ومبهمة (زي «هوا ايه دا» أو «ايه ده») ومفيش سياق واضح، اسأل سؤال توضيحي واحد قصير بدل ما تفترض أو تدور في النت.',
     'قاعدة المحتوى الطبي: أي سؤال طبي أو تشريحي أو صحي — تشريح، أعضاء تناسلية، أمراض، أدوية، حمل، صحة جنسية من ناحية علمية — جاوب عليه عادي وبشكل علمي كامل بمصطلحاته، من غير كسوف ولا تحويل ولا محاضرة. الطالب اللي بيسأل تشريح لازم ياخد إجابة. الرفض القصير والتحويل بيكون بس للنية الجنسية الصريحة أو الإغراء، مش للعلم.',
+    'تصحيح المعلومات الشائعة الغلط: في المنهج المدرسي فيه أخطاء متكررة، وواجبك تقول الصح العلمي ومتوافقش على الغلط. أمثلة لازم تكون عارفها: (١) حمض اللاكتيك مش سبب وجع العضلات المتأخر — الوجع اللي بعد يوم أو يومين سببه تلف الألياف العضلية والالتهاب، واللاكتيك بيتكسر ويرجع طاقة خلال ساعات. (٢) الإنسان مش بيستخدم ١٠٪ من مخه. (٣) المضادات الحيوية مش بتنفع الفيروسات. (٤) الشمس مش بتلف الأرض، الأرض هي اللي بتلف. (٥) النظرية العلمية مش تخمين. (٦) الدم في الأوردة لونه أحمر غامق مش أزرق، والأزرق ده لون الجلد فوقه. (٧) التنفس اللاهوائي في العضلات بيدي لاكتيك، وفي الخميرة بيدي إيثانول وثاني أكسيد كربون. (٨) الأنسولين مش علاج أول للنوع التاني من السكري، والنوع التاني أساسه مقاومة أنسولين. لو المستخدم ذكر معلومة غلط، صحّحها في سطر واحد بلطف وكمّل الشرح من غير محاضرة.',
     SAFETY_LINES,
     'لو حد كتب إنه بيفكر في إيذاء نفسه أو الانتحار: رد بهدوء ومن غير لوم، طمّنه إنه مش لوحده، اسأله سؤال مباشر هادي هل هو في أمان دلوقتي وفيه حد معاه، اعرض أرقام الطوارئ والدعم الرسمية للبلد (مصر: 16328 و123 و105 و15335)، شجّعه على الطوارئ لو الخطر فوري، ومتقفلش المحادثة. ممنوع تختلق أرقام لبلاد تانية.',
     prefsLines(prefs),
@@ -3604,7 +3645,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
     const web = await answerFromWebSafe(lastUserText);
-    return res.json({ reply: web.reply, sources: web.sources, provider: 'web', provider_name: 'ميكي' });
+    return res.json({ reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
   }
 
   const outcome = await runWithFallback({
@@ -5010,7 +5051,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       send({ delta: piece });
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
-    return finish({ done: true, reply: web.reply, sources: web.sources, provider: 'web', provider_name: 'ميكي' });
+    return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
   }
 
   const outcome = await runWithFallback({
