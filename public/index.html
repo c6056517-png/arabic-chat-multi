@@ -1121,6 +1121,7 @@
     var typing = el('span', 'typing');
     typing.innerHTML = '<i></i><i></i><i></i>';
     bubble.appendChild(typing);
+    bubble.appendChild(el('span', 'typing-label', ''));
     row.appendChild(bubble);
     log.appendChild(row);
     scrollDown();
@@ -1787,62 +1788,95 @@
     var lastError = null;
     // الاستضافة المجانية بتنام، وأول طلب بعد النوم بيرجع فشل: بنستنى ونعيد لحد ما تصحى.
     var waits = [1500, 3000, 5000, 7000, 9000, 11000, 13000, 15000];
-    for (var attempt = 0; attempt <= waits.length; attempt++) {
-      try {
-        res = await fetch('/api/chat/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < waits.length) {
+    var body = JSON.stringify(payload);
+
+    async function openStream() {
+      var response = null;
+      for (var attempt = 0; attempt <= waits.length; attempt++) {
+        try {
+          response = await fetch('/api/chat/stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: body
+          });
+          if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < waits.length) {
+            if (onReset) onReset();
+            if (attempt === 1 && onWake) onWake();
+            await new Promise(function (r) { setTimeout(r, waits[attempt]); });
+            response = null;
+            continue;
+          }
+          break;
+        } catch (error) {
+          lastError = error;
           if (onReset) onReset();
           if (attempt === 1 && onWake) onWake();
+          if (attempt === waits.length) break;
           await new Promise(function (r) { setTimeout(r, waits[attempt]); });
-          res = null;
+        }
+      }
+      return response;
+    }
+
+    // إعادة محاولة صامتة: لو السيرفر فشل قبل ما يبدأ يكتب حرف، بنعيد لوحدنا من غير ما نزعج المستخدم.
+    for (var tries = 0; tries <= 2; tries++) {
+      res = await openStream();
+      if (!res) {
+        if (tries < 2) { await new Promise(function (r) { setTimeout(r, 1500); }); continue; }
+        throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'تعذّر إكمال الطلب، جرّب تاني');
+      }
+      if (!res.ok || !res.body) {
+        if (tries < 2 && res.status >= 500) { await new Promise(function (r) { setTimeout(r, 1500); }); continue; }
+        throw new Error('مقدرتش أفتح اتصال الرد.');
+      }
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = '';
+      var result = null;
+      var started = false;
+      try {
+        while (true) {
+          var chunk = await reader.read();
+          if (chunk.done) break;
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var cut;
+          while ((cut = buffer.indexOf('\n\n')) >= 0) {
+            var block = buffer.slice(0, cut);
+            buffer = buffer.slice(cut + 2);
+            var line = null;
+            block.split('\n').forEach(function (row) { if (!line && row.indexOf('data:') === 0) line = row; });
+            if (!line) continue;
+            var event = null;
+            try { event = JSON.parse(line.slice(5).trim()); } catch (error) { continue; }
+            if (event.delta) { started = true; onDelta(event.delta); }
+            if (event.error) {
+              try { reader.cancel(); } catch (cancelError) { /* خلاص */ }
+              var serverError = new Error(event.error);
+              serverError.beforeText = !started;
+              throw serverError;
+            }
+            if (event.done) {
+              result = event;
+              started = true;
+              if (event.name && settings.name !== event.name) { settings.name = event.name; saveSettings(); }
+              if (event.userName && settings.userName !== event.userName) { settings.userName = event.userName; saveSettings(); }
+            }
+          }
+        }
+        return result;
+      } catch (error) {
+        var canRetry = tries < 2 && (!started || error.beforeText);
+        if (canRetry) {
+          if (onReset) onReset();
+          await new Promise(function (r) { setTimeout(r, 1500); });
           continue;
         }
-        break;
-      } catch (error) {
-        lastError = error;
-        if (onReset) onReset();
-        if (attempt === 1 && onWake) onWake();
-        if (attempt === waits.length) break;
-        await new Promise(function (r) { setTimeout(r, waits[attempt]); });
+        throw error;
       }
     }
-    if (!res) throw new Error(navigator.onLine === false ? 'لا يوجد اتصال بالإنترنت، حاول مرة أخرى' : 'تعذّر إكمال الطلب، جرّب تاني');
-    if (!res.ok || !res.body) throw new Error('مقدرتش أفتح اتصال الرد.');
-    var reader = res.body.getReader();
-    var decoder = new TextDecoder();
-    var buffer = '';
-    var result = null;
-    while (true) {
-      var chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      var cut;
-      while ((cut = buffer.indexOf('\n\n')) >= 0) {
-        var block = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + 2);
-        var line = null;
-        block.split('\n').forEach(function (row) { if (!line && row.indexOf('data:') === 0) line = row; });
-        if (!line) continue;
-        var event = null;
-        try { event = JSON.parse(line.slice(5).trim()); } catch (error) { continue; }
-        if (event.delta) onDelta(event.delta);
-        if (event.error) {
-          try { reader.cancel(); } catch (cancelError) { /* خلاص */ }
-          throw new Error(event.error);
-        }
-        if (event.done) {
-          result = event;
-          if (event.name && settings.name !== event.name) { settings.name = event.name; saveSettings(); }
-          if (event.userName && settings.userName !== event.userName) { settings.userName = event.userName; saveSettings(); }
-        }
-      }
-    }
-    return result;
+    return null;
   }
+
 
   async function deliver(item) {
     if (!currentConversationId) await ensureConversation();
@@ -1865,6 +1899,23 @@
 
     var typingRow = addTyping();
     var node = null;
+
+    // نص تقدم من غير ادعاءات: بيقول الحقيقة — لسه شغال، وواخد وقت — بدل ما يبان واقف.
+    var waitLabel = typingRow && typingRow.querySelector ? typingRow.querySelector('.typing-label') : null;
+    var waitStart = Date.now();
+    var waitStages = [
+      { at: 0, text: 'بفكر…' },
+      { at: 5000, text: 'بجهز الرد…' },
+      { at: 14000, text: 'معلش، لسه شغال…' },
+      { at: 28000, text: 'واخد وقت شوية، لسه بكمّل — مش هسيبك من غير رد.' }
+    ];
+    var waitTimer = setInterval(function () {
+      if (!waitLabel || !typingRow || !typingRow.isConnected) { clearInterval(waitTimer); return; }
+      var elapsed = Date.now() - waitStart;
+      var shown = waitStages[0].text;
+      for (var wi = 0; wi < waitStages.length; wi++) { if (elapsed >= waitStages[wi].at) shown = waitStages[wi].text; }
+      if (waitLabel.textContent !== shown) waitLabel.textContent = shown;
+    }, 1000);
 
     try {
       var data = await streamChat(payload, function (piece) {
