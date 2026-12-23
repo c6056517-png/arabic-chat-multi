@@ -3598,10 +3598,23 @@ function quickReplyFor(text) {
 }
 
 // سؤال عن تاريخ النهاردة؟
-function isTodayQuestion(text) {
+// مهم: «النهاردة» لوحدها مش دليل إن السؤال عن التاريخ. «سعر الدولار النهاردة كام؟»
+// سؤال عن سعر، ولازم ميتجاوبش بتاريخ. بنقبل التاريخ بس لو الرسالة كلها عن التاريخ.
+function isDateOnlyQuestion(text) {
   const value = reminders.normalize(String(text || '')).trim();
-  if (value.length > 80) return false;
-  return /(تاريخ\s*(النهاردة|النهارده|اليوم)|النهاردة\s*(كام|تاريخه|التاريخ|ايه)|اليوم\s*(كام|تاريخه)|ايه\s*تاريخ|what('s| is) (the )?date)/i.test(value);
+  if (!value || value.length > 80) return false;
+  if (!/(تاريخ|النهارده|اليوم|date|today)/.test(value)) return false;
+  const rest = value
+    .replace(/(تاريخ|النهارده|اليوم|كام|تاريخه|التاريخ|الشهر|السنه|السنة|ايه|دلوقتي|بكام)/g, ' ')
+    .replace(/what|which|is|the|s|today|date|day|month|year/g, ' ')
+    .replace(/[؟?.,،!:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return rest === '';
+}
+
+function isTodayQuestion(text) {
+  return isDateOnlyQuestion(text);
 }
 
 // تاريخ النهاردة بتوقيت القاهرة، من ساعة السيرفر.
@@ -4237,9 +4250,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
   // سؤال مبهم قصير: سؤال توضيحي واحد بدل بحث طويل.
   if (!attachments.length && isVagueShort(lastUserText)) {
+    const priorUserMsgs = (Array.isArray(req.body && req.body.messages) ? req.body.messages : [])
+      .filter((m) => m && m.role === 'user').length;
     return finish({
       done: true,
-      reply: 'مش فاهم تقصد إيه بالظبط. قصدك الرسالة اللي قبل دي، ولا حاجة تانية خالص؟',
+      reply: priorUserMsgs > 1
+        ? 'مش فاهم تقصد إيه بالظبط. قصدك الرسالة اللي قبل دي، ولا حاجة تانية خالص؟'
+        : 'مش فاهم تقصد إيه. اكتب سؤالك بالتفصيل وأنا أساعدك.',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
@@ -4713,7 +4730,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // سؤال عن تاريخ النهاردة: بنجاوب من ساعة السيرفر نفسها، مش من دماغ الموديل.
-  if (/(تاريخ\s*(النهاردة|النهارده|اليوم)|النهاردة\s*(كام|تاريخه ايه|التاريخ)|اليوم\s*كام\s*(تاريخه|في الشهر)|ايه\s*تاريخ\s*(النهاردة|اليوم)|what('s| is) (the )?date)/i.test(String(lastUserText || '')) && String(lastUserText || '').length < 80) {
+  if (isDateOnlyQuestion(lastUserText)) {
     return finish({ done: true, reply: todayReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
