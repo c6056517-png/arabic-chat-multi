@@ -2745,9 +2745,8 @@ function wantsWebSearch(text) {
   const bare = t.replace(/[؟?!.،\s]/g, '');
   if (bare.length <= 12 && /^(ازيك|إزيك|هاي|هلا|أهلا|اهلا|السلام|سلام|صباح|مساء|شكرا|شكرًا|تمام|ماشي|يلا|صباحو|اخبارك|أخبارك|عامل|عاملة|hello|hi|hey)/i.test(bare)) return false;
   // سؤال مبهم من كلمة أو كلمتين («هوا ايه دا»): مش بحث، نسأل توضيح.
-  const vagueWords = /^(هوا|هو|هي|هما|ايه|إيه|يعني|دا|ده|دي|كده|كدا|ليه|إزاي|ازاي|ازاى|امتى|إمتى|فين|مين|عشان|طب|طيب|بس|و|التانية|التاني|التانيه|التانى|كمان|وكمان|بعدين|وبعدين|تاني|تانية|وماله|طب والتانية)$/;
-  const parts = t.replace(/[؟?!.،]/g, ' ').split(/\s+/).filter(Boolean).map((word) => word.replace(/^[وف]/, ''));
-  if (parts.length && parts.length <= 3 && parts.every((word) => vagueWords.test(word))) return false;
+  const parts = t.replace(/[؟?!.،]/g, ' ').split(/\s+/).filter(Boolean);
+  if (parts.length && parts.length <= 3 && parts.every((word) => isVagueToken(word))) return false;
   // طلب بحث صريح
   if (/(ابحث|دور لي|دور على|دورلي|دور في الويب|دور في النت|دور في الجوجل|ابحث في الويب|شوف في النت|شوف على النت|هات من النت|من الويب|اعمل بحث|هات لي لينك|هات لينك|لينكات عن|search the web|google it|look it up)/i.test(t)) return true;
   // سؤال واقعي بيتغير كل يوم: سعر، خبر، نتيجة، موعد، متاح ولا لأ
@@ -3544,6 +3543,27 @@ function isSalutation(text) {
   return false;
 }
 
+// كلمات المبهم الموحّدة. المقارنة بتتم بعد تطبيع الكلمة (همزات + تاء مربوطة + ى/ي)
+// عشان «إيه» و«ايه» و«إزاي» و«ازاي» و«إمتى» و«امتى» يبقوا نفس الحاجة.
+const VAGUE_WORDS = new Set([
+  'هوا', 'هو', 'هي', 'هما', 'ايه', 'اي', 'يعني', 'دا', 'ده', 'دي', 'كده', 'كدا',
+  'ليه', 'ازاي', 'ازاى', 'امتي', 'امتى', 'فين', 'مين', 'بتقول', 'عشان', 'علشان',
+  'طب', 'طيب', 'بس', 'و', 'التانية', 'التاني', 'التانيه', 'التانى', 'كمان', 'وكمان',
+  'بعدين', 'تاني', 'تانية', 'وماله', 'الرسالة', 'قبل', 'دي',
+]);
+function normalizeVagueWord(word) {
+  return String(word || '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u064B-\u0652]/g, '')
+    .replace(/^[وف]/, '')
+    .trim();
+}
+function isVagueToken(word) {
+  return VAGUE_WORDS.has(normalizeVagueWord(word));
+}
+
 function isVagueShort(text) {
   const raw = String(text || '').trim();
   if (!raw) return false;
@@ -3551,9 +3571,8 @@ function isVagueShort(text) {
   const tokens = t.split(' ').filter(Boolean);
   if (!tokens.length || tokens.length > 5) return false;
   if (TASK_HINT.test(t)) return false;
-  const VAGUE = ['هوا', 'هو', 'هي', 'هما', 'ايه', 'اي', 'دا', 'ده', 'دي', 'كده', 'كدا', 'ليه', 'ازاي', 'ازاى', 'مين', 'امتي', 'امتى', 'فين', 'بتقول', 'يعني', 'طب', 'طيب', 'بس', 'و', 'كمان', 'وكمان', 'التانية', 'التاني', 'التانيه', 'التانى', 'تاني', 'تانية', 'عشان', 'علشان', 'بعدين', 'وماله'];
   // لازم كل الكلمات تكون أدوات أو ضمائر — مش أول كلمة وبس. «إيه عاصمة المغرب؟» سؤال حقيقي مش مبهم.
-  return tokens.every((word) => VAGUE.indexOf(String(word).replace(/^[وف]/, '')) >= 0);
+  return tokens.every((word) => isVagueToken(word));
 }
 
 function salutationReply(text, savedName) {
@@ -4142,6 +4161,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let historySaved = false;
   // بيتظبط بعد فحص الحصة. الرد الفعلي بس هو اللي بيعدّ على المستخدم.
   let countUsageOnce = () => {};
+  // سؤال الاسم: مرة واحدة في العمر لكل مستخدم، بيتسجل في قاعدة البيانات.
+  let askNameNow = false;
   const saveHistory = (reply) => {
     if (historySaved || !reply) return Promise.resolve();
     historySaved = true;
@@ -4189,6 +4210,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       const msgs = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
       const lastUser = msgs.length ? String((msgs[msgs.length - 1] || {}).content || '') : '';
       event.reply = stripTrailingNameAsk(event.reply, lastUser);
+      if (askNameNow) {
+        askNameNow = false;
+        // السؤال في أول الرد مش في آخره: آخره مكان الإجابة، وأول الرد هو أول تعارف.
+        const withAsk = String(event.reply || '').trim();
+        event = Object.assign({}, event, {
+          reply: (withAsk ? 'أنادي عليك إيه؟\n\n' + withAsk : 'أنادي عليك إيه؟'),
+        });
+        try { withStoreTimeout(store.markNameAsked(store.ownerOf(req)), 3000, 'markNameAsked'); } catch (_) {}
+      }
     }
     send(event);
     if (!closed) res.end();
@@ -4351,6 +4381,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ done: true, reply: limitMessage('messages', quota.limit), provider: 'ميكي', provider_name: 'ميكي' });
   }
   // بنعدّ الرسالة بس لما يطلع رد فعلي — مش على المحاولة الفاشلة أو المهلة.
+  try {
+    const ownerKey = store.ownerOf(req);
+    const settings = (req.body && req.body.settings) || {};
+    const memNow = await withStoreTimeout(store.getMemory(ownerKey), 3000, 'getMemory(askName)');
+    const hasName = safeName(settings.userName) || safeName(memNow && memNow.name);
+    if (!hasName) {
+      const askedBefore = await withStoreTimeout(store.nameAsked(ownerKey), 3000, 'nameAsked');
+      askNameNow = !askedBefore;
+    }
+  } catch (_) {}
   let countedOnce = false;
   countUsageOnce = () => {
     if (countedOnce) return;
