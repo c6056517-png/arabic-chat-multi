@@ -483,6 +483,74 @@ function parseJsonObject(raw) {
 }
 
 // كارت الملخص المصور: HTML بخط عربي مدمج، وبعدين يتصوّر PNG.
+// ---------- جدول الامتحانات من صورة ----------
+const EXAMS_WORDS = /(جدول\s*(ال)?امتحان|مواعيد\s*(ال)?امتحانات|امتحاناتي|امتحاناتى)/;
+
+function examsIntent(text) {
+  const t = reminders.normalize(text);
+  if (!t || !EXAMS_WORDS.test(t)) return null;
+  return { text: String(text || '') };
+}
+
+function parseExamRows(raw) {
+  const list = parseJsonArray(raw);
+  if (!list) return null;
+  const rows = list
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const subject = String(item.subject || item.name || '').trim();
+      if (!subject) return null;
+      return {
+        subject: subject,
+        date: String(item.date || '').trim(),
+        time: String(item.time || '').trim(),
+        place: String(item.place || '').trim(),
+      };
+    })
+    .filter(Boolean);
+  return rows.length ? rows : null;
+}
+
+function examTableItems(rows) {
+  return rows.map((row) => {
+    const when = [row.date, row.time].filter(Boolean).join(' — ');
+    return { day: when, task: row.subject + (row.place ? ' — ' + row.place : ''), done: false };
+  });
+}
+
+function daysUntil(dateText) {
+  const match = String(dateText || '').match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const target = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.round((target - today) / 86400000);
+}
+
+async function buildExams(attachments) {
+  const today = new Date().toISOString().slice(0, 10);
+  const system =
+    'انت بتقرا صورة جدول امتحانات وترجّعها بيانات منظمة. رد بمصفوفة JSON بس، كل عنصر: ' +
+    '{"subject":"اسم المادة","date":"YYYY-MM-DD","time":"الوقت زي ما هو مكتوب","place":"المكان لو موجود وإلا سلسلة فاضية"}. ' +
+    'لو السنة مش مكتوبة افترض السنة الحالية، ولو التاريخ عدّى افترض السنة اللي جاية. من غير أي كلام تاني.';
+  const user = 'استخرج جدول الامتحانات من الصورة. النهاردة ' + today + '.';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, { messages: [{ role: 'user', content: user }], attachments: attachments || [], system: system }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const rows = parseExamRows(outcome && outcome.result);
+    if (rows) return rows;
+    await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+  }
+  return null;
+}
+
 function summaryCardHtml(data) {
   const escape = (value) =>
     String(value == null ? '' : value)
@@ -2876,6 +2944,41 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'ميكي',
       progress: quizTable,
     });
+  }
+
+  // جدول الامتحانات من صورة: بيقرا الصورة ويطلع جدول مرتّب محفوظ.
+  const examsReq = examsIntent(lastUserText) && !detectFileIntent(lastUserText) ? examsIntent(lastUserText) : null;
+  if (examsReq) {
+    const hasImage = (attachments || []).some((file) => /^image\//i.test(String(file.mimeType || '')));
+    if (!hasImage) {
+      return finish({
+        done: true,
+        reply: 'ابعت صورة جدول الامتحانات (سكرين شوت أو صورة ورق) وأنا أطلعه لك جدول مرتّب بالتواريخ والأوقات.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'بقرا جدول الامتحانات…' });
+    const rows = await buildExams(attachments);
+    if (!rows) {
+      return finish({ error: 'مقدرتش أقرا الجدول من الصورة دي، جرّب صورة أوضح أو قريبة أكتر.' });
+    }
+    const table = {
+      id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: 'checklist',
+      title: 'جدول الامتحانات (' + rows.length + ')',
+      items: examTableItems(rows),
+    };
+    await store.saveProgress(store.ownerOf(req), table).catch(() => {});
+    const lines = rows.slice(0, 8).map((row) => '• ' + row.subject + (row.date ? ' — ' + row.date : '') + (row.time ? ' — ' + row.time : ''));
+    const upcoming = rows
+      .map((row) => ({ row: row, days: daysUntil(row.date) }))
+      .filter((item) => item.days != null && item.days >= 0)
+      .sort((a, b) => a.days - b.days)[0];
+    let reply = 'دي ' + rows.length + ' امتحان:\n' + lines.join('\n');
+    if (upcoming) reply = 'أقرب امتحان: ' + upcoming.row.subject + ' — فاضل ' + upcoming.days + ' يوم.\n' + reply;
+    return finish({ done: true, reply: reply, provider: 'ميكي', provider_name: 'ميكي', progress: table });
   }
 
   // بطاقات مراجعة: مصطلح قدامه وتعريف وراه، ومحفوظة زي الكويز.
