@@ -1062,7 +1062,7 @@ async function searchAndAnswer(question, options) {
   if (!found.length) {
     return { reply: 'دورت على النت وم لقيتش نتايج واضحة للسؤال ده. جرّب تصيغه بشكل تاني.', sources: [], opened: [] };
   }
-  const targets = found.slice(0, opts.open || 3);
+  const targets = found.slice(0, Math.max(opts.open || 3, 6));
   const pages = [];
   const opened = [];
   let browserBudget = 1;
@@ -1079,6 +1079,7 @@ async function searchAndAnswer(question, options) {
       error: enough ? '' : ((page && page.error) || 'محتوى قليل'),
     });
     if (enough) pages.push({ url: item.url, title: page.title || item.title, text: String(page.text).slice(0, 2600), via: page.via });
+    if (pages.length >= (opts.maxPages || 3)) break;
   }
 
   let reply = '';
@@ -1121,7 +1122,7 @@ async function searchAndAnswer(question, options) {
   }
   if (!reply) {
     const lines = found.slice(0, 3).map((item) => '• ' + item.title + '\n' + (item.snippet || item.url)).join('\n\n');
-    reply = 'الصفحات نفسها مش بتفتح دلوقتي، دي أهم نتايج لقيتها:\n\n' + lines;
+    reply = 'مقدرتش أفتح صفحات أقرا منها، فمش هخمّن. دي أهم نتايج لقيتها وانت تحكم:\n\n' + lines;
   }
 
   const sources = (pages.length ? pages : found.slice(0, 4)).map((item) => ({ title: item.title, url: item.url }));
@@ -1460,6 +1461,10 @@ function wantsWebSearch(text) {
   if (/(ابحث|دور لي|دور على|دورلي|دور في الويب|دور في النت|دور في الجوجل|ابحث في الويب|شوف في النت|شوف على النت|هات من النت|من الويب|اعمل بحث|هات لي لينك|هات لينك|لينكات عن|search the web|google it|look it up)/i.test(t)) return true;
   // سؤال واقعي بيتغير كل يوم: سعر، خبر، نتيجة، موعد، متاح ولا لأ
   if (/(سعر|أسعار|اسعار|بكام|كام سعر|أخبار|اخبار|آخر أخبار|نتيجة|نتايج|نتائج|مواعيد|متاح|متوفر|مين الفائز|امتى|إمتى|أحدث|احدث|جديد في|لسه موجود|بيتباع)/i.test(t)) return true;
+  // اسم حاجة لوحده («زيت الخروج»، «آيفون ١٧»): بنعتبره طلب بحث، إلا لو كلام شخصي أو تحية.
+  const words = t.replace(/[؟?!.،]/g, ' ').split(/\s+/).filter(Boolean);
+  const personal = /(أنا|انا|بحب|مش بحب|عندي|عايز|عاوز|محتاج|اسمي|فاكر|تعرف|شكرا|شكرًا|تمام|ماشي|أهلا|اهلا|صباح|مساء|ازيك|إزيك|عامل|عاملة|يلا|خلاص|مفيش|ليه|ازاي|إزاي)/;
+  if (words.length >= 1 && words.length <= 3 && t.length <= 32 && !personal.test(t)) return true;
   return false;
 }
 
@@ -1561,12 +1566,50 @@ async function englishQuery(text) {
   }
 }
 
-async function searchWeb(query, limit = 5) {
-  // بنسأل أكتر من فهرس وأكتر من لغة في نفس الوقت، وبعدين بندمج وننضّف.
-  const english = await englishQuery(query);
+// بنصلّح الاستعلام قبل البحث: غلطات إملائية + كلمة توضيحية، عشان الفهرس يفهم المطلوب.
+async function normalizeSearchQuery(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  try {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [
+            {
+              role: 'user',
+              content:
+                'صحّح أي غلط إملائي في الكلام ده، ولو هو اسم حاجة أو منتج أو موضوع، زوّد كلمة توضيحية واحدة بس (زي «فوائد» أو «سعر» أو «معلومات عن»). ' +
+                'رد باستعلام بحث عربي قصير من ٢ لـ٦ كلمات وبس، من غير أي شرح:\n' + raw.slice(0, 200),
+            },
+          ],
+          attachments: [],
+          system: 'انت بتجهز استعلام بحث قصير بالعربي. رد بالاستعلام بس.',
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    });
+    return String(outcome.result || '')
+      .trim()
+      .split('\n')[0]
+      .replace(/^["'«»]+|["'«»]+$/g, '')
+      .slice(0, 120);
+  } catch (error) {
+    return '';
+  }
+}
+
+async function searchWeb(query, limit = 6) {
+  // بنصلّح الاستعلام الأول، وبنسأل أكتر من فهرس وأكتر من لغة في نفس الوقت.
+  const improved = await normalizeSearchQuery(query);
+  const searchQuery = improved && improved.length >= 3 ? improved : String(query);
+  const english = await englishQuery(searchQuery);
   const queries = [
+    searchIndex(searchQuery, 'web', limit),
+    searchIndex(searchQuery, 'sites', limit),
     searchIndex(query, 'web', limit),
-    searchIndex(query, 'sites', limit),
     english ? searchIndex(english, 'web', limit) : Promise.resolve([]),
   ];
   const batches = await Promise.all(queries);
@@ -1579,11 +1622,13 @@ async function searchWeb(query, limit = 5) {
     merged.push(item);
   });
   // المصدر لازم عنوانه (أو مقتطفه) فيه كلمة أساسية من السؤال، وإلا مش تبع الموضوع.
-  const keywords = String(query)
+  const keywords = String(searchQuery)
     .replace(/[؟?.,،!:]/g, ' ')
     .split(/\s+/)
     .filter((word) => word.length >= 4 && !/^(ابحث|دور|لي|عن|على|في|من|أفضل|افضل|هات|اعمل|عايز|محتاج)$/.test(word));
   const onTopic = (item) => {
+    // لو الاستعلام قصير (اسم حاجة) الفلتر بيكون قاسي جدًا، فبنسيبه يعدّي.
+    if (keywords.length < 2) return true;
     if (!keywords.length) return true;
     const text = (item.title || '') + ' ' + (item.snippet || '');
     return keywords.some((word) => text.indexOf(word) > -1);
@@ -1618,7 +1663,7 @@ async function searchWeb(query, limit = 5) {
     perDomain[domain] = (perDomain[domain] || 0) + 1;
     if (perDomain[domain] > 2) continue;
     picked.push(item);
-    if (picked.length >= 6) break;
+    if (picked.length >= 8) break;
   }
   return picked;
 }
@@ -2452,11 +2497,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   };
   let historySaved = false;
   const saveHistory = (reply) => {
-    if (historySaved || !reply) return;
+    if (historySaved || !reply) return Promise.resolve();
     historySaved = true;
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
-    store
+    return store
       .addMessage(owner, 'user', lastUserText, convId || null)
       .then(() => store.addMessage(owner, 'assistant', String(reply), convId || null))
       .then(async () => {
@@ -2469,7 +2514,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       })
       .catch((error) => console.warn('مقدرتش أحفظ الرسايل:', error.message));
   };
-  const finish = (event) => {
+  const finish = async (event) => {
     // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
     try {
       if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
@@ -2479,7 +2524,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         });
       }
     } catch (_) {}
-    try { if (event && event.reply && !event.error) saveHistory(event.reply); } catch (_) {}
+    try {
+      if (event && event.reply && !event.error) await saveHistory(event.reply);
+    } catch (_) {}
     send(event);
     if (!closed) res.end();
   };
