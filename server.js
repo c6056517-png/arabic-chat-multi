@@ -1455,7 +1455,27 @@ function splitReaction(text) {
 // ---------- البحث في الويب ----------
 // فهرس FreeSerp مجاني من غير مفتاح، وبعدين جيميناي بيقرا أهم لينكين ويجاوب منهم.
 function wantsWebSearch(text) {
-  return /(ابحث|دور لي|دور على|دورلي|اعمل بحث|هات لي لينك|هات لينك|لينكات عن|search the web|google it)/i.test(String(text || ''));
+  const t = String(text || '');
+  // طلب بحث صريح
+  if (/(ابحث|دور لي|دور على|دورلي|دور في الويب|دور في النت|دور في الجوجل|ابحث في الويب|شوف في النت|شوف على النت|هات من النت|من الويب|اعمل بحث|هات لي لينك|هات لينك|لينكات عن|search the web|google it|look it up)/i.test(t)) return true;
+  // سؤال واقعي بيتغير كل يوم: سعر، خبر، نتيجة، موعد، متاح ولا لأ
+  if (/(سعر|أسعار|اسعار|بكام|كام سعر|أخبار|اخبار|آخر أخبار|نتيجة|نتايج|نتائج|مواعيد|متاح|متوفر|مين الفائز|امتى|إمتى|أحدث|احدث|جديد في|لسه موجود|بيتباع)/i.test(t)) return true;
+  return false;
+}
+
+// البحث ممنوع يعلّق الشات: لو عدّى ٤٥ ثانية بنرد بسرعة.
+async function answerFromWebSafe(question) {
+  const fallback = new Promise((resolve) =>
+    setTimeout(
+      () => resolve({ reply: 'دورت على النت وطولت، فوقفت. جرّب تسألني تاني أو حدد الموضوع أكتر وأنا أدور تاني.', sources: [] }),
+      45000
+    )
+  );
+  const attempt = answerFromWeb(question).catch(() => ({
+    reply: 'تعذّر البحث في النت دلوقتي، جرّب تاني بعد شوية.',
+    sources: [],
+  }));
+  return Promise.race([attempt, fallback]);
 }
 
 async function searchIndex(query, index, limit) {
@@ -2336,7 +2356,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
-    const web = await answerFromWeb(lastUserText);
+    const web = await answerFromWebSafe(lastUserText);
     return res.json({ reply: web.reply, sources: web.sources, provider: 'web', provider_name: 'ميكي' });
   }
 
@@ -3109,7 +3129,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
     send({ status: 'بدور وبفتح الصفحات وبقراها…' });
-    const web = await answerFromWeb(lastUserText);
+    const web = await answerFromWebSafe(lastUserText);
     const pieces2 = String(web.reply).match(/\S+\s*/g) || [String(web.reply)];
     for (const piece of pieces2) {
       if (closed) break;
