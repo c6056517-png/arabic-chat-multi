@@ -144,6 +144,11 @@
   .typing i:nth-child(2) { animation-delay: .15s; }
   .typing i:nth-child(3) { animation-delay: .3s; }
   .typing-label { font-size: 12px; opacity: .6; margin-inline-start: 6px; }
+  .md-h { font-weight: 700; margin: 6px 0 2px; }
+  .md-list { margin: 4px 0; padding-inline-start: 20px; }
+  .md-list li { margin: 2px 0; }
+  .md-gap { height: 8px; }
+  .bubble code { background: rgba(255,255,255,.12); border-radius: 4px; padding: 0 4px; font-size: 90%; }
   .react { display: inline-block; margin-inline-start: 6px; font-size: 14px; }
   @keyframes b { 0%,80%,100% { opacity:.25; transform: translateY(0); } 40% { opacity:1; transform: translateY(-3px); } }
 
@@ -1516,6 +1521,30 @@
     throw lastError || new Error('network');
   }
 
+  // تسخين السيرفر: الاستضافة المجانية بتنام، وأول رسالة بتفشل لو السيرفر نايم. بنصحّيه قبل أي إرسال.
+  var warmPromise = null;
+  function warmUp() {
+    if (warmPromise) return warmPromise;
+    warmPromise = (function () {
+      var tries = 0;
+      function attempt() {
+        return fetch('/api/health', { cache: 'no-store' })
+          .then(function (res) {
+            if (res && res.ok) return true;
+            throw new Error('not ready');
+          })
+          .catch(function () {
+            tries += 1;
+            if (tries >= 20) return false;
+            return new Promise(function (r) { setTimeout(r, tries < 5 ? 2000 : 4000); }).then(attempt);
+          });
+      }
+      return attempt();
+    })();
+    return warmPromise;
+  }
+  warmUp();
+
   setTimeout(function () {
     if (statusEl.textContent === 'بيحمّل القدرات…' || !statusEl.textContent) renderConnection();
   }, 4000);
@@ -1768,10 +1797,48 @@
     scrollDown();
   }
 
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  // تنسيق بسيط للرد: نجوّم مزدوجة تبقى عريض، والشرطات تبقى قايمة، والعناوين تبقى سطر بارز.
+  function renderRich(value) {
+    var text = escapeHtml(value);
+    var lines = text.split('\n');
+    var out = [];
+    var listOpen = false;
+    function inline(part) {
+      return part
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var heading = line.match(/^\s*#{1,6}\s+(.*)$/);
+      var bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+      var numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+      if (bullet || numbered) {
+        if (!listOpen) { out.push('<ul class="md-list">'); listOpen = true; }
+        out.push('<li>' + inline(bullet ? bullet[1] : numbered[2]) + '</li>');
+        continue;
+      }
+      if (listOpen) { out.push('</ul>'); listOpen = false; }
+      if (heading) { out.push('<div class="md-h">' + inline(heading[1]) + '</div>'); continue; }
+      out.push(line ? '<div>' + inline(line) + '</div>' : '<div class="md-gap"></div>');
+    }
+    if (listOpen) out.push('</ul>');
+    return out.join('');
+  }
+
   function finishStreaming(node, provider) {
     if (node && node.row && node.row.isConnected && !node.row.querySelector('.msg-time')) {
       node.row.appendChild(el('div', 'msg-time', formatTime(Date.now())));
     }
+    if (node && node.bubble && node.text) node.bubble.innerHTML = renderRich(node.text);
     var meta = el('div', 'meta');
     if (provider) meta.appendChild(el('span', null, provider));
     var speak = el('button', null, '🔊 اسمع');
@@ -1863,6 +1930,11 @@
             }
           }
         }
+        if (!result && !started && tries < 2) {
+          if (onReset) onReset();
+          await new Promise(function (r) { setTimeout(r, 1500); });
+          continue;
+        }
         return result;
       } catch (error) {
         var canRetry = tries < 2 && (!started || error.beforeText);
@@ -1879,6 +1951,7 @@
 
 
   async function deliver(item) {
+    await warmUp();
     if (!currentConversationId) await ensureConversation();
     var payload = {
       conversationId: currentConversationId,
@@ -2368,11 +2441,11 @@
 
   async function startNewConversation(silent) {
     try {
-      var res = await fetch('/api/conversations', {
+      var res = await apiFetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: 'محادثة جديدة' })
-      });
+      }, 60000);
       var data = await res.json();
       if (data && data.conversation) {
         currentConversationId = data.conversation.id;
