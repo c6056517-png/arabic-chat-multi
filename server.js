@@ -4053,7 +4053,11 @@ const NAME_TAIL_STOP = ['وعندي', 'عندي', 'ومن', 'ومش', 'وبحب'
 function trimNameTail(value) {
   let parts = String(value || '').trim().split(/\s+/).filter(Boolean);
   while (parts.length > 1 && NAME_TAIL_STOP.indexOf(parts[parts.length - 1]) >= 0) parts = parts.slice(0, -1);
-  return parts.join(' ').slice(0, 30);
+  // «عمرو وانا في تالتة» = الاسم عمرو. أي «و + ضمير/فعل» بعد الاسم بيقطّع الاسم.
+  return parts.join(' ')
+    .replace(/\s+و(?:انا|أنا|احنا|إحنا|عندي|عندى|بذاكر|بدرس|بحب|مش|ساكن|بشتغل|في|من|مع).*$/, '')
+    .trim()
+    .slice(0, 30);
 }
 
 // اسم المستخدم من كلامه: «اسمي X»، «ناديني X»، «أنا X».
