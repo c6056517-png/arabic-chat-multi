@@ -3765,13 +3765,13 @@ function extractMemoryNote(text) {
 }
 
 // ---------- الرجوع لكلام قديم من أي محادثة ----------
-const HISTORY_RECALL = /(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|بنتكلم في ايه|كنا بنقول|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه)/;
+const HISTORY_RECALL = /(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|بنتكلم في ايه|كنا بنقول|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه|دور في محادثاتي|دور في كلامنا|ابحث في محادثاتي|ابحث في كلامنا|فتش في المحادثات|فتش في كلامنا|لاقيلي لما اتكلمنا|لاقيلي لما قلت|هاتلي كل اللي قلت)/;
 
 function historyRecallTerm(text) {
   const normalized = reminders.normalize(text);
   if (!normalized || !HISTORY_RECALL.test(normalized)) return { isRecall: false, term: '' };
   const term = String(text || '')
-    .replace(/(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|اتكلمنا|بنتكلم|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه)/g, ' ')
+    .replace(/(كنا بنتكلم|كنا اتكلمنا|اتكلمنا عن|اتكلمنا|بنتكلم|فاكر لما|افتكر لما|فتكر لما|هات اللي|هات كلامنا|امتى قلت|امتى اتكلمنا|قولت ايه عن|الكلام اللي قلت|كلامنا عن|اللي قلتوه|اللي اتكلمنا فيه|دور في محادثاتي|دور في كلامنا|ابحث في محادثاتي|ابحث في كلامنا|فتش في المحادثات|فتش في كلامنا|لاقيلي لما اتكلمنا|لاقيلي لما قلت|هاتلي كل اللي قلت|عن|في)/g, ' ')
     .replace(/[؟?!.،]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -5261,13 +5261,20 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     send({ status: 'بدور في كلامنا القديم…' });
     const found = await store.searchMessages(memoryOwner, recallReq.term, 12).catch(() => []);
     if (found && found.length) {
+      // اسم المحادثة جنب كل نتيجة، عشان يعرف الكلام ده جه منين.
+      const titles = {};
+      if (found.some((row) => row.conversationId)) {
+        const list = await store.listConversations(memoryOwner, 50).catch(() => []);
+        for (const conv of list || []) titles[conv.id] = conv.title || '';
+      }
       const lines = found
         .slice()
         .reverse()
         .map((row) => {
           const when = formatWhen(row.at);
           const who = row.role === 'user' ? 'أنت' : 'أنا';
-          return '• ' + (when ? when + ' — ' : '') + who + ': ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160);
+          const convTitle = row.conversationId && titles[row.conversationId] ? ' [' + titles[row.conversationId] + ']' : '';
+          return '• ' + (when ? when + ' — ' : '') + who + convTitle + ': ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160);
         });
       return finish({
         done: true,
