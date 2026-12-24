@@ -2335,8 +2335,9 @@ async function searchAndAnswer(question, options) {
     .replace(/[؟?.,،!:؛;]/g, ' ')
     .split(/\s+/)
     .filter((word) => word.length >= 4 && !/^(ابحث|دور|لي|عن|على|علي|في|من|أفضل|افضل|هات|اعمل|عايز|عاوز|محتاج|اللي|التي|هوا|ايه|إيه|يعني|النهاردة|النهارده|دلوقتي|حاليا|حالياً)$/.test(word));
-  const questionWordCount = String(question || '').trim().split(/\s+/).filter(Boolean).length;
-  if (pages.length && topicWords.length && questionWordCount <= 4) {
+  // الفلتر بيتطبق على كل سؤال مش على القصير بس: صفحات مش عن الموضوع معناها إجابة
+  // مبنية على مصدر غلط، وده أسوأ من «مش لاقي».
+  if (pages.length && topicWords.length) {
     const matched = pages.filter((page) => topicWords.some((word) => (String(page.title || '') + ' ' + String(page.text || '')).indexOf(word) > -1));
     if (!matched.length) {
       return {
