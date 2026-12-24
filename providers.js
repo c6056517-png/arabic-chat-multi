@@ -29,6 +29,20 @@ const PROVIDERS = [
     kind: 'openai-audio',
   },
   {
+    id: 'groq-chat',
+    name: 'Groq',
+    keyEnv: 'GROQ_API_KEY',
+    capabilities: ['chat'],
+    defaultModel: 'qwen/qwen3.8-27b',
+    // بدائل على نفس المفتاح لو الموديل الأول رفض أو رجع فاضي.
+    modelFallbacks: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    modelEnv: 'GROQ_CHAT_MODEL',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    baseUrlEnv: 'GROQ_CHAT_BASE_URL',
+    kind: 'openai-chat',
+    handles: [],
+  },
+  {
     id: 'openrouter',
     name: 'OpenRouter',
     keyEnv: 'OPENROUTER_API_KEY',
