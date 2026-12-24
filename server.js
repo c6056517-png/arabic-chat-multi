@@ -1602,6 +1602,49 @@ async function buildRevision(text, attachments) {
   return null;
 }
 
+// ---------- نفس الشرح ب٣ مستويات (بند ٦٥) ----------
+// «اشرحلي الفوتوسينثيسس ب٣ مستويات» → تلات نسخ: بسيط، متوسط، متقدم.
+const LEVELS_WORDS = /(٣\s*مستويات|3\s*مستويات|ثلاث\s*مستويات|تلات\s*مستويات|بمستويات\s*مختلفه|بمستويات\s*مختلفة|ب٣\s*مستوايات)/;
+
+function levelsIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 200) return null;
+  if (!LEVELS_WORDS.test(t)) return null;
+  // الموضوع: بنشيل كلمات الطلب ونسيب الباقي.
+  const topic = String(text || '')
+    .replace(/(اشرحلي|اشرح\s+لي|اشرح|فسرلي|فسر|وضحلي|وضح|ب٣\s*مستويات|ب3\s*مستويات|بثلاث\s*مستويات|بتلات\s*مستويات|بمستويات\s*مختلفة|بمستويات\s*مختلفه|على\s*٣\s*مستويات|على\s*3\s*مستويات|٣\s*مستويات|3\s*مستويات|ثلاث\s*مستويات|تلات\s*مستويات)/g, ' ')
+    .replace(/[؟?!.،]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { text: String(text || ''), topic: topic.slice(0, 120) };
+}
+
+async function buildThreeLevels(topic, attachments) {
+  const system =
+    'انت مدرس بيفسر لأي حد بأي مستوى. هات نفس الفكرة تلات مرات، كل مرة بعمق مختلف. ' +
+    'الشكل بالظبط:\n' +
+    '**ببساطة:** (٣-٤ سطور، من غير أي مصطلح صعب، زي ما هتفهمها لحد أول مرة يسمع عنها)\n' +
+    '**بالتفصيل:** (٦-٨ سطور، بالمصطلحات الأساسية وسبب كل خطوة)\n' +
+    '**للمتقدم:** (٦-٨ سطور، بالتفاصيل الدقيقة والاستثناءات وأي حد بيتلخبط فيه)\n' +
+    'قواعد: نفس الفكرة في التلاتة، ممنوع تكرر نفس الجملة، ممنوع تخترع معلومة، ولو الفكرة مش واضحة اسأل سؤال توضيحي واحد بدل ما تألف. ' +
+    'بالعامية المصرية.';
+  const user = topic ? ('الموضوع: ' + topic) : 'الموضوع في آخر رسالة من المستخدم.';
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: attachments || [],
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: [{ role: 'user', content: user }],
+        attachments: attachments && attachments.length ? attachments : [],
+        system: system,
+      }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  return outcome && outcome.result ? String(outcome.result).trim() : '';
+}
+
 // ---------- توقّع أسئلة الامتحان من الملف ----------
 const PREDICT_WORDS = /(اسئله متوقعه|أسئلة متوقعة|توقعات الامتحان|توقعات الامتحانات|توقع اسئله|توقع أسئلة|اسئله محتمله|أسئلة محتملة|الاسئله اللي ممكن تيجي|الأسئلة اللي ممكن تيجي|هات اسئله متوقعه|هات أسئلة متوقعة)/;
 
@@ -5725,6 +5768,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+  }
+
+  // نفس الشرح على ٣ مستويات: بنحاول الأول، ولو المزوّد مش راضي بنكمّل المسار العادي.
+  const levelsReq = levelsIntent(lastUserText);
+  if (levelsReq && levelsReq.topic && levelsReq.topic.length >= 3) {
+    send({ status: 'بجهز نفس الشرح على ٣ مستويات…' });
+    const three = await buildThreeLevels(levelsReq.topic, attachments);
+    if (three) {
+      return finish({ done: true, reply: three, provider: 'ميكي', provider_name: 'ميكي' });
+    }
   }
 
   try { console.log('[timing] stream before-model'); } catch (_) {}
