@@ -5734,8 +5734,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const failedAttempts = (outcome.error && outcome.error.extra && outcome.error.extra.attempts) || [];
     // بنسجل الأكواد الحقيقية في اللوج عشان نعرف سبب الفشل بالأرقام.
     console.warn('فشل الرد:', JSON.stringify(failedAttempts));
+    // لو السبب إن حد المزوّد اليومي خلص، بنقولها بصراحة بدل «جرّب تاني» اللي مش هتفرق.
+    const quotaOnly = failedAttempts.length > 0 && failedAttempts.every((item) => item && item.status === 429);
     return finish({
-      error: 'تعذّر إكمال الطلب، جرّب تاني',
+      error: quotaOnly
+        ? 'المزوّد وصل حده اليومي دلوقتي، فمش هقدر أجاوب قبل ما يتجدد. مش هخمّن رد مكانه.'
+        : 'تعذّر إكمال الطلب، جرّب تاني',
       attempts: failedAttempts,
     });
   }
