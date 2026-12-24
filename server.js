@@ -6076,6 +6076,22 @@ async function start() {
     try {
       if (store.enabled()) store.startKeepalive(45000);
     } catch (_) {}
+    // مفاتيح المزوّدين: البيئة الأول، وبعدها إعداد مخزّن في قاعدة البيانات.
+    // المفتاح بيفضل في السيرفر، مش بيتبعت لأي عميل ومش بيتكتب في اللوج.
+    (async () => {
+      if (!store.enabled()) return;
+      for (const provider of registry) {
+        if (provider.configured || !provider.keyEnv) continue;
+        try {
+          const stored = await store.getConfig(provider.keyEnv);
+          if (stored) {
+            provider.key = stored;
+            provider.configured = true;
+            console.log('[config] provider ' + provider.id + ' enabled from stored config');
+          }
+        } catch (_) {}
+      }
+    })();
     console.log('الصفحة شغالة على http://localhost:' + PORT);
     console.log('مزوّدين متاحين: ' + (ready.length ? ready.join(', ') : 'مفيش ولا واحد'));
     console.log('edge-tts: ' + (edgeTtsReady ? 'متاح' : 'مش متسطّب (اختياري)'));
