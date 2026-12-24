@@ -444,10 +444,13 @@ function detectFileIntent(text) {
 // جدول تقدم تفاعلي أو شرايط تقدم.
 const PROGRESS_WORDS = /(جدول|شريط|شرايط|بار|تقدم|متابعة|خطة|خطه|روتين)/;
 const CHECK_WORDS = /(جدول|جدول تقدم|مهام|مهمة|مهمه|دواير|دائرة|تشيك|checklist|مذاكرة)/;
-const BAR_WORDS = /(شريط|شرايط|بار|توزيع وقت|ساعات|دقايق|نسبة اتمام)/;
+// «بار» لازم تكون كلمة لوحدها، وإلا «أخبار» بتتحول لشريط تقدم.
+const BAR_WORDS = /(شريط|شرايط|(?:^|\s)بار(?:\s|$)|توزيع وقت|ساعات|دقايق|نسبة اتمام)/;
 
 function progressIntent(text) {
   const t = reminders.normalize(text);
+  // سؤال أخبار مش طلب شريط تقدم، حتى لو فيه حروف «بار».
+  if (/(اخبار|أخبار|news)/.test(t) && !/(شريط|شرايط|جدول|تقدم|مهام|تشيك)/.test(t)) return null;
   if (!PROGRESS_WORDS.test(t)) return null;
   const wantsBars = BAR_WORDS.test(t);
   const wantsTable = CHECK_WORDS.test(t);
@@ -3073,6 +3076,188 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- إجابات بمصدر من مصادر مجانية بتشتغل فعلًا ----------
+// فهرس freeserp بيرجع بيانات دومينات مش نتايج حقيقية، فمش بنعتمد عليه لوحده.
+const FX_CODES = [
+  { code: 'USD', words: ['دولار'] },
+  { code: 'EUR', words: ['يورو', 'اورو'] },
+  { code: 'GBP', words: ['استرليني', 'جنيه استرليني', 'سترليني'] },
+  { code: 'SAR', words: ['ريال سعودي', 'ريال'] },
+  { code: 'AED', words: ['درهم اماراتي', 'درهم'] },
+  { code: 'EGP', words: ['جنيه مصري'] },
+  { code: 'TRY', words: ['ليره تركيه', 'ليرة تركية'] },
+];
+
+function fxCodesIn(text) {
+  const t = reminders.normalize(String(text || ''));
+  const found = [];
+  FX_CODES.forEach((entry) => {
+    if (entry.words.some((word) => t.indexOf(reminders.normalize(word)) > -1)) found.push(entry.code);
+  });
+  return found.filter((code, index) => found.indexOf(code) === index);
+}
+
+// سعر عملة برقم حقيقي ومصدره. السعر ده سعر مرجعي عالمي، مش سعر البنك المصري.
+async function currencyAnswer(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(سعر|بكام|بكام|اسعار|أسعار|كام يساوي|كام بيساوي)/.test(t)) return null;
+  const codes = fxCodesIn(text);
+  if (!codes.length) return null;
+  const from = codes[0] === 'EGP' && codes[1] ? codes[1] : codes[0];
+  const to = codes[0] === 'EGP' ? 'EGP' : (codes[1] || 'EGP');
+  if (from === to) return null;
+  try {
+    const res = await fetch('https://open.er-api.com/v6/latest/' + from, { signal: AbortSignal.timeout(12000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rate = data && data.rates && data.rates[to];
+    if (!rate) return null;
+    const updated = String(data.time_last_update_utc || '').slice(0, 16);
+    const names = { USD: 'الدولار', EUR: 'اليورو', GBP: 'الجنيه الاسترليني', SAR: 'الريال السعودي', AED: 'الدرهم الإماراتي', EGP: 'الجنيه المصري', TRY: 'الليرة التركية' };
+    const value = Number(rate) >= 100 ? Number(rate).toFixed(1) : Number(rate).toFixed(3);
+    return {
+      reply: names[from] + ' النهاردة = ' + value + ' ' + names[to] + '.\n' +
+        'ده سعر مرجعي عالمي (سوق العملات)، مش سعر البنك المصري — البنوك بتفرق عنه شوية. آخر تحديث: ' + updated + ' UTC.\n' +
+        'المصدر: https://open.er-api.com/v6/latest/' + from,
+      source: 'https://open.er-api.com/v6/latest/' + from,
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+// «مين رئيس مصر»: من ويكي بيانات — رئيس الدولة الحالي بالاسم، بمصدر.
+const LEADER_COUNTRIES = [
+  { qid: 'Q79', words: ['مصر'] },
+  { qid: 'Q851', words: ['السعوديه', 'السعودية'] },
+  { qid: 'Q878', words: ['الامارات', 'الإمارات'] },
+  { qid: 'Q30', words: ['امريكا', 'أمريكا', 'الولايات المتحده', 'الولايات المتحدة'] },
+  { qid: 'Q142', words: ['فرنسا'] },
+  { qid: 'Q43', words: ['تركيا'] },
+  { qid: 'Q145', words: ['بريطانيا', 'المملكه المتحده', 'المملكة المتحدة'] },
+  { qid: 'Q183', words: ['المانيا', 'ألمانيا'] },
+  { qid: 'Q846', words: ['قطر'] },
+  { qid: 'Q817', words: ['الكويت'] },
+  { qid: 'Q810', words: ['الاردن', 'الأردن'] },
+  { qid: 'Q1028', words: ['المغرب'] },
+  { qid: 'Q262', words: ['الجزائر'] },
+  { qid: 'Q948', words: ['تونس'] },
+  { qid: 'Q1019', words: ['ليبيا'] },
+  { qid: 'Q796', words: ['العراق'] },
+  { qid: 'Q858', words: ['سوريا'] },
+  { qid: 'Q822', words: ['لبنان'] },
+  { qid: 'Q159', words: ['روسيا'] },
+  { qid: 'Q148', words: ['الصين'] },
+  { qid: 'Q668', words: ['الهند'] },
+  { qid: 'Q38', words: ['ايطاليا', 'إيطاليا'] },
+  { qid: 'Q29', words: ['اسبانيا', 'إسبانيا'] },
+  { qid: 'Q16', words: ['كندا'] },
+  { qid: 'Q17', words: ['اليابان'] },
+  { qid: 'Q794', words: ['ايران', 'إيران'] },
+];
+
+async function leaderAnswer(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(رئيس|ملك|امير|أمير|حاكم)/.test(t)) return null;
+  const country = LEADER_COUNTRIES.find((entry) => entry.words.some((word) => t.indexOf(reminders.normalize(word)) > -1));
+  if (!country) return null;
+  const isPm = /رئيس\s*(?:ال)?وزراء/.test(t);
+  const property = isPm ? 'P6' : 'P35';
+  try {
+    const claims = await (await fetch('https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=' + country.qid + '&property=' + property + '&format=json', { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0 (chat app)' } })).json();
+    const rows = (claims && claims.claims && claims.claims[property]) || [];
+    if (!rows.length) return null;
+    const last = rows[rows.length - 1];
+    const id = last && last.mainsnak && last.mainsnak.datavalue && last.mainsnak.datavalue.value && last.mainsnak.datavalue.value.id;
+    if (!id) return null;
+    const labels = await (await fetch('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=' + id + '&props=labels&languages=ar|en&format=json', { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } })).json();
+    const entity = labels && labels.entities && labels.entities[id];
+    const name = entity && entity.labels && (entity.labels.ar ? entity.labels.ar.value : (entity.labels.en ? entity.labels.en.value : ''));
+    if (!name) return null;
+    const role = isPm ? 'رئيس وزرا' : (/(ملك)/.test(t) ? 'ملك' : 'رئيس');
+    const page = 'https://www.wikidata.org/wiki/' + country.qid;
+    return { reply: role + ' ' + country.words[0] + ' الحالي هو ' + name + '.\n\nالمصدر: ' + page, source: page };
+  } catch (error) {
+    return null;
+  }
+}
+
+// «مين رئيس مصر» / «ايه هي عاصمة…»: ويكيبيديا العربية بمصدر ولينك.
+async function wikiAnswer(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const askWho = /(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة|تعريف)/.test(t);
+  if (!askWho) return null;
+  const term = raw
+    .replace(/[؟?]/g, ' ')
+    .replace(/(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة|دلوقتي|النهاردة|الان|الآن|هو|هي|بتاع|بتاعة|تعريف)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (term.length < 3) return null;
+  try {
+    const searchUrl = 'https://ar.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch=' + encodeURIComponent(term);
+    const found = await (await fetch(searchUrl, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } })).json();
+    const hit = found && found.query && found.query.search && found.query.search[0];
+    if (!hit || !hit.title) return null;
+    const sumUrl = 'https://ar.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(hit.title.replace(/ /g, '_'));
+    const sum = await (await fetch(sumUrl, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } })).json();
+    const extract = String((sum && sum.extract) || '').trim();
+    if (extract.length < 20) return null;
+    const page = (sum.content_urls && sum.content_urls.desktop && sum.content_urls.desktop.page) || ('https://ar.wikipedia.org/wiki/' + encodeURIComponent(hit.title));
+    const short = extract.length > 500 ? extract.slice(0, 500).replace(/\s+\S*$/, '') + '…' : extract;
+    return { reply: short + '\n\nالمصدر: ' + page, source: page };
+  } catch (error) {
+    return null;
+  }
+}
+
+// آخر الأخبار من RSS عربي حقيقي، بالعنوان والتاريخ واللينك.
+async function newsAnswer() {
+  const feeds = [
+    { name: 'BBC عربي', url: 'https://feeds.bbci.co.uk/arabic/rss.xml' },
+    { name: 'الجزيرة', url: 'https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9' },
+  ];
+  for (const feed of feeds) {
+    try {
+      const res = await fetch(feed.url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } });
+      if (!res.ok) continue;
+      const xml = await res.text();
+      const items = [];
+      const blocks = xml.split(/<item[\s>]/).slice(1, 6);
+      for (const block of blocks) {
+        const title = (block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/) || [])[1] || '';
+        const link = (block.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || '';
+        if (!title || !link) continue;
+        items.push({ title: title.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim(), link: link.trim().replace(/&amp;/g, '&') });
+      }
+      if (!items.length) continue;
+      return {
+        reply: 'آخر الأخبار من ' + feed.name + ':\n' + items.slice(0, 3).map((item, index) => (index + 1) + '. ' + item.title + '\n' + item.link).join('\n') + '\n\nالمصدر: ' + feed.url,
+        source: feed.url,
+      };
+    } catch (error) { /* جرّب الفيد التاني */ }
+  }
+  return null;
+}
+
+// بيجرّب المصادر اللي بترجع معلومة حقيقية الأول، وبعدها يدخل مسار البحث القديم.
+async function sourcedAnswer(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (/(سعر|بكام|اسعار|أسعار)/.test(t)) {
+    const fx = await currencyAnswer(text);
+    if (fx) return fx;
+  }
+  const leader = await leaderAnswer(text);
+  if (leader) return leader;
+  if (/(اخبار|أخبار|اخر الاخبار|آخر الأخبار|الجديد|اخبار النهاردة|اخبار اليوم)/.test(t)) {
+    const news = await newsAnswer();
+    if (news) return news;
+  }
+  const wiki = await wikiAnswer(text);
+  if (wiki) return wiki;
+  return null;
+}
+
 // ---------- البحث في الويب ----------
 // فهرس FreeSerp مجاني من غير مفتاح، وبعدين جيميناي بيقرا أهم لينكين ويجاوب منهم.
 function wantsWebSearch(text) {
@@ -3090,6 +3275,9 @@ function wantsWebSearch(text) {
   // سؤال واقعي بيتغير كل يوم: سعر، خبر، نتيجة، موعد، متاح ولا لأ
   // الطقس ودرجة الحرارة رقم بيتغير كل ساعة: ممنوع الموديل يخترعه من دماغه.
   if (/(سعر|أسعار|اسعار|بكام|كام سعر|أخبار|اخبار|آخر أخبار|نتيجة|نتايج|نتائج|مواعيد|متاح|متوفر|مين الفائز|امتى|إمتى|أحدث|احدث|جديد في|لسه موجود|بيتباع|طقس|الطقس|جو النهاردة|درجه الحراره|درجة الحرارة|حراره النهاردة|حرارة النهاردة|امطار|أمطار|رطوبه|الرطوبة)/i.test(t)) return true;
+  // سؤال عن حقيقة أو شخص («مين رئيس مصر»، «عاصمة المغرب إيه»): بندور عليها
+  // وبنرجع بالمصدر بدل ما نجاوب من دماغنا.
+  if (/(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة)/.test(t) && t.length <= 90) return true;
   // سؤال قصير من غير أي كلمة بتتغير (زي «عاصمة المغرب إيه؟»): بنجاوبه من غير بحث.
   // البحث محجوز للحاجات اللي بتتغير (سعر، خبر، نتيجة، موعد) أو طلب بحث صريح.
   return false;
@@ -6192,6 +6380,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
+    // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
+    const sourced = await sourcedAnswer(lastUserText).catch(() => null);
+    if (sourced && sourced.reply) {
+      const piecesS = String(sourced.reply).match(/\S+\s*/g) || [String(sourced.reply)];
+      for (const piece of piecesS) {
+        if (closed) break;
+        send({ delta: piece });
+        await new Promise((resolve) => setTimeout(resolve, 8));
+      }
+      return finish({ done: true, reply: sourced.reply, sources: sourced.source ? [sourced.source] : [], provider: 'web', provider_name: 'ميكي' });
+    }
     send({ status: 'بدور وبفتح الصفحات وبقراها…' });
     const web = await answerFromWebSafe(lastUserText);
     // البحث ملقاش حاجة؟ مانقفلش الباب: بنسيب باقي الرسالة للموديل بدل رد فاضي.
