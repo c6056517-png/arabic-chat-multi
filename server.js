@@ -516,8 +516,9 @@ async function buildScript(topic, attachments) {
 }
 
 // ---------- استكمال المهمة الطويلة بعد انقطاع (بند ١٦) ----------
-const RESUME_WORDS = /(كمّل|كمل|نكمل|فين وصلنا|وصلنا\s+فين|رجعني\s+للمهمة|رجعني\s+للخطة|المهمة\s+اللي\s+وقفنا|الخطة\s+اللي\s+وقفنا)/;
-const STEP_DONE_WORDS = /(خلصت\s+(الخطوة|المرحلة)|خلصت\s+اللي\s+بعدها|عملت\s+الخطوة|الخطوة\s+اللي\s+بعدها\s+خلصت)/;
+// لازم كلمة «مهمة» أو «خطة» معاها، عشان «كمّل من هنا» تفضل لمهمة الشرح مش للمهمة الطويلة.
+const RESUME_WORDS = /((كمّل|كمل|نكمل)\s+(المهمه|المهمة|الخطه|الخطة)|فين\s+وصلنا|وصلنا\s+فين|رجعني\s+للمهمه|رجعني\s+للمهمة|رجعني\s+للخطه|رجعني\s+للخطة|المهمه\s+اللي\s+وقفنا|المهمة\s+اللي\s+وقفنا)/;
+const STEP_DONE_WORDS = /(خلصت\s+(الخطوه|الخطوة|المرحله|المرحلة)|خلصت\s+اللي\s+بعدها|عملت\s+الخطوه|عملت\s+الخطوة)/;
 
 function resumeJobIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -5467,6 +5468,49 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // استكمال مهمة طويلة بعد انقطاع: بنقرا الحالة المحفوظة ونكمّل من نفس الخطوة.
+  const resumeReq = resumeJobIntent(lastUserText);
+  if (resumeReq) {
+    if (!store.enabled()) {
+      return finish({ done: true, reply: 'المهام الطويلة محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const jobOwner = store.ownerOf(req);
+    const job = await store.latestOpenJob(jobOwner).catch(() => null);
+    if (!job) {
+      return finish({ done: true, reply: 'مفيش مهمة طويلة مفتوحة عندك. ابعتلي «اعمل خطة لـ…» وأنا أبدأ واحدة وأحفظها خطوة بخطوة.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const steps = Array.isArray(job.steps) ? job.steps : [];
+    const total = steps.length;
+    if (resumeReq.mode === 'advance') {
+      const nextCursor = Math.min(total, (Number(job.cursor) || 0) + 1);
+      const finished = nextCursor >= total;
+      await store.advanceJob(jobOwner, job.id, nextCursor, finished ? 'done' : 'running').catch(() => {});
+      if (finished) {
+        return finish({ done: true, reply: 'خلّصت المهمة كلها: «' + job.title + '» (' + total + ' خطوة). تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const nextStep = steps[nextCursor];
+      return finish({
+        done: true,
+        reply: 'تمام، سجّلت إنك خلّصت الخطوة ' + nextCursor + ' من ' + total + '. اللي بعدها: ' + (nextStep ? ((nextStep.day ? nextStep.day + ' — ' : '') + nextStep.task) : '—'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const remaining = steps.slice(Number(job.cursor) || 0);
+    if (!remaining.length) {
+      return finish({ done: true, reply: 'المهمة «' + job.title + '» خلصت كل خطواتها. تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const when = formatWhen(job.updatedAt);
+    return finish({
+      done: true,
+      reply: 'فين وصلنا في «' + job.title + '»' + (when ? ' (آخر تحديث ' + when + ')' : '') + ':\n' +
+        remaining.map((step, index) => (Number(job.cursor) + index + 1) + '. ' + (step.day ? step.day + ' — ' : '') + step.task).join('\n') +
+        '\n\nالخطوة الجاية: ' + ((steps[job.cursor] && (steps[job.cursor].day ? steps[job.cursor].day + ' — ' : '') + steps[job.cursor].task) || '—') + '\nقولّي «خلصت الخطوة» وأنا أنقلك للي بعدها.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // «كمّل من هنا»: بيكمّل آخر شرح من النقطة اللي وقف عندها.
   if (isContinueRequest(lastUserText)) {
     const previous = recallReply(store.ownerOf(req));
@@ -6019,49 +6063,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
-  }
-
-  // استكمال مهمة طويلة بعد انقطاع: بنقرا الحالة المحفوظة ونكمّل من نفس الخطوة.
-  const resumeReq = resumeJobIntent(lastUserText);
-  if (resumeReq) {
-    if (!store.enabled()) {
-      return finish({ done: true, reply: 'المهام الطويلة محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
-    }
-    const jobOwner = store.ownerOf(req);
-    const job = await store.latestOpenJob(jobOwner).catch(() => null);
-    if (!job) {
-      return finish({ done: true, reply: 'مفيش مهمة طويلة مفتوحة عندك. ابعتلي «اعمل خطة لـ…» وأنا أبدأ واحدة وأحفظها خطوة بخطوة.', provider: 'ميكي', provider_name: 'ميكي' });
-    }
-    const steps = Array.isArray(job.steps) ? job.steps : [];
-    const total = steps.length;
-    if (resumeReq.mode === 'advance') {
-      const nextCursor = Math.min(total, (Number(job.cursor) || 0) + 1);
-      const finished = nextCursor >= total;
-      await store.advanceJob(jobOwner, job.id, nextCursor, finished ? 'done' : 'running').catch(() => {});
-      if (finished) {
-        return finish({ done: true, reply: 'خلّصت المهمة كلها: «' + job.title + '» (' + total + ' خطوة). تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
-      }
-      const nextStep = steps[nextCursor];
-      return finish({
-        done: true,
-        reply: 'تمام، سجّلت إنك خلّصت الخطوة ' + nextCursor + ' من ' + total + '. اللي بعدها: ' + (nextStep ? ((nextStep.day ? nextStep.day + ' — ' : '') + nextStep.task) : '—'),
-        provider: 'ميكي',
-        provider_name: 'ميكي',
-      });
-    }
-    const remaining = steps.slice(Number(job.cursor) || 0);
-    if (!remaining.length) {
-      return finish({ done: true, reply: 'المهمة «' + job.title + '» خلصت كل خطواتها. تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
-    }
-    const when = formatWhen(job.updatedAt);
-    return finish({
-      done: true,
-      reply: 'فين وصلنا في «' + job.title + '»' + (when ? ' (آخر تحديث ' + when + ')' : '') + ':\n' +
-        remaining.map((step, index) => (Number(job.cursor) + index + 1) + '. ' + (step.day ? step.day + ' — ' : '') + step.task).join('\n') +
-        '\n\nالخطوة الجاية: ' + ((steps[job.cursor] && (steps[job.cursor].day ? steps[job.cursor].day + ' — ' : '') + steps[job.cursor].task) || '—') + '\nقولّي «خلصت الخطوة» وأنا أنقلك للي بعدها.',
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
   }
 
   // طلب كتابة سكريبت: بيكتب بقواعد الفريق المخزّنة، ويقول استخدم إيه.
