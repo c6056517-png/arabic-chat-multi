@@ -4011,6 +4011,15 @@ function nameDenialRequest(text) {
   return /(?:^|\s)(?:انا\s+)?(?:مش\s+اسمي|اسمي\s+مش|مش\s+اسمى|اسمى\s+مش|مش\s+ده\s+اسمي|مش\s+اسمى\s+ده)(?:\s|$)/.test(bare);
 }
 
+// سؤال «انت متضاف لجروب؟»: رد ثابت وصادق، مش تخمين من الموديل.
+function isGroupMembershipQuestion(text) {
+  const t = reminders.normalize(String(text || ''));
+  const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!bare || bare.length > 80) return false;
+  if (!/(جروب|جروبات|group)/i.test(bare)) return false;
+  return /(متضاف|مضاف|موجود|بتكون|انت في|لسه|ولا|بتشات|بيتشات|عضو)/.test(bare);
+}
+
 // «اسمي عبد الرحمن وعندي ٢٠ سنة» -> بنشيل الكلام اللي بعد الاسم.
 const NAME_TAIL_STOP = ['وعندي', 'عندي', 'ومن', 'ومش', 'وبحب', 'وبدرس', 'وساكن', 'و', 'من', 'في', 'على', 'بس', 'وخلاص', 'ودي', 'وهو', 'وهي', 'ثم'];
 function trimNameTail(value) {
@@ -5304,6 +5313,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // سؤال عن تاريخ النهاردة: بنجاوب من ساعة السيرفر نفسها، مش من دماغ الموديل.
   if (isDateOnlyQuestion(lastUserText)) {
     return finish({ done: true, reply: todayReply(), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // «انت متضاف لجروب بيتشات ولا لسه»: الحقيقة من الكود مش من الموديل.
+  if (isGroupMembershipQuestion(lastUserText)) {
+    return finish({
+      done: true,
+      reply: 'أنا بتكلمك هنا في الشات ده بس — مش متضاف لأي جروب، ومفيش جروبات متوصلة بيا دلوقتي. لو عايز تضيفني لجروب، ده حاجة تانية بتتظبط لوحدها.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // سؤال «انت مين / اسمك ايه»: بنجاوب من الاسم المحفوظ، مش بنسيب الموديل
