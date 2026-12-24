@@ -515,6 +515,18 @@ async function buildScript(topic, attachments) {
   return { text: outcome.result, used: { rules: ruleLines.length, hooks: hookLines.length, examples: exampleLines.length } };
 }
 
+// ---------- استكمال المهمة الطويلة بعد انقطاع (بند ١٦) ----------
+const RESUME_WORDS = /(كمّل|كمل|نكمل|فين وصلنا|وصلنا\s+فين|رجعني\s+للمهمة|رجعني\s+للخطة|المهمة\s+اللي\s+وقفنا|الخطة\s+اللي\s+وقفنا)/;
+const STEP_DONE_WORDS = /(خلصت\s+(الخطوة|المرحلة)|خلصت\s+اللي\s+بعدها|عملت\s+الخطوة|الخطوة\s+اللي\s+بعدها\s+خلصت)/;
+
+function resumeJobIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 160) return null;
+  if (STEP_DONE_WORDS.test(t)) return { mode: 'advance' };
+  if (RESUME_WORDS.test(t)) return { mode: 'resume' };
+  return null;
+}
+
 // ---------- قايمة مهام من الكلام العادي (بند ١٥) ----------
 // «لازم أذاكر الفصل التالت، وأخلص الواجب، وأراجع الرياضيات» → قايمة مهام.
 const TASK_MARKERS = /(لازم|ضروري|ضرورى|عندي|محتاج|ورايا|مطلوب\s+مني|المفروض|ناوي|نفسي\s+أ|نفسي\s+ا)/;
@@ -5938,6 +5950,19 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       items: plan.steps.map((step) => ({ day: step.when, task: step.step, done: false })),
     };
     await store.saveProgress(store.ownerOf(req), planTable).catch(() => {});
+    // نفس الخطة بتتحفظ كمهمة طويلة، عشان لو حصل انقطاع نكمّل من نفس المكان.
+    if (store.enabled()) {
+      await store.saveJob({
+        id: planTable.id,
+        owner: store.ownerOf(req),
+        conversationId: progressConvId,
+        kind: 'plan',
+        title: plan.title,
+        steps: planTable.items,
+        cursor: 0,
+        status: 'running',
+      }).catch(() => {});
+    }
     const planLines = ['خطة: ' + plan.title].concat(
       plan.steps.map((step) => '• ' + (step.when ? step.when + ' — ' : '') + step.step)
     );
@@ -5994,6 +6019,49 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+  }
+
+  // استكمال مهمة طويلة بعد انقطاع: بنقرا الحالة المحفوظة ونكمّل من نفس الخطوة.
+  const resumeReq = resumeJobIntent(lastUserText);
+  if (resumeReq) {
+    if (!store.enabled()) {
+      return finish({ done: true, reply: 'المهام الطويلة محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const jobOwner = store.ownerOf(req);
+    const job = await store.latestOpenJob(jobOwner).catch(() => null);
+    if (!job) {
+      return finish({ done: true, reply: 'مفيش مهمة طويلة مفتوحة عندك. ابعتلي «اعمل خطة لـ…» وأنا أبدأ واحدة وأحفظها خطوة بخطوة.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const steps = Array.isArray(job.steps) ? job.steps : [];
+    const total = steps.length;
+    if (resumeReq.mode === 'advance') {
+      const nextCursor = Math.min(total, (Number(job.cursor) || 0) + 1);
+      const finished = nextCursor >= total;
+      await store.advanceJob(jobOwner, job.id, nextCursor, finished ? 'done' : 'running').catch(() => {});
+      if (finished) {
+        return finish({ done: true, reply: 'خلّصت المهمة كلها: «' + job.title + '» (' + total + ' خطوة). تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const nextStep = steps[nextCursor];
+      return finish({
+        done: true,
+        reply: 'تمام، سجّلت إنك خلّصت الخطوة ' + nextCursor + ' من ' + total + '. اللي بعدها: ' + (nextStep ? ((nextStep.day ? nextStep.day + ' — ' : '') + nextStep.task) : '—'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const remaining = steps.slice(Number(job.cursor) || 0);
+    if (!remaining.length) {
+      return finish({ done: true, reply: 'المهمة «' + job.title + '» خلصت كل خطواتها. تحب نبدأ حاجة جديدة؟', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const when = formatWhen(job.updatedAt);
+    return finish({
+      done: true,
+      reply: 'فين وصلنا في «' + job.title + '»' + (when ? ' (آخر تحديث ' + when + ')' : '') + ':\n' +
+        remaining.map((step, index) => (Number(job.cursor) + index + 1) + '. ' + (step.day ? step.day + ' — ' : '') + step.task).join('\n') +
+        '\n\nالخطوة الجاية: ' + ((steps[job.cursor] && (steps[job.cursor].day ? steps[job.cursor].day + ' — ' : '') + steps[job.cursor].task) || '—') + '\nقولّي «خلصت الخطوة» وأنا أنقلك للي بعدها.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // طلب كتابة سكريبت: بيكتب بقواعد الفريق المخزّنة، ويقول استخدم إيه.

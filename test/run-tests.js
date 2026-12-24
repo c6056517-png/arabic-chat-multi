@@ -407,6 +407,18 @@ async function main() {
     assert.ok(String(res.reply || '').length > 20, 'رد فاضي');
   });
 
+  await check('المهمة الطويلة: «كمّل» من غير قاعدة بيانات بيرد بهدوء', async () => {
+    const res = await stream(full, 'كمّل المهمة');
+    assert.ok(/[\u0600-\u06FF]/.test(String(res.reply || '')), res.reply);
+    assert.ok(!res.error, res.error);
+  });
+
+  await check('المهمة الطويلة: «خلصت الخطوة» مابتكسرش المسار', async () => {
+    const res = await stream(full, 'خلصت الخطوة');
+    assert.ok(!res.error, res.error);
+    assert.ok(String(res.reply || '').length > 5, 'رد فاضي');
+  });
+
   await check('مسار مش موجود = 404 عربي', async () => {
     const res = await api(full, '/api/nothing');
     assert.strictEqual(res.status, 404);
