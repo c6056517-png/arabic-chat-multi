@@ -2136,6 +2136,10 @@ function htmlPublishedDate(html) {
     /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:published_time["']/i,
     /<meta[^>]+property=["']og:updated_time["'][^>]+content=["']([^"']+)["']/i,
     /<meta[^>]+name=["']date["'][^>]+content=["']([^"']+)["']/i,
+    // مواقع كتير بتحط التاريخ في JSON-LD بس، ومن غير ده الصفحة بتتحسب «من غير تاريخ».
+    /"datePublished"\s*:\s*"([^"]+)"/i,
+    /"dateModified"\s*:\s*"([^"]+)"/i,
+    /<meta[^>]+itemprop=["']datePublished["'][^>]+content=["']([^"']+)["']/i,
     /<time[^>]+datetime=["']([^"']+)["']/i,
   ];
   for (const pattern of patterns) {
