@@ -481,7 +481,7 @@ function scriptIntent(text) {
   return { topic: topic.slice(0, 140) };
 }
 
-async function buildScript(topic, attachments) {
+async function buildScript(topic, attachments, signal) {
   const rules = await store.listStyleMaterial(['rule', 'hook']).catch(() => []);
   const examples = await store.listStyleMaterial(['script', 'correction']).catch(() => []);
   const ruleLines = rules.filter((item) => item.kind === 'rule').map((item) => '- ' + item.title + ': ' + item.body);
@@ -508,6 +508,7 @@ async function buildScript(topic, attachments) {
       messages: [{ role: 'user', content: 'الموضوع: ' + (topic || 'اختار موضوع من غير تكرار') }],
       attachments: attachments && attachments.length ? attachments : [],
       system: system,
+      signal: signal,
     }),
     emptyMessage: 'كتابة السكريبت مش متاحة دلوقتي.',
     allFailedMessage: 'مقدرتش أكتب السكريبت دلوقتي، جرّب تاني.',
@@ -3249,15 +3250,13 @@ async function normalizeSearchQuery(text) {
 }
 
 async function searchWeb(query, limit = 6) {
-  // بنصلّح الاستعلام الأول، وبنسأل أكتر من فهرس وأكتر من لغة في نفس الوقت.
-  const improved = await normalizeSearchQuery(query);
-  const searchQuery = improved && improved.length >= 3 ? improved : String(query);
-  const english = await englishQuery(searchQuery);
+  // ممنوع أي نداء موديل قبل البحث: كان بياخد وقت المستخدم ومابيضيفش قيمة،
+  // فبنستخدم نص المستخدم زي ما هو ونبدأ البحث فورًا.
+  const searchQuery = String(query || '').trim();
+  if (!searchQuery) return [];
   const queries = [
     searchIndex(searchQuery, 'web', limit),
     searchIndex(searchQuery, 'sites', limit),
-    searchIndex(query, 'web', limit),
-    english ? searchIndex(english, 'web', limit) : Promise.resolve([]),
   ];
   const batches = await Promise.all(queries);
   const seen = new Set();
@@ -4626,6 +4625,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         try { withStoreTimeout(store.markNameAsked(store.ownerOf(req)), 3000, 'markNameAsked'); } catch (_) {}
       }
     }
+    // لو الرد جه بعد ما حرس الوقت ضرب أو المستخدم قفل: ميتشحتش وميتحفظش.
+    // قبل كده كان بيتحفظ في السجل من غير ما حد يشوفه، والحصة كانت بتتصرف عليه.
+    let abandoned = false;
+    try { abandoned = closed || (workController && workController.signal && workController.signal.aborted); } catch (_) { abandoned = closed; }
+    if (abandoned) {
+      try { console.log('[reply] dropped: arrived after the request closed'); } catch (_) {}
+      return;
+    }
     send(event);
     if (!closed) res.end();
     if (persistLater) {
@@ -5468,6 +5475,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // البحث جوّه التسجيلات (بند ٥): «دوّر في التسجيل عن…».
+  const inRecording = String(lastUserText || '').match(/(?:دوّر|دور|بحث|فتّش|فتش|هات)\s+(?:جوّه|جوه|في|داخل)\s+(?:التسجيل|تسجيلاتي|المحاضرة|المحاضرات)\s*(?:عن|على)?\s*[:：]?\s*(.{2,80})/);
+  if (inRecording && store.enabled()) {
+    const term = inRecording[1].replace(/[؟?!.]+$/, '').trim();
+    const hits = await store.searchTranscripts(store.ownerOf(req), term, 6).catch(() => []);
+    if (!hits.length) {
+      return finish({ done: true, reply: 'دورت في التسجيلات المحفوظة وم لقيتش «' + term + '». لو التسجيل لسه مرفوعش، ارفعه الأول وأنا أفرّغه وأحفظه.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const lines = hits.map((hit, index) => (index + 1) + '. [' + hit.title + '] …' + hit.snippet + '…');
+    return finish({ done: true, reply: 'لقيت «' + term + '» في ' + hits.length + ' موضع:\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // استكمال مهمة طويلة بعد انقطاع: بنقرا الحالة المحفوظة ونكمّل من نفس الخطوة.
   const resumeReq = resumeJobIntent(lastUserText);
   if (resumeReq) {
@@ -6056,6 +6075,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (!attachments.length && wantsWebSearch(lastUserText)) {
     send({ status: 'بدور وبفتح الصفحات وبقراها…' });
     const web = await answerFromWebSafe(lastUserText);
+    // البحث ملقاش حاجة؟ مانقفلش الباب: بنسيب باقي الرسالة للموديل بدل رد فاضي.
+    const emptySearch = /(مقدرتش أوصل لمعلومة|م لقيتش نتايج|تعذّر البحث|مش لاقي)/.test(String(web.reply || ''));
+    if (emptySearch) {
+      try { console.log('[search] empty result, falling through to the model'); } catch (_) {}
+    } else {
     const pieces2 = String(web.reply).match(/\S+\s*/g) || [String(web.reply)];
     for (const piece of pieces2) {
       if (closed) break;
@@ -6063,13 +6087,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+    }
   }
 
   // طلب كتابة سكريبت: بيكتب بقواعد الفريق المخزّنة، ويقول استخدم إيه.
   const scriptReq = scriptIntent(lastUserText);
   if (scriptReq) {
     send({ status: 'بكتب السكريبت بقواعد الفريق…' });
-    const script = await buildScript(scriptReq.topic, attachments).catch(() => null);
+    const script = await buildScript(scriptReq.topic, attachments, workController.signal).catch(() => null);
     if (script && script.text) {
       const used = script.used || {};
       const footer = '\n\n— اتكتب بقواعد الفريق: ' + (used.rules || 0) + ' قاعدة، ' + (used.hooks || 0) + ' صيغة هوك' + ((used.examples || 0) ? '، و' + used.examples + ' سكريبت معتمد' : ' (مفيش سكريبتات معتمدة متسجلة لسه)') + '.';
@@ -6299,15 +6324,36 @@ app.post('/api/transcribe', asyncRoute(async (req, res) => {
     attempts.push(...(outcome.attempts || []));
   }
 
+  // بنحفظ النص عشان نقدر ندور جوّاه بعدين (بند ٥).
+  let saved = null;
+  if (store.enabled() && text) {
+    saved = await store.saveTranscript(store.ownerOf(req), body.name || body.title || 'تسجيل', text).catch(() => null);
+  }
+
   const outcome = { result: text, provider: used.id, providerName: used.name, model: used.model, attempts };
 
   res.json({
+    savedId: saved ? saved.id : null,
     text: outcome.result,
     provider: outcome.provider,
     provider_name: outcome.providerName,
     model: outcome.model,
     attempts: outcome.attempts,
   });
+}));
+
+app.get('/api/transcripts', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, transcripts: [] });
+  const rows = await store.listTranscripts(store.ownerOf(req), 30);
+  res.json({ enabled: true, transcripts: rows });
+}));
+
+app.get('/api/transcripts/search', asyncRoute(async (req, res) => {
+  const term = String((req.query && req.query.q) || '').trim();
+  if (!term) throw new ApiError(400, 'اكتب الكلمة اللي بتدوّر عليها.');
+  if (!store.enabled()) return res.json({ enabled: false, hits: [] });
+  const hits = await store.searchTranscripts(store.ownerOf(req), term, 8);
+  res.json({ enabled: true, query: term, hits: hits });
 }));
 
 app.post('/api/tts', asyncRoute(async (req, res) => {

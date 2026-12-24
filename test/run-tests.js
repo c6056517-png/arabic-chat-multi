@@ -419,6 +419,20 @@ async function main() {
     assert.ok(String(res.reply || '').length > 5, 'رد فاضي');
   });
 
+  await check('التسجيلات: قايمة وبحث بيرجعوا من غير كراش من غير قاعدة بيانات', async () => {
+    const list = await api(full, '/api/transcripts');
+    assert.strictEqual(list.status, 200);
+    assert.strictEqual(list.body.enabled, false);
+    const search = await api(full, '/api/transcripts/search?q=' + encodeURIComponent('مذاكرة'));
+    assert.strictEqual(search.status, 200);
+    assert.deepStrictEqual(search.body.hits, []);
+  });
+
+  await check('التسجيلات: «دوّر في التسجيل عن…» بيرد رد عربي', async () => {
+    const res = await stream(full, 'دوّر في التسجيل عن مذاكرة');
+    assert.ok(/[\u0600-\u06FF]/.test(String(res.reply || '')), res.reply);
+  });
+
   await check('مسار مش موجود = 404 عربي', async () => {
     const res = await api(full, '/api/nothing');
     assert.strictEqual(res.status, 404);
