@@ -3829,7 +3829,8 @@ function extractMemoryNote(text) {
   // تعريف بالاسم: «اسمي أحمد» — بنحفظه حتى لو الكلام فيه حاجة تانية.
   const nameDecl = t.match(/(?:^|\s)(?:اسمي|انا\s+اسمي)\s+([\u0600-\u06FF]{2,15}(?:\s+[\u0600-\u06FF]{2,15}){0,2}|[A-Za-z][A-Za-z'\-]{1,14}(?:\s+[A-Za-z][A-Za-z'\-]{1,14})?)/);
   if (nameDecl && nameDecl[1] && !['ايه','إيه','مين','ايش','إيش'].includes(nameDecl[1])) {
-    const cleanName = trimNameTail(nameDecl[1]);
+    // «اسمي عمرو وانا في تالتة» = الاسم عمرو بس، والباقي حقايق بتتحفظ لوحدها.
+    const cleanName = trimNameTail(nameDecl[1]).replace(/\s+و(?:انا|أنا|احنا|إحنا|عندي|عندى|بذاكر|بدرس|بحب|مش|ساكن|بشتغل).*$/, '').trim();
     if (cleanName) return ('اسمي ' + cleanName).slice(0, 60);
   }
   // برومبت تعريفي: «اعرف عني…» أو «معلومات عني…» — بنحفظه كله كملف شخصي.
@@ -3858,6 +3859,31 @@ function extractMemoryNote(text) {
   ];
   if (!patterns.some((re) => re.test(t))) return '';
   return raw.replace(/\s+/g, ' ').slice(0, 150);
+}
+
+// الرسالة الواحدة ممكن فيها أكتر من حقيقة (اسم + مرحلة + تفضيل + «افتكر»).
+// قبل كده كنا بنحفظ أول حاجة بس والباقي بيضيع.
+function extractMemoryNotes(text) {
+  const raw = String(text || '').trim();
+  const notes = [];
+  const one = extractMemoryNote(text);
+  if (one) notes.push(one);
+  if (!raw || /[؟?]/.test(raw)) return notes;
+  // «افتكر إن…» / «احفظ…» / «متنساش…»: طلب صريح بالحفظ، بيتحفظ كامل زي ما هو.
+  const explicit = raw.match(/(?:^|\s)(?:افتكر|افتكرى|فكرني|فكرنى|احفظ|احفظي|سجل|سجلي|خلي بالك|خلى بالك|متنساش|متنسيش|ماتنساش|خد بالك)\s+(?:إن|ان|عن|بإن|بأن)?\s*(.+)$/);
+  if (explicit && explicit[1] && explicit[1].trim().length >= 4) {
+    notes.push(('افتكر: ' + explicit[1].trim()).slice(0, 150));
+  }
+  // لو الاسم اتسجل، الباقي بعد الاسم حقايق كمان.
+  if (one && one.indexOf('اسمي ') === 0) {
+    const rest = raw
+      .replace(/^[\s\S]*?اسمي\s+\S+(?:\s+\S+)?\s*/, '')
+      .replace(/^[،,.\s]+/, '')
+      .trim();
+    if (rest.length >= 8) notes.push(rest.slice(0, 150));
+  }
+  // من غير تكرار.
+  return notes.filter((note, index) => note && notes.indexOf(note) === index).slice(0, 3);
 }
 
 // ---------- الرجوع لكلام قديم من أي محادثة ----------
@@ -5432,10 +5458,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // استخراج الحقايق الشخصية من الرسالة وحفظها.
   // الكتابة كانت صامتة: أي فشل بيتبلع في catch، فالحقايق كانت بتضيع من غير أثر.
-  const newNote = extractMemoryNote(lastUserText);
-  if (newNote && store.enabled()) {
-    const exists = memory.notes.some((item) => String(item).includes(newNote) || newNote.includes(String(item)));
-    if (!exists) {
+  const newNotes = extractMemoryNotes(lastUserText);
+  if (newNotes.length && store.enabled()) {
+    newNotes.forEach((newNote) => {
+      const exists = memory.notes.some((item) => String(item).includes(newNote) || newNote.includes(String(item)));
+      if (exists) return;
       memory.notes.push(newNote);
       const saveNote = async (attempt) => {
         try {
@@ -5448,7 +5475,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         }
       };
       saveNote(1);
-    }
+    });
   }
 
   // سؤال عن الاسم: «اسمي ايه؟» و«تعرف اسمي؟» و«فاكر اسمي؟» — رد مش تسمية.
