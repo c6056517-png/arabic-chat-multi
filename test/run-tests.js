@@ -342,6 +342,31 @@ async function main() {
     await control({ reset: true });
   });
 
+  await check('القاموس: بيرفض بهدوء من غير قاعدة بيانات', async () => {
+    const res = await api(full, '/api/dictionary', { method: 'POST', body: { term: 'الفوتوسينثيسس' } });
+    assert.strictEqual(res.status, 503);
+    assert.ok(/[\u0600-\u06FF]/.test(res.body.error), res.body.error);
+  });
+
+  await check('القاموس: قراءة القايمة من غير قاعدة بيانات = enabled false', async () => {
+    const res = await api(full, '/api/dictionary');
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.enabled, false);
+    assert.deepStrictEqual(res.body.terms, []);
+  });
+
+  await check('القاموس: سؤال «قاموسي فيه إيه» بيرد رد عربي مش كراش', async () => {
+    const res = await api(full, '/api/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'قاموسي فيه إيه' }] } });
+    assert.strictEqual(res.status, 200);
+    assert.ok(res.body.reply && res.body.reply.length > 5, 'رد فاضي');
+  });
+
+  await check('القاموس: «احفظ كلمة X» بيرد رد عربي مش كراش', async () => {
+    const res = await api(full, '/api/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'احفظ كلمة الميتوكوندريا' }] } });
+    assert.strictEqual(res.status, 200);
+    assert.ok(res.body.reply && res.body.reply.length > 5, 'رد فاضي');
+  });
+
   await check('مسار مش موجود = 404 عربي', async () => {
     const res = await api(full, '/api/nothing');
     assert.strictEqual(res.status, 404);

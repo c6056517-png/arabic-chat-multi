@@ -1619,6 +1619,28 @@ function levelsIntent(text) {
   return { text: String(text || ''), topic: topic.slice(0, 120) };
 }
 
+// ---------- قاموس المذاكرة الشخصي (بند ٢١) ----------
+// «احفظ المصطلح ده» / «ضيف كلمة X للقاموس» / «قاموسي فيه إيه».
+const DICT_SAVE_WORDS = /(احفظ|سجّل|سجل|ضيف|أضف|اضف)\s+(لي\s+)?(المصطلح|الكلمة|كلمة|مصطلح|ده|دي|التعريف)/;
+const DICT_LIST_WORDS = /(قاموسي|القاموس\s+بتاعي|كلماتي\s+المحفوظة|المصطلحات\s+اللي\s+حفظتها)/;
+
+function dictionaryIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 200) return null;
+  if (DICT_LIST_WORDS.test(t) && /(فيه\s*ايه|فيه\s*إيه|ايه\s*اللي\s*فيه|إيه\s*اللي\s*فيه|وريني|اعرض|قولي|هات)/.test(t)) {
+    return { mode: 'list' };
+  }
+  if (DICT_SAVE_WORDS.test(t)) {
+    // المصطلح: اللي بعد «كلمة/مصطلح» أو بعد النقطتين.
+    const explicit = String(text || '').match(/(?:كلمة|مصطلح)\s+([^:：\n]{2,60})/) || String(text || '').match(/[:：]\s*([^\n]{2,80})/);
+    let term = explicit ? explicit[1].replace(/[؟?!.،]+$/, '').trim() : '';
+    // «احفظ المصطلح ده» مش مصطلح: بنسأله يكتبه بدل ما نحفظ كلمة «ده».
+    if (/^(ده|دي|دا|هذا|هذه|ذلك|كده)$/.test(term)) term = '';
+    return { mode: 'save', term: term };
+  }
+  return null;
+}
+
 async function buildThreeLevels(topic, attachments) {
   const system =
     'انت مدرس بيفسر لأي حد بأي مستوى. هات نفس الفكرة تلات مرات، كل مرة بعمق مختلف. ' +
@@ -4090,6 +4112,30 @@ app.get('/api/reminders/due', asyncRoute(async (req, res) => {
   res.json({ reminders: reminders.takeDue(now), now });
 }));
 
+// ---------- قاموس المذاكرة ----------
+app.get('/api/dictionary', asyncRoute(async (req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, terms: [] });
+  const terms = await store.listDictionary(store.ownerOf(req), 300);
+  res.json({ enabled: true, terms: terms });
+}));
+
+app.post('/api/dictionary', asyncRoute(async (req, res) => {
+  const body = req.body || {};
+  const term = String(body.term || '').trim();
+  if (!term) throw new ApiError(400, 'اكتب المصطلح اللي عايز تحفظه.');
+  if (!store.enabled()) throw new ApiError(503, 'القاموس محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const saved = await store.saveDictionaryTerm(store.ownerOf(req), term, body.definition);
+  if (!saved) throw new ApiError(400, 'مقدرتش أحفظ المصطلح ده.');
+  res.json({ term: saved, reply: saved.updated ? 'حدّثت شرح «' + saved.term + '» في قاموسك.' : 'حفظت «' + saved.term + '» في قاموسك.' });
+}));
+
+app.delete('/api/dictionary/:id', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'القاموس محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const ok = await store.deleteDictionaryTerm(store.ownerOf(req), req.params.id);
+  if (!ok) throw new ApiError(404, 'المصطلح ده مش موجود في قاموسك.');
+  res.json({ ok: true });
+}));
+
 app.post('/api/reminders', (req, res) => {
   const body = req.body || {};
   const text = String(body.text || '').trim();
@@ -5859,6 +5905,40 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+  }
+
+  // قاموس المذاكرة: حفظ مصطلح أو عرض اللي اتحفظ.
+  const dictReq = dictionaryIntent(lastUserText);
+  if (dictReq) {
+    if (!store.enabled()) {
+      return finish({ done: true, reply: 'القاموس محتاج قاعدة البيانات، وهي مش متاحة دلوقتي. جرّب بعد شوية.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const dictOwner = store.ownerOf(req);
+    if (dictReq.mode === 'list') {
+      const terms = await store.listDictionary(dictOwner, 30).catch(() => []);
+      if (!terms.length) {
+        return finish({ done: true, reply: 'قاموسك فاضي لسه. قولّي «احفظ المصطلح ده» بعد أي شرح وأنا أسجله لك.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const lines = terms.slice(0, 15).map((item, index) => (index + 1) + '. ' + item.term + (item.definition ? ' — ' + item.definition.slice(0, 80) : ''));
+      return finish({ done: true, reply: 'المصطلحات اللي في قاموسك (' + terms.length + '):\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const lastReply = usable.length && usable[usable.length - 1].role === 'user'
+      ? [...usable].reverse().find((message) => message.role === 'assistant')
+      : null;
+    const definition = lastReply ? String(lastReply.content || '').slice(0, 600) : '';
+    if (!dictReq.term) {
+      return finish({ done: true, reply: 'اكتب المصطلح اللي عايز أحفظه، زي: «احفظ كلمة الفوتوسينثيسس».', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const savedTerm = await store.saveDictionaryTerm(dictOwner, dictReq.term, definition).catch(() => null);
+    if (!savedTerm) {
+      return finish({ done: true, reply: 'مقدرتش أحفظ المصطلح دلوقتي، جرّب تاني.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    return finish({
+      done: true,
+      reply: (savedTerm.updated ? 'حدّثت شرح «' : 'حفظت «') + savedTerm.term + '» في قاموسك.' + (definition ? ' الشرح محفوظ معاه.' : ' لو عايز شرح، اسألني عنه وأنا أضيفه.'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // حل خطوة خطوة مع خطوة للطالب.
