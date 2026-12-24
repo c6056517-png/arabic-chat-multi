@@ -5929,6 +5929,10 @@ async function start() {
   edgeTtsReady = await adapters.detectEdgeTts();
   const server = app.listen(PORT, () => {
     const ready = registry.filter((provider) => provider.configured).map((p) => p.id);
+    // بنسخّن قاعدة البيانات ونسيب اتصالاتها دافية من أول ما السيرفر يقوم.
+    try {
+      if (store.enabled()) store.startKeepalive(45000);
+    } catch (_) {}
     console.log('الصفحة شغالة على http://localhost:' + PORT);
     console.log('مزوّدين متاحين: ' + (ready.length ? ready.join(', ') : 'مفيش ولا واحد'));
     console.log('edge-tts: ' + (edgeTtsReady ? 'متاح' : 'مش متسطّب (اختياري)'));
