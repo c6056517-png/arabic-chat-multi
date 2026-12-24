@@ -3128,7 +3128,8 @@ function buildChartSvg(rows, title) {
   const padTop = title ? 70 : 30;
   const height = padTop + rows.length * rowH + 40;
   const max = Math.max.apply(null, rows.map((r) => Math.abs(r.value))) || 1;
-  const barMax = width - 320;
+  // الأسماء على اليمين في عمود لوحده، والأعمدة تبدأ من الشمال — عشان الاسم ميجيش فوق العمود.
+  const barMax = width - 240;
   const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const parts = [
     '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif">',
@@ -3138,9 +3139,9 @@ function buildChartSvg(rows, title) {
   rows.forEach((row, index) => {
     const y = padTop + index * rowH;
     const len = Math.max(4, Math.round((Math.abs(row.value) / max) * barMax));
-    parts.push('<rect x="' + (width - 30 - barMax) + '" y="' + y + '" width="' + len + '" height="30" rx="6" fill="#2563eb" opacity="' + (0.55 + (index % 3) * 0.15).toFixed(2) + '"/>');
-    parts.push('<text x="' + (width - 40) + '" y="' + (y + 22) + '" font-size="18" fill="#111827" text-anchor="end">' + esc(row.label) + '</text>');
-    parts.push('<text x="' + (width - 40 - barMax - 10) + '" y="' + (y + 22) + '" font-size="17" fill="#374151" text-anchor="start">' + esc(String(row.value)) + '</text>');
+    parts.push('<rect x="20" y="' + y + '" width="' + len + '" height="30" rx="6" fill="#2563eb" opacity="0.85"/>');
+    parts.push('<text x="' + (width - 20) + '" y="' + (y + 22) + '" font-size="18" fill="#111827" text-anchor="end">' + esc(row.label) + '</text>');
+    parts.push('<text x="' + (26 + len) + '" y="' + (y + 22) + '" font-size="17" fill="#374151" text-anchor="start">' + esc(String(row.value)) + '</text>');
   });
   parts.push('</svg>');
   return parts.join('');
