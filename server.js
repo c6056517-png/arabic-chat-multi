@@ -430,9 +430,11 @@ function detectFileIntent(text) {
   else if (/txt|ملف نصي/i.test(t)) format = 'txt';
   else if (/pdf/i.test(t)) format = 'pdf';
   else format = null; // نختار حسب المحتوى
+  // ترتيب الأفعال من الأطول للأقصر، وإلا «اعمل» بتاكل «اعملي» ويفضل حرف في أول اسم الملف.
   const title = raw
-    .replace(/^(اعمل|اعملي|اعمللي|جهز|جهزي|جهزلي|حضر|حضري|طلع|طلعلي|اكتب لي|اكتبلي)\s*/i, '')
+    .replace(/^(اعمللي|اعملي|اعمل|جهزلي|جهزي|جهز|حضري|حضر|طلعلي|طلع|اكتب لي|اكتبلي|اكتب)\s*/i, '')
     .replace(/(ملف|pdf|docx|word|excel|xlsx|بوربوينت|pptx|csv|txt)/gi, ' ')
+    .replace(/^(?:فيه|فيها|عن|على|بخصوص|لي|ليّا|بيقول|بيتكلم عن)\s+/i, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 60);
@@ -4683,7 +4685,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }, 4000);
 
   const watchdogMsRaw = Number(process.env.REPLY_WATCHDOG_MS);
-  const watchdogMs = Number.isFinite(watchdogMsRaw) && watchdogMsRaw >= 8000 && watchdogMsRaw <= 120000 ? watchdogMsRaw : 25000;
+  const defaultWatchdogMs = Number.isFinite(watchdogMsRaw) && watchdogMsRaw >= 8000 && watchdogMsRaw <= 120000 ? watchdogMsRaw : 25000;
+  // طلب صورة صريح: توليد الصورة نفسه بياخد وقت، فالمهلة بتتوسّع له.
+  const earlyUserText = String((((req.body && Array.isArray(req.body.messages) ? req.body.messages : []).slice(-1)[0]) || {}).content || '');
+  const earlyAttachments = Array.isArray(req.body && req.body.attachments) ? req.body.attachments : [];
+  const imageOnlyRequest = earlyAttachments.length === 0 &&
+    looksLikeImageRequest(earlyUserText) &&
+    !/(جدول|خطه|خطة|خريطه|خريطة|ملف|ملخص|اشرح|شرح|خطوات|تلخيص)/.test(reminders.normalize(earlyUserText));
+  const watchdogMs = imageOnlyRequest ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs;
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
   const alreadyWaited = Math.max(0, Date.now() - (req.startedAt || Date.now()));
   const watchdogDelay = Math.max(6000, watchdogMs - alreadyWaited);
@@ -4848,7 +4857,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const memNow = await withStoreTimeout(store.getMemory(ownerKey), 3000, 'getMemory(askName)');
     const hasName = safeName(memNow && memNow.name);
     // لو الرسالة نفسها بتقول اسمه، مفيش داعي نسأله عنه في نفس الرد.
-    if (!hasName && !userRenameRequest(lastUserText)) {
+    // سؤال الاسم بيتوجه في أول تحية بس — مش ملزوق في أول إجابة على أي سؤال.
+    if (!hasName && !userRenameRequest(lastUserText) && (isSalutation(lastUserText) || isGreeting(lastUserText))) {
       const askedBefore = await withStoreTimeout(store.nameAsked(ownerKey), 3000, 'nameAsked');
       askNameNow = !askedBefore;
     }
@@ -6253,6 +6263,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (three) {
       return finish({ done: true, reply: three, provider: 'ميكي', provider_name: 'ميكي' });
     }
+  }
+
+  // طلب صورة صريح: بنولّدها على طول بدل ما نصرف وقت في نداء موديل الأول.
+  if (imageOnlyRequest) {
+    send({ status: 'بجهز الصورة…' });
+    try {
+      const generated = await generateImage(earlyUserText);
+      return finish({
+        done: true,
+        reply: 'دي الصورة اللي طلبتها.',
+        image: generated.image,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    } catch (_) { /* لو التوليد فشل بنكمّل المسار العادي */ }
   }
 
   try { console.log('[timing] stream before-model'); } catch (_) {}
