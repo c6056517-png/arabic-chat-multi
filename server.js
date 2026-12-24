@@ -3078,6 +3078,23 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- ترجمة مع الحفاظ على التنسيق (بند ٤) ----------
+function translateIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!/(ترجم|ترجمه|ترجمة|translate)/.test(t)) return null;
+  let target = 'الإنجليزي';
+  if (/(للعربي|للعربيه|بالعربي|بالعربيه|إلى العربية|الى العربية)/.test(t)) target = 'العربي';
+  else if (/(للافرنسي|بالفرنسي|french)/.test(t)) target = 'الفرنسي';
+  else if (/(للتركي|بالتركي|turkish)/.test(t)) target = 'التركي';
+  else if (/(للالماني|بالالماني|german)/.test(t)) target = 'الألماني';
+  const body = raw
+    .replace(/^[\s\S]*?(?:ترجم|ترجمه|ترجمة|translate)\s*(?:لي|لى|ه|ها)?\s*(?:للعربي|للعربيه|بالعربي|بالعربيه|للافرنسي|بالفرنسي|للتركي|بالتركي|للالماني|بالالماني|إلى العربية|الى العربية|للانجليزي|للإنجليزي|بالانجليزي|بالإنكليزي)?\s*[:\-]?\s*/i, '')
+    .trim();
+  if (body.length < 2) return null;
+  return { text: body, target: target };
+}
+
 // ---------- مدقق الأرقام (بند ٢٩) ----------
 // بيجمع الأرقام اللي في الرسالة، ويقارنها بالإجمالي لو المستخدم كتبه.
 function numbersAudit(text) {
@@ -6496,6 +6513,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // ترجمة مع الحفاظ على التنسيق (بند ٤).
+  const translateReq = translateIntent(lastUserText);
+  if (translateReq && !attachments.length) {
+    send({ status: 'بترجم…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: translateReq.text }],
+        attachments: [],
+        system: 'انت مترجم محترف. ترجم النص لل' + translateReq.target + ' مع الحفاظ الحرفي على التنسيق: العناوين، النقط، الجداول، الأكواد، والأرقام زي ما هي. مترجمش أي حاجة زيادة، ومتضفش شرح.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أترجم دلوقتي.',
+      allFailedMessage: 'مش قادر أترجم دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // مدقق أرقام (بند ٢٩): جمع ومقارنة بالإجمالي، من غير موديل.
   const audit = numbersAudit(lastUserText);
