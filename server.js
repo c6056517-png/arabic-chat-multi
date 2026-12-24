@@ -2497,24 +2497,28 @@ async function searchAndAnswer(question, options) {
 
   // قاعدة الـ٣ شهور: رقم أقدم من كده ميتذكرش خالص، حتى لو كمعلومة قديمة.
   const asksPrice = /(سعر|أسعار|اسعار|بكام|سعره|بكام ده)/.test(String(question || ''));
+  let noFreshPrice = false;
   if (asksPrice && pages.length) {
     const stamps = pages.map((page) => Date.parse(page.publishedDate || '')).filter((n) => !isNaN(n));
     const newest = stamps.length ? Math.max.apply(null, stamps) : 0;
     if (!newest || newest < Date.now() - 90 * 24 * 3600 * 1000) {
       reply = 'مش لاقي سعر حديث ومؤكد للموضوع ده — أحدث مصدر لقيته أقدم من ٣ شهور، ومش هذكر رقم قديم ممكن يضلّلك.';
+      noFreshPrice = true;
     }
   }
 
   // ختم تاريخ المصدر: أي رد فيه رقم من صفحة لازم يقول الرقم ده من إمتى،
   // عشان رقم قديم ما يعديش كإنه حالي.
-  if (reply && pages.length && /[0-9\u0660-\u0669]/.test(reply) && !/\b20\d{2}\b|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}/.test(reply)) {
+  // رقم يعني رقمين ورا بعض على الأقل: «٣ شهور» في جملة رفض مش رقم من مصدر.
+  const hasFigure = /[0-9\u0660-\u0669]{2,}/.test(reply);
+  if (reply && !noFreshPrice && pages.length && hasFigure && !/\b20\d{2}\b|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}/.test(reply)) {
     const stamps = pages
       .map((page) => ({ url: page.url, at: Date.parse(page.publishedDate || '') }))
       .filter((item) => !isNaN(item.at))
       .sort((a, b) => b.at - a.at);
     if (stamps.length) {
       const newest = new Date(stamps[0].at).toISOString().slice(0, 10);
-      reply = String(reply).trim() + '\n\n(الأرقام دي من مصدر بتاريخ ' + newest + ')';
+      reply = String(reply).trim() + '\n\n(المصدر بتاريخ ' + newest + ')';
     } else {
       reply = String(reply).trim() + '\n\n(الصفحات اللي فتحتها مش مكتوب فيها تاريخ نشر، فخد الأرقام دي كتقديرية)';
     }
@@ -2907,12 +2911,48 @@ function extractActionPrompt(text) {
   return prompt || null;
 }
 
+// الطالب مش شايف محرّر معادلات: أي LaTeX لازم يتحوّل لنص مقروء قبل ما يوصله.
+// ده حزام أمان بعد تعليمات البرومبت، عشان ما يوصلوش \frac أو \( أبدًا.
+function plainMath(text) {
+  let out = String(text || '');
+  if (!/\\\(|\\\[|\$\$|\\[A-Za-z]{2,}/.test(out)) return out;
+  const greek = { alpha: 'ألفا', beta: 'بيتا', gamma: 'جاما', delta: 'دلتا', theta: 'ثيتا', lambda: 'لامبدا', mu: 'ميو', pi: 'π', rho: 'رو', sigma: 'سيجما', omega: 'أوميغا', Delta: 'دلتا', Sigma: 'سيجما', Omega: 'أوميغا' };
+  out = out.replace(/\\\[|\\\]|\\\(|\\\)/g, ' ');
+  out = out.replace(/\$\$?/g, ' ');
+  for (let i = 0; i < 3; i += 1) {
+    out = out.replace(/\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1) ÷ ($2)');
+  }
+  out = out.replace(/\\sqrt\s*\{([^{}]*)\}/g, 'جذر($1)');
+  out = out.replace(/\\[dt]?frac\b/g, '÷');
+  out = out.replace(/\\(?:times|cdot)\b/g, '×');
+  out = out.replace(/\\div\b/g, '÷');
+  out = out.replace(/\\approx\b/g, '≈');
+  out = out.replace(/\\leq?\b/g, '≤');
+  out = out.replace(/\\geq?\b/g, '≥');
+  out = out.replace(/\\neq\b/g, '≠');
+  out = out.replace(/\\pm\b/g, '±');
+  out = out.replace(/\\infty\b/g, '∞');
+  out = out.replace(/\\text\s*\{([^{}]*)\}/g, '$1');
+  out = out.replace(/\\mathrm\s*\{([^{}]*)\}/g, '$1');
+  out = out.replace(/\\(?:left|right)\b/g, '');
+  out = out.replace(/\\([A-Za-z]+)/g, (m, name) => greek[name] || name);
+  out = out.replace(/\^\s*\{([^{}]*)\}/g, '^$1');
+  out = out.replace(/_\s*\{([^{}]*)\}/g, '$1');
+  out = out.replace(/\^\s*([0-9A-Za-z+-]+)/g, '^$1');
+  out = out.replace(/_\s*([0-9A-Za-z+-]+)/g, '$1');
+  out = out.replace(/\\/g, ' ');
+  out = out.replace(/\s*×\s*/g, ' × ');
+  out = out.replace(/\s*÷\s*/g, ' ÷ ');
+  out = out.replace(/[ \t]{2,}/g, ' ');
+  return out.trim();
+}
+
 // الريأكت: الموديل بيكتب في أول سطر «ريأكت: 😄» وبعدها الرد.
 function splitReaction(text) {
   const raw = String(text || '');
   const match = raw.match(/^\s*(?:ريأكت|رياكت|تفاعل)\s*:\s*([^\n]{1,12})\n?/);
-  if (!match) return { reaction: '', reply: raw.trim() };
-  return { reaction: match[1].trim(), reply: raw.slice(match[0].length).trim() };
+  if (!match) return { reaction: '', reply: plainMath(raw.trim()) };
+  return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
 // ---------- البحث في الويب ----------
