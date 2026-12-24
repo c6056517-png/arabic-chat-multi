@@ -6342,7 +6342,7 @@ async function start() {
     (async () => {
       if (!store.enabled()) return;
       try {
-        const corpus = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'data', 'style-corpus.json'), 'utf8'));
+        const corpus = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'lib', 'style-corpus.json'), 'utf8'));
         const saved = await store.seedStyleMaterial(corpus.items || []);
         console.log('[learn] style material ready: ' + saved + ' items');
       } catch (error) {
