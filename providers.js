@@ -33,9 +33,10 @@ const PROVIDERS = [
     name: 'Groq',
     keyEnv: 'GROQ_API_KEY',
     capabilities: ['chat'],
-    defaultModel: 'qwen/qwen3.8-27b',
+    // عربيته أنضف واحدة في المقارنة (٢٤/١٢): مفيش كلمات مكسّرة، ومابيخترعش أرقام.
+    defaultModel: 'openai/gpt-oss-120b',
     // بدائل على نفس المفتاح لو الموديل الأول رفض أو رجع فاضي.
-    modelFallbacks: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+    modelFallbacks: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
     modelEnv: 'GROQ_CHAT_MODEL',
     baseUrl: 'https://api.groq.com/openai/v1',
     baseUrlEnv: 'GROQ_CHAT_BASE_URL',
