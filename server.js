@@ -119,7 +119,7 @@ function withStoreTimeout(promise, ms, label) {
 
 function sanitizeReply(text) {
   if (typeof text !== 'string' || !text) return text;
-  let out = text;
+  let out = stripDeniedNames(text);
   out = out.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+/gm, '');
   out = out.replace(/\s+([،,.!؟])/g, '$1').replace(/([،,])\s*([،,.!؟])/g, '$2');
   out = out.replace(/[ \t]+$/gm, '').replace(/[،,][ \t]*$/gm, '');
@@ -3775,11 +3775,34 @@ function crisisReply(text, countryCode) {
 
 
 // اسم متخزّن بايظ (زي «ايه») بيتعامل كأنه مفيش اسم.
+// أسماء ممنوعة تمامًا: «عفرت» طلعت في ردود ميكي واتلخبطت مع اسم عمرو.
+// بتتشال من أي رد قبل ما يطلع، ومش بتتحفظ ومش بتتقرا من الذاكرة.
+const DENIED_NAMES = ['عفرت', 'عفريت'];
+function stripDeniedNames(text) {
+  let out = String(text || '');
+  if (!out) return out;
+  let changed = false;
+  for (const name of DENIED_NAMES) {
+    if (out.indexOf(name) < 0) continue;
+    changed = true;
+    out = out.split('يا ' + name).join('');
+    out = out.split(name).join('');
+  }
+  if (changed) {
+    out = out.replace(/[ \t]{2,}/g, ' ')
+      .replace(/\s+([،,.!؟])/g, '$1')
+      .replace(/^[،,.]\s*/gm, '')
+      .replace(/[ \t]+$/gm, '');
+  }
+  return out;
+}
+
 function safeName(value) {
   const name = String(value || '').trim();
   if (!name || name.length > 20) return '';
   const bad = ['ايه', 'إيه', 'اي', 'أي', 'ايش', 'إيش', 'مين', 'شنو', 'ليه', 'ازاي', 'فين', 'امتى', 'كام', 'هل', 'ميكي', 'مساعد', 'باسمي', 'بسمي'];
   if (bad.includes(name)) return '';
+  if (DENIED_NAMES.some((denied) => name.indexOf(denied) >= 0)) return '';
   return name;
 }
 
@@ -3980,6 +4003,14 @@ function isGreeting(text) {
   return /^(?:اهلا|أهلا|هاي|هلا|السلام عليكم|سلام عليكم|صباح الخير|مساء الخير|ازيك|ازيك يا|هاي يا|hello|hi)$/.test(bare);
 }
 
+// «مش اسمي عفرت» أو «اسمي مش كده»: المستخدم بينكر الاسم، فبنمسح المحفوظ
+// وبنبطّل ننادي بأي اسم — مش بنعتبره طلب تسمية.
+function nameDenialRequest(text) {
+  const t = reminders.normalize(String(text || ''));
+  const bare = t.replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /(?:^|\s)(?:انا\s+)?(?:مش\s+اسمي|اسمي\s+مش|مش\s+اسمى|اسمى\s+مش|مش\s+ده\s+اسمي|مش\s+اسمى\s+ده)(?:\s|$)/.test(bare);
+}
+
 // «اسمي عبد الرحمن وعندي ٢٠ سنة» -> بنشيل الكلام اللي بعد الاسم.
 const NAME_TAIL_STOP = ['وعندي', 'عندي', 'ومن', 'ومش', 'وبحب', 'وبدرس', 'وساكن', 'و', 'من', 'في', 'على', 'بس', 'وخلاص', 'ودي', 'وهو', 'وهي', 'ثم'];
 function trimNameTail(value) {
@@ -4120,10 +4151,8 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
     'لو حد كتب إنه بيفكر في إيذاء نفسه أو الانتحار: رد بهدوء ومن غير لوم، طمّنه إنه مش لوحده، اسأله سؤال مباشر هادي هل هو في أمان دلوقتي وفيه حد معاه، اعرض أرقام الطوارئ والدعم الرسمية للبلد (مصر: 16328 و123 و105 و15335)، شجّعه على الطوارئ لو الخطر فوري، ومتقفلش المحادثة. ممنوع تختلق أرقام لبلاد تانية.',
     prefsLines(prefs),
     'تاريخ النهاردة عندك من السيرفر: ' + cairoToday() + ' (بتوقيت القاهرة). أي سؤال عن تاريخ النهاردة أو اليوم أو الشهر استخدم التاريخ ده بالظبط، وممنوع تخترع تاريخ من دماغك.',
-    'اسمك ميكي دايمًا. لو سألك «انت مين» قول «أنا ميكي» ومتقولش اسم تاني لنفسك أبدًا.'
-      + (prefs && safeName(prefs.name)
-        ? ' الاسم «' + safeName(prefs.name).slice(0, 20) + '» ده اسم المستخدم اللي بيكلمك: نادي عليه بيه («يا ' + safeName(prefs.name).slice(0, 20) + '») لما يناسب، وممنوع تقول «أنا ' + safeName(prefs.name).slice(0, 20) + '».'
-        : ''),
+    'اسمك ميكي دايمًا. لو سألك «انت مين» قول «أنا ميكي» ومتقولش اسم تاني لنفسك أبدًا.',
+    'المستخدم اللي بيكلمك هو صاحب الحساب نفسه. ممنوع تخترع له اسم، وممنوع تناديه بأي اسم مش مكتوب في سطر «اسم المستخدم من الذاكرة». لو السطر مش موجود، كلمه من غير اسم خالص. اسم «عفرت» مش اسمه وممنوع يظهر في أي رد.',
     'متعرفش اسم المستخدم غير لو الاسم مكتوب فوق من ذاكرة السيرفر. لو مش مكتوب: متسألوش عن اسمه في الرد، ومتقولش أي اسم من عندك — الكود بيسأله في أول تحية. جاوب على السؤال اللي اتسأل وسيبه يكمل.',
     memory && memory.name ? 'اسم المستخدم من الذاكرة: ' + safeName(memory.name) + '.' : '',
     'ممنوع تنادي المستخدم باسم شغله أو دراسته أو صفته («يا محاسب»، «يا طالب»، «يا مهندس») — الوصف ده معلومة عنه مش اسم. الاسم اللي تنادي بيه هو اللي في سطر الاسم بس، ولو مفيش اسم ناديه من غير اسم.',
@@ -4592,10 +4621,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
     try {
       if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
-        const savedName = safeName(userPrefs && userPrefs.name);
-        event = Object.assign({}, event, {
-          reply: savedName ? ('أنا ' + savedName + '. اسأل براحتك.') : 'أنا المساعد اللي هنا. اسأل براحتك.',
-        });
+        event = Object.assign({}, event, { reply: 'أنا ميكي. اسأل براحتك.' });
       }
     } catch (_) {}
     // الرد بيخرج الأول، والتخزين بيكمل بعده. قاعدة البيانات بتاخد ثواني في النداء
@@ -5283,7 +5309,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // سؤال «انت مين / اسمك ايه»: بنجاوب من الاسم المحفوظ، مش بنسيب الموديل
   // يقول «مساعد شخصي» أو يعدّد قدراته.
   if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك)\s*[؟?!.\s]*$/i.test(reminders.normalize(lastUserText).trim())) {
-    const savedName = safeName(userPrefs && userPrefs.name);
     return finish({
       done: true,
       reply: 'أنا ميكي — مساعد عربي للدراسة والشرح والتلخيص. اسألني أي حاجة.',
@@ -5299,6 +5324,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     memory = await store.getMemory(memoryOwner).catch(() => ({ name: '', notes: [] }));
   }
   let knownUserName = safeName(memory.name);
+  // اسم محفوظ بس مرفوض (زي «عفرت»): بنمسحه من السيرفر عشان ميرجعش تاني.
+  if (memory.name && !knownUserName) {
+    store.clearMemoryName(memoryOwner).catch(() => {});
+    memory.name = '';
+  }
   if (!knownUserName && req.mikiUser && req.mikiUser.sub) {
     const prof = await store.getUser(req.mikiUser.sub).catch(() => null);
     knownUserName = safeName(prof && prof.display_name);
@@ -5396,6 +5426,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({
       done: true,
       reply: knownUserName ? ('اسمك ' + knownUserName + '.') : 'متعرفش اسمك لسه. أنادي عليك إيه؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // إنكار الاسم: «بس أنا مش اسمي عفرت» — بنمسح الاسم المحفوظ فورًا.
+  if (nameDenialRequest(lastUserText)) {
+    await store.clearMemoryName(memoryOwner).catch(() => {});
+    if (req.mikiUser && req.mikiUser.sub) {
+      await store.clearUserName(req.mikiUser.sub).catch(() => {});
+    }
+    await store.markNameAsked(memoryOwner).catch(() => {});
+    return finish({
+      done: true,
+      reply: 'تمام، شلت الاسم. مش هسميك بأي اسم ومش هخترع واحد. لو عايز أناديك بحاجة معينة قولهالي.',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
