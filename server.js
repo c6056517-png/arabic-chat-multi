@@ -1645,6 +1645,39 @@ async function buildThreeLevels(topic, attachments) {
   return outcome && outcome.result ? String(outcome.result).trim() : '';
 }
 
+// ---------- حل المسألة خطوة خطوة مع خطوة للطالب (بند ٦٧) ----------
+const STEPWISE_WORDS = /(خطوه\s*بخطوه|خطوه\s*خطوه|خطوة\s*بخطوة|حلها\s*خطوه|حل\s*خطوه|سيبلي\s*خطوه|سيب\s*خطوه|سيبتلي\s*خطوه|اسيب\s*خطوه|احل\s*خطوه)/;
+
+function stepwiseIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 400) return null;
+  if (!STEPWISE_WORDS.test(t)) return null;
+  return { text: String(text || '') };
+}
+
+async function buildStepwise(text, attachments) {
+  const system =
+    'انت مدرس بيحل مسألة مع الطالب خطوة خطوة. ' +
+    'الشكل: رقّم كل خطوة (١، ٢، ٣…) واكتب في كل خطوة إيه اللي بتعمله وليه. ' +
+    'آخر خطوة متحلهاش: اكتب «دورك:» وبعدها الخطوة الأخيرة كسؤال، واقف. ' +
+    'قواعد: ممنوع تقفز خطوة، ممنوع تخترع معطيات مش في المسألة، ولو المسألة ناقصة بيانات قول الناقص واسأل عنه بدل ما تفترض. ' +
+    'بالعامية المصرية، والرموز الرياضية زي ما هي.';
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: attachments || [],
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: [{ role: 'user', content: text }],
+        attachments: attachments && attachments.length ? attachments : [],
+        system: system,
+      }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  return outcome && outcome.result ? String(outcome.result).trim() : '';
+}
+
 // ---------- توقّع أسئلة الامتحان من الملف ----------
 const PREDICT_WORDS = /(اسئله متوقعه|أسئلة متوقعة|توقعات الامتحان|توقعات الامتحانات|توقع اسئله|توقع أسئلة|اسئله محتمله|أسئلة محتملة|الاسئله اللي ممكن تيجي|الأسئلة اللي ممكن تيجي|هات اسئله متوقعه|هات أسئلة متوقعة)/;
 
@@ -5768,6 +5801,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+  }
+
+  // حل خطوة خطوة مع خطوة للطالب.
+  const stepReq = stepwiseIntent(lastUserText);
+  if (stepReq) {
+    send({ status: 'بحلها معاك خطوة خطوة…' });
+    const steps = await buildStepwise(stepReq.text, attachments);
+    if (steps) {
+      return finish({ done: true, reply: steps, provider: 'ميكي', provider_name: 'ميكي' });
+    }
   }
 
   // نفس الشرح على ٣ مستويات: بنحاول الأول، ولو المزوّد مش راضي بنكمّل المسار العادي.
