@@ -5317,6 +5317,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // «انت متضاف لجروب بيتشات ولا لسه»: الحقيقة من الكود مش من الموديل.
   if (isGroupMembershipQuestion(lastUserText)) {
+    askNameNow = false;
     return finish({
       done: true,
       reply: 'أنا بتكلمك هنا في الشات ده بس — مش متضاف لأي جروب، ومفيش جروبات متوصلة بيا دلوقتي. لو عايز تضيفني لجروب، ده حاجة تانية بتتظبط لوحدها.',
@@ -5452,6 +5453,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // إنكار الاسم: «بس أنا مش اسمي عفرت» — بنمسح الاسم المحفوظ فورًا.
   if (nameDenialRequest(lastUserText)) {
+    askNameNow = false;
     await store.clearMemoryName(memoryOwner).catch(() => {});
     if (req.mikiUser && req.mikiUser.sub) {
       await store.clearUserName(req.mikiUser.sub).catch(() => {});
@@ -5467,6 +5469,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // اسم المستخدم: «اسمي عمرو» أو «ناديني عمرو».
   const userWantedName = userRenameRequest(lastUserText);
+  // اسم مرفوض («عفرت») مش بيتحفظ أصلًا، وبنقول للمستخدم إننا مش هنسميه بيه.
+  if (userWantedName && DENIED_NAMES.some((denied) => userWantedName.indexOf(denied) >= 0)) {
+    askNameNow = false;
+    await store.clearMemoryName(memoryOwner).catch(() => {});
+    await store.markNameAsked(memoryOwner).catch(() => {});
+    return finish({
+      done: true,
+      reply: 'الاسم ده مش هسميك بيه. مش هسميك بأي اسم، ولو عايز اسم معين قولهولي بنفسك.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
   if (userWantedName) {
     if (req.mikiUser && req.mikiUser.sub) {
       await store.setUserName(req.mikiUser.sub, userWantedName).catch(() => {});
