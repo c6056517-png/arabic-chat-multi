@@ -395,6 +395,18 @@ async function main() {
     assert.ok(!res.progress || res.progress.kind !== 'checklist', 'طلعت قايمة من سؤال عادي');
   });
 
+  await check('التعلّم: /api/learn بيرد من غير كراش من غير قاعدة بيانات', async () => {
+    const res = await api(full, '/api/learn');
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.enabled, false);
+    assert.deepStrictEqual(res.body.items, []);
+  });
+
+  await check('التعلّم: طلب سكريبت بيوصل للموديل وبيرجّع نص', async () => {
+    const res = await stream(full, 'اكتبلي سكريبت شورت عن تنظيم الوقت');
+    assert.ok(String(res.reply || '').length > 20, 'رد فاضي');
+  });
+
   await check('مسار مش موجود = 404 عربي', async () => {
     const res = await api(full, '/api/nothing');
     assert.strictEqual(res.status, 404);

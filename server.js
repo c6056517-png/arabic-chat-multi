@@ -462,6 +462,59 @@ function progressIntent(text) {
   return { kind: kind, days: days, daysGiven: daysGiven, text: String(text || '') };
 }
 
+// ---------- كتابة سكريبت بقواعد الفريق (حلقة التعلّم) ----------
+const SCRIPT_WORDS = /(سكريبت|اسكريبت|script|نص\s+الفيديو|كلام\s+الفيديو|شورت\s+عن|فيديو\s+شورت)/;
+
+function scriptIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 300) return null;
+  if (!SCRIPT_WORDS.test(t)) return null;
+  if (!/(اكتب|اعمل|جهز|هات|عايز|محتاج|حضر)/.test(t)) return null;
+  const topic = String(text || '')
+    .replace(/(اكتبلي|اكتب\s+لي|اكتب|اعملي|اعمل\s+لي|اعمل|جهزلي|جهز|هاتلي|هات|عايز|محتاج|حضر)/g, ' ')
+    .replace(/(سكريبت|اسكريبت|script)/gi, ' ')
+    .replace(/(شورت|short|شورتس|فيديو|يوتيوب|youtube)/gi, ' ')
+    .replace(/\bعن\b/g, ' ')
+    .replace(/[؟?!.،:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { topic: topic.slice(0, 140) };
+}
+
+async function buildScript(topic, attachments) {
+  const rules = await store.listStyleMaterial(['rule', 'hook']).catch(() => []);
+  const examples = await store.listStyleMaterial(['script', 'correction']).catch(() => []);
+  const ruleLines = rules.filter((item) => item.kind === 'rule').map((item) => '- ' + item.title + ': ' + item.body);
+  const hookLines = rules.filter((item) => item.kind === 'hook').map((item) => '- ' + item.title + ': ' + item.body);
+  const exampleLines = examples.map((item) => '- ' + item.title + ': ' + item.body);
+  const system = [
+    'انت كاتب سكريبتات شورتس بالعامية المصرية لفريق عمرو.',
+    'قواعد الفريق اللي لازم تمشي عليها بالحرف:',
+    ruleLines.join('\n'),
+    hookLines.length ? 'صيغ الهوكس المعتمدة (اختار واحدة وابدأ بيها):\n' + hookLines.join('\n') : '',
+    exampleLines.length ? 'سكريبتات وتصحيحات معتمدة من الفريق (اتعلم منها الأسلوب):\n' + exampleLines.join('\n') : '',
+    'الشكل المطلوب:',
+    '١) الهوك (أول ٣ ثواني) — سطر واحد.',
+    '٢) المتن — من ٢ لـ٤ نقط، كل نقطة سطر قصير.',
+    '٣) القفلة — نداء أو سؤال للكومنتات.',
+    '٤) آخر سطر: «المدة المتوقعة: X ثانية» محسوبة على سرعة قراءة عادية.',
+    'ممنوع: أرقام من غير مصدر، «دراسات بتقول»، فصحى، أكتر من فكرة واحدة، أو تكرار هوك من سكريبت قديم.',
+  ].filter(Boolean).join('\n');
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: attachments || [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: 'الموضوع: ' + (topic || 'اختار موضوع من غير تكرار') }],
+      attachments: attachments && attachments.length ? attachments : [],
+      system: system,
+    }),
+    emptyMessage: 'كتابة السكريبت مش متاحة دلوقتي.',
+    allFailedMessage: 'مقدرتش أكتب السكريبت دلوقتي، جرّب تاني.',
+  });
+  return { text: outcome.result, used: { rules: ruleLines.length, hooks: hookLines.length, examples: exampleLines.length } };
+}
+
 // ---------- قايمة مهام من الكلام العادي (بند ١٥) ----------
 // «لازم أذاكر الفصل التالت، وأخلص الواجب، وأراجع الرياضيات» → قايمة مهام.
 const TASK_MARKERS = /(لازم|ضروري|ضرورى|عندي|محتاج|ورايا|مطلوب\s+مني|المفروض|ناوي|نفسي\s+أ|نفسي\s+ا)/;
@@ -3532,6 +3585,12 @@ app.delete('/api/progress/:id', asyncRoute(async (req, res) => {
   res.json({ ok: true, id: req.params.id });
 }));
 
+app.get('/api/learn', asyncRoute(async (_req, res) => {
+  if (!store.enabled()) return res.json({ enabled: false, items: [] });
+  const items = await store.listStyleMaterial();
+  res.json({ enabled: true, count: items.length, items: items });
+}));
+
 app.get('/api/capabilities', (_req, res) => {
   res.json(capabilitiesPayload());
 });
@@ -5937,6 +5996,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
   }
 
+  // طلب كتابة سكريبت: بيكتب بقواعد الفريق المخزّنة، ويقول استخدم إيه.
+  const scriptReq = scriptIntent(lastUserText);
+  if (scriptReq) {
+    send({ status: 'بكتب السكريبت بقواعد الفريق…' });
+    const script = await buildScript(scriptReq.topic, attachments).catch(() => null);
+    if (script && script.text) {
+      const used = script.used || {};
+      const footer = '\n\n— اتكتب بقواعد الفريق: ' + (used.rules || 0) + ' قاعدة، ' + (used.hooks || 0) + ' صيغة هوك' + ((used.examples || 0) ? '، و' + used.examples + ' سكريبت معتمد' : ' (مفيش سكريبتات معتمدة متسجلة لسه)') + '.';
+      return finish({ done: true, reply: script.text + footer, provider: 'ميكي', provider_name: 'ميكي' });
+    }
+  }
+
   // كلام عادي فيه أكتر من مهمة → قايمة مهام.
   const speechTasks = tasksFromSpeech(lastUserText);
   if (speechTasks && !progressIntent(lastUserText)) {
@@ -6267,6 +6338,17 @@ async function start() {
     } catch (_) {}
     // مفاتيح المزوّدين: البيئة الأول، وبعدها إعداد مخزّن في قاعدة البيانات.
     // المفتاح بيفضل في السيرفر، مش بيتبعت لأي عميل ومش بيتكتب في اللوج.
+    // مواد التعلّم: بتتحمّل من ملف في الريبو لكل النسخ، عشان تفضل موجودة بعد أي نشر.
+    (async () => {
+      if (!store.enabled()) return;
+      try {
+        const corpus = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'data', 'style-corpus.json'), 'utf8'));
+        const saved = await store.seedStyleMaterial(corpus.items || []);
+        console.log('[learn] style material ready: ' + saved + ' items');
+      } catch (error) {
+        console.warn('[learn] seed failed: ' + String((error && error.message) || error).slice(0, 160));
+      }
+    })();
     (async () => {
       if (!store.enabled()) return;
       for (const provider of registry) {
