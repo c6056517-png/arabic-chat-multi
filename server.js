@@ -451,6 +451,8 @@ function progressIntent(text) {
   const t = reminders.normalize(text);
   // سؤال أخبار مش طلب شريط تقدم، حتى لو فيه حروف «بار».
   if (/(اخبار|أخبار|news)/.test(t) && !/(شريط|شرايط|جدول|تقدم|مهام|تشيك)/.test(t)) return null;
+  // طلب رسم بياني من جدول مش كارت شيك ليست.
+  if (/(رسم بياني|رسمه بيانيه|رسمة بيانية|شارت|chart|جراف)/.test(t)) return null;
   if (!PROGRESS_WORDS.test(t)) return null;
   const wantsBars = BAR_WORDS.test(t);
   const wantsTable = CHECK_WORDS.test(t);
@@ -3074,6 +3076,74 @@ function splitReaction(text) {
   const match = raw.match(/^\s*(?:ريأكت|رياكت|تفاعل)\s*:\s*([^\n]{1,12})\n?/);
   if (!match) return { reaction: '', reply: plainMath(raw.trim()) };
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
+}
+
+// ---------- رسم بياني من جدول (بند ٤١) ----------
+function chartIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(رسم بياني|رسمه بيانيه|رسمة بيانية|شارت|chart|جراف|اعمل رسم|حوّل الجدول|حول الجدول)/.test(t)) return null;
+  const rows = parseChartRows(String(text || ''));
+  if (rows.length < 2) return null;
+  const titleMatch = String(text || '').match(/(?:عنوانه|بعنوان|اسمه)\s+([^\n]{2,40})/);
+  return { rows: rows.slice(0, 12), title: titleMatch ? titleMatch[1].trim() : '' };
+}
+
+// بيقرا الجدول من الكلام: | أ | ٥ | أو «أ: ٥» أو «أ, 5».
+function parseChartRows(text) {
+  const toNumber = (value) => {
+    const digits = String(value || '')
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[^\d.\-]/g, '');
+    const n = Number(digits);
+    return Number.isFinite(n) ? n : null;
+  };
+  const rows = [];
+  const seen = new Set();
+  const push = (label, value) => {
+    const clean = String(label || '').replace(/[*_`]/g, '').trim();
+    if (!clean || clean.length > 30 || seen.has(clean)) return;
+    const n = toNumber(value);
+    if (n === null) return;
+    seen.add(clean);
+    rows.push({ label: clean, value: n });
+  };
+  String(text || '').split(/\n+/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (/^\|?[\s:\-|]+\|[\s:\-|]*$/.test(trimmed)) return;
+    if (trimmed.indexOf('|') > -1) {
+      const cells = trimmed.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()).filter(Boolean);
+      if (cells.length >= 2) push(cells[0], cells[cells.length - 1]);
+      return;
+    }
+    const m = trimmed.match(/^(.{2,30}?)\s*[:=,،]\s*(-?[\d٠-٩.,]+)\s*%?$/);
+    if (m) push(m[1], m[2]);
+  });
+  return rows;
+}
+
+function buildChartSvg(rows, title) {
+  const width = 900;
+  const rowH = 46;
+  const padTop = title ? 70 : 30;
+  const height = padTop + rows.length * rowH + 40;
+  const max = Math.max.apply(null, rows.map((r) => Math.abs(r.value))) || 1;
+  const barMax = width - 320;
+  const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const parts = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif">',
+    '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
+  ];
+  if (title) parts.push('<text x="' + (width - 30) + '" y="44" font-size="26" fill="#1f2937" text-anchor="end">' + esc(title) + '</text>');
+  rows.forEach((row, index) => {
+    const y = padTop + index * rowH;
+    const len = Math.max(4, Math.round((Math.abs(row.value) / max) * barMax));
+    parts.push('<rect x="' + (width - 30 - barMax) + '" y="' + y + '" width="' + len + '" height="30" rx="6" fill="#2563eb" opacity="' + (0.55 + (index % 3) * 0.15).toFixed(2) + '"/>');
+    parts.push('<text x="' + (width - 40) + '" y="' + (y + 22) + '" font-size="18" fill="#111827" text-anchor="end">' + esc(row.label) + '</text>');
+    parts.push('<text x="' + (width - 40 - barMax - 10) + '" y="' + (y + 22) + '" font-size="17" fill="#374151" text-anchor="start">' + esc(String(row.value)) + '</text>');
+  });
+  parts.push('</svg>');
+  return parts.join('');
 }
 
 // ---------- إجابات بمصدر من مصادر مجانية بتشتغل فعلًا ----------
@@ -6378,6 +6448,23 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // رسم بياني من جدول (بند ٤١): بنعمله من الكلام نفسه، من غير موديل.
+  const chartReq = chartIntent(lastUserText);
+  if (chartReq && !attachments.length) {
+    send({ status: 'برسم الجدول…' });
+    try {
+      const svg = buildChartSvg(chartReq.rows, chartReq.title);
+      const dataUrl = 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64');
+      return finish({
+        done: true,
+        reply: 'دي الرسوم البيانية للجدول (' + chartReq.rows.length + ' صف).',
+        image: dataUrl,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    } catch (_) { /* نكمّل عادي */ }
+  }
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
     // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
