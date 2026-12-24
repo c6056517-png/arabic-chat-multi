@@ -34,6 +34,13 @@ const PROVIDERS = [
     keyEnv: 'OPENROUTER_API_KEY',
     capabilities: ['chat'],
     defaultModel: 'prime-intellect/intellect-4:free',
+    // بدائل مجانية بنفس القدرة: لو الأول مضروب 429 بنكمّل على اللي بعده.
+    modelFallbacks: [
+      'google/gemma-4-31b-it:free',
+      'z-ai/glm-5.3:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'google/gemma-4-26b-a4b-it:free',
+    ],
     modelEnv: 'OPENROUTER_MODEL',
     baseUrl: 'https://openrouter.ai/api/v1',
     baseUrlEnv: 'OPENROUTER_BASE_URL',
