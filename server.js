@@ -2429,6 +2429,21 @@ async function searchAndAnswer(question, options) {
     }
   }
 
+  // ختم تاريخ المصدر: أي رد فيه رقم من صفحة لازم يقول الرقم ده من إمتى،
+  // عشان رقم قديم ما يعديش كإنه حالي.
+  if (reply && pages.length && /[0-9\u0660-\u0669]/.test(reply) && !/\b20\d{2}\b|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}/.test(reply)) {
+    const stamps = pages
+      .map((page) => ({ url: page.url, at: Date.parse(page.publishedDate || '') }))
+      .filter((item) => !isNaN(item.at))
+      .sort((a, b) => b.at - a.at);
+    if (stamps.length) {
+      const newest = new Date(stamps[0].at).toISOString().slice(0, 10);
+      reply = String(reply).trim() + '\n\n(الأرقام دي من مصدر بتاريخ ' + newest + ')';
+    } else {
+      reply = String(reply).trim() + '\n\n(الصفحات اللي فتحتها مش مكتوب فيها تاريخ نشر، فخد الأرقام دي كتقديرية)';
+    }
+  }
+
   if (!reply && pages.length) {
     // ممنوع نرمي نص الصفحات الخام للقارئ: لو الموديل مردّش، بنقول الحقيقة بس.
     reply = 'فتحت الصفحات دي بس مقدرتش أطلع منها إجابة مؤكدة. جرّب تسألني تاني بعد شوية.';
