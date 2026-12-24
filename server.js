@@ -3078,6 +3078,53 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- مدقق الأرقام (بند ٢٩) ----------
+// بيجمع الأرقام اللي في الرسالة، ويقارنها بالإجمالي لو المستخدم كتبه.
+function numbersAudit(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(راجع|دقق|اتأكد|صحح|شيك)/.test(t)) return null;
+  if (!/(ارقام|أرقام|حساب|جمع|اجمالي|إجمالي|مجموع|فاتوره|فاتورة)/.test(t)) return null;
+  const toNumber = (value) => {
+    const digits = String(value || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^\d.\-]/g, '');
+    if (!digits) return null;
+    const n = Number(digits);
+    return Number.isFinite(n) ? n : null;
+  };
+  const rows = [];
+  let statedTotal = null;
+  String(text || '').split(/\n+/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const totalMatch = trimmed.match(/(?:الاجمالي|الإجمالي|المجموع|اجمالي|إجمالي)\s*[:=]?\s*(-?[\d٠-٩.,]+)/);
+    if (totalMatch) { statedTotal = toNumber(totalMatch[1]); return; }
+    const cells = trimmed.indexOf('|') > -1
+      ? trimmed.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()).filter(Boolean)
+      : trimmed.split(/[،,]/).map((c) => c.trim()).filter(Boolean);
+    const last = cells[cells.length - 1];
+    const value = toNumber(last);
+    if (value === null) return;
+    const label = cells.length > 1 ? cells[0] : '';
+    rows.push({ label: label, value: value });
+  });
+  if (rows.length < 2) return null;
+  const sum = rows.reduce((acc, row) => acc + row.value, 0);
+  const fmt = (n) => (Math.round(n * 100) / 100).toLocaleString('en-US');
+  const lines = ['راجعت الأرقام: ' + rows.length + ' بند.'];
+  rows.slice(0, 12).forEach((row) => lines.push('• ' + (row.label ? row.label + ': ' : '') + fmt(row.value)));
+  lines.push('المجموع اللي حسبته: ' + fmt(sum));
+  if (statedTotal !== null) {
+    const diff = Math.round((sum - statedTotal) * 100) / 100;
+    if (Math.abs(diff) < 0.01) {
+      lines.push('الإجمالي اللي انت كاتبه (' + fmt(statedTotal) + ') مظبوط ✅');
+    } else {
+      lines.push('الإجمالي اللي انت كاتبه ' + fmt(statedTotal) + ' مش مطابق — الفرق ' + fmt(diff) + ' (' + (diff > 0 ? 'زيادة' : 'ناقص') + ') ❌');
+    }
+  } else {
+    lines.push('مفيش إجمالي مكتوب في الرسالة، فدي نتيجة الجمع بس.');
+  }
+  return lines.join('\n');
+}
+
 // ---------- رسم بياني من جدول (بند ٤١) ----------
 function chartIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6449,6 +6496,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // مدقق أرقام (بند ٢٩): جمع ومقارنة بالإجمالي، من غير موديل.
+  const audit = numbersAudit(lastUserText);
+  if (audit) return finish({ done: true, reply: audit, provider: 'ميكي', provider_name: 'ميكي' });
 
   // رسم بياني من جدول (بند ٤١): بنعمله من الكلام نفسه، من غير موديل.
   const chartReq = chartIntent(lastUserText);
