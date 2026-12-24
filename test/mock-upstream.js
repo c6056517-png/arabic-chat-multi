@@ -118,6 +118,12 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (provider === 'groq') {
+    // نفس المسار بيخدم التفريغ الصوتي (whisper) والشات (openai-chat).
+    if (pathname.includes('/chat/completions')) {
+      return json(res, 200, {
+        choices: [{ message: { role: 'assistant', content: 'رد تجريبي من Groq' } }],
+      });
+    }
     return json(res, 200, { text: 'ده نص تجريبي اتفهّم من التسجيل.' });
   }
 
