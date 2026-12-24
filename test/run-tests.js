@@ -101,6 +101,22 @@ async function api(base, pathname, options = {}) {
   return { status: res.status, body: json, text };
 }
 
+// المسار اللي الواجهة بتستخدمه فعلًا: ستريم SSE، بنرجّع آخر إيفنت.
+async function stream(base, text) {
+  const res = await fetch(base + '/api/chat/stream', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ messages: [{ role: 'user', content: text }], settings: {} }),
+  });
+  const raw = await res.text();
+  const frames = raw.split('\n').filter((line) => line.startsWith('data: ')).map((line) => line.slice(6));
+  let last = {};
+  for (const frame of frames) {
+    try { last = JSON.parse(frame); } catch (error) { /* سطر مش JSON */ }
+  }
+  return last;
+}
+
 async function control(payload) {
   const res = await fetch(MOCK + '/__control', {
     method: 'POST',
@@ -365,6 +381,18 @@ async function main() {
     const res = await api(full, '/api/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'احفظ كلمة الميتوكوندريا' }] } });
     assert.strictEqual(res.status, 200);
     assert.ok(res.body.reply && res.body.reply.length > 5, 'رد فاضي');
+  });
+
+  await check('قايمة مهام من كلام عادي: بترجع كارت شيك ليست', async () => {
+    const res = await stream(full, 'لازم أذاكر الفصل التالت، وأخلص الواجب، وأراجع الرياضيات بكرة');
+    assert.ok(res.progress && res.progress.kind === 'checklist', 'مفيش كارت قايمة');
+    assert.strictEqual(res.progress.items.length, 3);
+    assert.ok(String(res.reply || '').includes('قايمة'), res.reply);
+  });
+
+  await check('جملة عادية مش قايمة مهام', async () => {
+    const res = await stream(full, 'اشرحلي الجاذبية');
+    assert.ok(!res.progress || res.progress.kind !== 'checklist', 'طلعت قايمة من سؤال عادي');
   });
 
   await check('مسار مش موجود = 404 عربي', async () => {

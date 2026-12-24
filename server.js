@@ -462,6 +462,26 @@ function progressIntent(text) {
   return { kind: kind, days: days, daysGiven: daysGiven, text: String(text || '') };
 }
 
+// ---------- قايمة مهام من الكلام العادي (بند ١٥) ----------
+// «لازم أذاكر الفصل التالت، وأخلص الواجب، وأراجع الرياضيات» → قايمة مهام.
+const TASK_MARKERS = /(لازم|ضروري|ضرورى|عندي|محتاج|ورايا|مطلوب\s+مني|المفروض|ناوي|نفسي\s+أ|نفسي\s+ا)/;
+
+function tasksFromSpeech(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length < 12 || raw.length > 400) return null;
+  if (/[؟?]/.test(raw)) return null;
+  const t = reminders.normalize(raw);
+  if (!TASK_MARKERS.test(t)) return null;
+  // بنقسم على الفواصل و«و» اللي بعدها فعل، مش على كل «و».
+  const parts = raw
+    .split(/\n|،|؛|\s+و(?=\s*(?:أ|ا|ن)?[\u0600-\u06FF]{3,})/)
+    .map((piece) => piece.replace(/^\s*(?:و|ثم)\s+/, '').replace(/[.!]+$/, '').trim())
+    .filter((piece) => piece.length >= 4 && piece.split(/\s+/).length >= 2);
+  if (parts.length < 2) return null;
+  const items = parts.slice(0, 12).map((piece) => ({ day: '', task: piece.slice(0, 120), done: false }));
+  return { items: items, title: 'قايمة مهام' };
+}
+
 function parseJsonArray(raw) {
   const text = String(raw || '').replace(/```json|```/g, '').trim();
   const start = text.indexOf('[');
@@ -5908,6 +5928,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
     return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+  }
+
+  // كلام عادي فيه أكتر من مهمة → قايمة مهام.
+  const speechTasks = tasksFromSpeech(lastUserText);
+  if (speechTasks && !progressIntent(lastUserText)) {
+    const listTable = {
+      id: 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      conversationId: progressConvId,
+      kind: 'checklist',
+      title: speechTasks.title,
+      items: speechTasks.items,
+    };
+    if (store.enabled()) await store.saveProgress(store.ownerOf(req), listTable).catch(() => {});
+    const lines = speechTasks.items.map((item, index) => (index + 1) + '. ' + item.task);
+    return finish({
+      done: true,
+      reply: 'عملتلك قايمة من كلامك (' + speechTasks.items.length + '):\n' + lines.join('\n') + '\n\nقولّي «خلصت الأولى» أو علّم على اللي خلصته.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      progress: listTable,
+    });
   }
 
   // قاموس المذاكرة: حفظ مصطلح أو عرض اللي اتحفظ.
