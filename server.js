@@ -4260,8 +4260,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 4000, 'addMessage(user)');
-      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 4000, 'addMessage(assistant)');
+      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 12000, 'addMessage(user)');
+      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 12000, 'addMessage(assistant)');
       if (!convId) return;
       const list = await withStoreTimeout(store.listConversations(owner), 4000, 'listConversations');
       const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
@@ -4269,7 +4269,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
       }
     })();
-    return withStoreTimeout(save, 9000, 'saveHistory').catch(() => null);
+    return withStoreTimeout(save, 25000, 'saveHistory').catch(() => null);
   };
   const finish = async (event) => {
     try { if (watchdog) clearTimeout(watchdog); } catch (_) {}
@@ -4292,10 +4292,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         });
       }
     } catch (_) {}
+    // الرد بيخرج الأول، والتخزين بيكمل بعده. قاعدة البيانات بتاخد ثواني في النداء
+    // الواحد، وكان المستخدم بيستنى الحفظ قبل ما يشوف إجابته — وده كان أكبر سبب للبطء.
+    let persistLater = null;
     try {
-      if (event && event.reply && !event.error) countUsageOnce();
-      if (event && event.reply && !event.error) await saveHistory(event.reply);
-      if (event && event.reply && !event.error) rememberReply(store.ownerOf(req), event.reply);
+      if (event && event.reply && !event.error) {
+        const replyForSave = event.reply;
+        persistLater = () => {
+          try { countUsageOnce(); } catch (_) {}
+          saveHistory(replyForSave).catch(() => {});
+          try { rememberReply(store.ownerOf(req), replyForSave); } catch (_) {}
+        };
+      }
     } catch (_) {}
     if (event && typeof event.reply === 'string') {
       const msgs = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
@@ -4313,6 +4321,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     send(event);
     if (!closed) res.end();
+    if (persistLater) {
+      try { persistLater(); } catch (_) {}
+    }
   };
 
   // حرس وقت: ممنوع رسالة تفضل من غير رد. لو المسار اتأخر، بنبعت رد بديل.
