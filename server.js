@@ -3001,16 +3001,29 @@ async function answerFromWebSafe(question) {
   return Promise.race([attempt, fallback]);
 }
 
+// بعض الفهارس بترجّع نتايج فاضية لطلبات من غير يوزر إيجنت متصفح.
+const SEARCH_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+
 async function searchIndex(query, index, limit) {
   const url =
     'https://freeserp.ai/api.php?index=' + encodeURIComponent(index) +
     '&size=' + limit + '&q=' + encodeURIComponent(String(query).slice(0, 200));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
+  const started = Date.now();
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    const data = await res.json();
-    return ((data && data.results) || []).map((item) => ({
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'user-agent': SEARCH_USER_AGENT, accept: 'application/json' },
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (error) { data = null; }
+    const rows = (data && data.results) || [];
+    // سطر واحد لكل بحث: من غير ده كنا بنشوف «مفيش نتايج» من غير ما نعرف السبب.
+    console.log('[search] index=' + index + ' status=' + res.status + ' n=' + rows.length + ' ms=' + (Date.now() - started) + ' qlen=' + String(query).length + (rows.length ? '' : ' body=' + String(text).slice(0, 160)));
+    if (!res.ok) return [];
+    return rows.map((item) => ({
       url: item.url,
       domain: item.domain || '',
       title: item.title || item.domain || item.url,
@@ -3018,6 +3031,7 @@ async function searchIndex(query, index, limit) {
       index: index,
     }));
   } catch (error) {
+    console.log('[search] index=' + index + ' FAILED ms=' + (Date.now() - started) + ' reason=' + String((error && error.message) || error).slice(0, 160));
     return [];
   } finally {
     clearTimeout(timer);
