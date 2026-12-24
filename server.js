@@ -331,7 +331,14 @@ async function checkQuota(owner, kind) {
 
 async function countUsage(owner, kind) {
   if (!store.enabled()) return;
-  try { await withStoreTimeout(store.bumpUsage(owner, kind), 3000, 'bumpUsage(' + kind + ')'); } catch (_) {}
+  try {
+    await withStoreTimeout(store.bumpUsage(owner, kind), 6000, 'bumpUsage(' + kind + ')');
+  } catch (error) {
+    try {
+      console.log('[store] bumpUsage FAILED kind=' + kind + ' owner=' + String(owner).slice(0, 24) +
+        ' reason=' + String((error && error.message) || error).slice(0, 120));
+    } catch (_) {}
+  }
 }
 
 // سقف القراية التقيلة: ملف PDF أو رابط بيتقرا فعلًا. بيتحسب مرة واحدة لكل شغلة.
@@ -4270,7 +4277,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
       }
     })();
-    return withStoreTimeout(save, 25000, 'saveHistory').catch(() => null);
+    // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
+    return withStoreTimeout(save, 25000, 'saveHistory').catch((error) => {
+      try {
+        console.log('[store] saveHistory FAILED owner=' + String(owner).slice(0, 24) +
+          ' conv=' + String(convId || '-').slice(0, 24) +
+          ' replyLen=' + String(reply).length +
+          ' reason=' + String((error && error.message) || error).slice(0, 160));
+      } catch (_) {}
+      return null;
+    });
   };
   const finish = async (event) => {
     try { if (watchdog) clearTimeout(watchdog); } catch (_) {}
