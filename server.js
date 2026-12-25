@@ -7624,6 +7624,53 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  // مساحة مشاريع (بند ٦): مشروع بحالة وخطوة جاية.
+  const projectSave = String(lastUserText || '').match(/(?:مشروع جديد|مشروع)\s*[:\-]\s*([\s\S]{3,100})/i);
+  if (projectSave && store.enabled() && !/حاله|حالة|خطوه|خطوة/.test(reminders.normalize(String(lastUserText || '')))) {
+    const name = projectSave[1].replace(/\s+/g, ' ').trim();
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('مشروع: (جاري) ' + name).slice(0, 150)), 5000, 'addMemoryNote(project)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'فتحت مشروع «' + name + '» وحالته «جاري». قوللي «الخطوة الجاية في مشروع ' + name.slice(0, 30) + ': …» عشان أسجلها، و«مشاريعي» تشوف الكل.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  const projectStep = String(lastUserText || '').match(/(?:الخطوه الجايه|الخطوة الجاية|الخطوه الجايه في|next step)\s*(?:في)?\s*مشروع\s*([^:]{2,60})[:\-]\s*([\s\S]{3,140})/i);
+  if (projectStep && store.enabled()) {
+    const name = projectStep[1].trim();
+    const step = projectStep[2].replace(/\s+/g, ' ').trim();
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('خطوة مشروع: ' + name + ' = ' + step).slice(0, 150)), 5000, 'addMemoryNote(project-step)').catch(() => false);
+    return finish({ done: true, reply: 'سجلت الخطوة الجاية في مشروع «' + name + '»: ' + step, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  const projectStatus = String(lastUserText || '').match(/(?:حاله|حالة)\s*مشروع\s*([^:]{2,60})[:\-]?\s*(جاري|شغال|خلص|خلصت|متوقف|واقف|مؤجل|مؤجل)/i);
+  if (projectStatus && store.enabled()) {
+    const name = projectStatus[1].trim();
+    const wanted = /(خلص)/.test(projectStatus[2]) ? 'خلص' : (/(متوقف|واقف|مؤجل)/.test(projectStatus[2]) ? 'متوقف' : 'جاري');
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('حالة مشروع: ' + name + ' = ' + wanted).slice(0, 150)), 5000, 'addMemoryNote(project-status)').catch(() => false);
+    return finish({ done: true, reply: 'تمام، مشروع «' + name + '» بقى ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  if (/(مشاريعي|مساحه المشاريع|مساحة المشاريع|كل المشاريع)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const rawProjects = (memory.notes || []).filter((note) => String(note).indexOf('مشروع:') === 0);
+    if (!rawProjects.length) {
+      return finish({ done: true, reply: 'مفيش مشاريع مسجلة لسه. اكتب «مشروع: اسم المشروع» وأنا أفتحه.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const statusNotes = (memory.notes || []).filter((note) => String(note).indexOf('حالة مشروع:') === 0);
+    const stepNotes = (memory.notes || []).filter((note) => String(note).indexOf('خطوة مشروع:') === 0);
+    const lines = ['مشاريعك:'];
+    rawProjects.forEach((note, index) => {
+      const name = String(note).replace(/^مشروع:\s*/, '').replace(/^\([^)]*\)\s*/, '').trim();
+      const saved = statusNotes.filter((item) => String(item).indexOf(name.slice(0, 30)) > -1).slice(-1)[0];
+      const status = saved ? String(saved).split('=').slice(-1)[0].trim() : (String(note).match(/^\(([^)]*)\)/) || [null, 'جاري'])[1];
+      const step = stepNotes.filter((item) => String(item).indexOf(name.slice(0, 30)) > -1).slice(-1)[0];
+      lines.push((index + 1) + '. ' + name + ' — ' + status + (step ? ' | الخطوة الجاية: ' + String(step).split('=').slice(-1)[0].trim() : ''));
+    });
+    return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // تنظيم الأفكار (بند ٣): كل فكرة بقناتها وحالتها.
   const channelSave = String(lastUserText || '').match(/(?:فكره|فكرة)\s*(يوتيوب|شورتس|تيك توك|انستجرام|فيسبوك)?\s*[:\-]\s*([\s\S]{5,140})/i);
   if (channelSave && channelSave[2] && store.enabled() && /(فكره|فكرة)/.test(String(lastUserText || ''))) {
