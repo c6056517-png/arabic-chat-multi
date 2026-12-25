@@ -1191,7 +1191,54 @@ const lastPapers = new Map();
 const mistakesByOwner = new Map();
 const PAPER_TTL = 3 * 60 * 60 * 1000;
 
-const PAPER_WORDS = /(نموذج امتحان|امتحان كامل|امتحان تجريبي|امتحان بالدرجات|امتحان بدرجات|امتحان من الملف)/;
+const PAPER_WORDS = /(نموذج امتحان|امتحان كامل|امتحان تجريبي|امتحان بالدرجات|امتحان بدرجات|امتحان من الملف|امتحان بالوقت|امتحان موقوت|امتحان بمؤقته)/;
+
+// ---------- مؤقت الامتحان (بند ٦٢) ----------
+function examMinutes(text) {
+  const t = reminders.normalize(String(text || '')).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const match = t.match(/(\d{1,3})\s*(?:دقيقه|دقيقة|دقايق|دقائق)/);
+  const minutes = match ? Number(match[1]) : 0;
+  if (minutes >= 1) return Math.min(minutes, 180);
+  return /(بالوقت|موقوت|بمؤقته|مؤقت)/.test(t) ? 30 : 0;
+}
+
+function examTimerQuery(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 40) return false;
+  if (!/(الوقت|وقت)/.test(t)) return false;
+  return /(كام|باقي|باقى|فاضل|خلص)/.test(t);
+}
+
+function examRemainingMs(saved) {
+  if (!saved || !saved.startedAt || !saved.minutes) return null;
+  return saved.minutes * 60000 - (Date.now() - saved.startedAt);
+}
+
+function humanDuration(ms) {
+  const totalSeconds = Math.max(0, Math.round(Math.abs(ms) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (!minutes) return seconds + ' ثانية';
+  return seconds ? minutes + ' دقيقة و' + seconds + ' ثانية' : minutes + ' دقيقة';
+}
+
+function examTimerStartLine(minutes) {
+  return 'الوقت بدأ: عندك ' + minutes + ' دقيقة. اكتب «الوقت كام» في أي وقت، ولما تبعت إجاباتك هحسبلك الوقت اللي أخدته.';
+}
+
+function examTimerStatusLine(saved) {
+  const left = examRemainingMs(saved);
+  if (left === null) return '';
+  if (left > 0) return 'فاضل لك ' + humanDuration(left) + ' من ' + saved.minutes + ' دقيقة.';
+  return 'الوقت خلص من ' + humanDuration(left) + '. ابعت إجاباتك وأنا أصححها وأقولك الوقت اللي أخدته.';
+}
+
+function examTimeTakenLine(saved) {
+  const left = examRemainingMs(saved);
+  if (left === null) return '';
+  if (left < 0) return 'الوقت: خلصت بعد الوقت بـ' + humanDuration(left) + ' (كان معاك ' + saved.minutes + ' دقيقة).';
+  return 'الوقت: خلصت في ' + humanDuration(saved.minutes * 60000 - left) + ' من ' + saved.minutes + ' دقيقة.';
+}
 
 function examPaperIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6690,15 +6737,37 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (!paper) {
       return finish({ error: 'مقدرتش أجهز نموذج الامتحان دلوقتي، جرّب تاني أو حدد المادة.' });
     }
-    lastPapers.set(store.ownerOf(req), { paper: paper, at: Date.now() });
+    const wantedMinutes = examMinutes(lastUserText);
+    lastPapers.set(store.ownerOf(req), {
+      paper: paper,
+      at: Date.now(),
+      minutes: wantedMinutes || 0,
+      startedAt: wantedMinutes ? Date.now() : 0,
+    });
   capMap(lastPapers, MAP_LIMITS.lastPapers);
     return finish({
       done: true,
-      reply: paperText(paper),
+      reply: paperText(paper) + (wantedMinutes ? '\n\n' + examTimerStartLine(wantedMinutes) : ''),
       provider: 'ميكي',
       provider_name: 'ميكي',
       paper: paper,
     });
+  }
+
+  // «الوقت كام؟»: مؤقت الامتحان المفتوح (بند ٦٢).
+  if (examTimerQuery(lastUserText)) {
+    const timed = lastPapers.get(store.ownerOf(req));
+    if (timed && timed.minutes && timed.startedAt) {
+      return finish({ done: true, reply: examTimerStatusLine(timed), provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    if (!timed) {
+      return finish({
+        done: true,
+        reply: 'مفيش امتحان بالوقت شغال دلوقتي. اكتب «امتحان بالوقت عن [المادة]» وأنا أبدأ المؤقت.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
   }
 
   // تصحيح إجابات آخر نموذج امتحان.
@@ -6717,6 +6786,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         });
         const wrongCount = graded.filter((row) => row.got < row.max).length;
         if (wrongCount) lines.push('', 'عندك ' + wrongCount + ' سؤال ناقص. اكتب «أخطائي المتكررة» تشوف قايمة اللي بيتكرر.');
+        const timeLine = examTimeTakenLine(saved);
+        if (timeLine) lines.push('', timeLine);
         lastPapers.delete(store.ownerOf(req));
         return finish({
           done: true,

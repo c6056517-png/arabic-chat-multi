@@ -267,6 +267,37 @@ async function main() {
     assert.ok(Array.isArray(last.images) && last.images.length >= 2, 'العدد اللي كان مطلوب في المحادثة ضاع: ' + reply.slice(0, 80));
   });
 
+  // نفس اللي الواجهة بتبعته: جلسة ثابتة، عشان الامتحان والمؤقت يفضلوا لنفس الزائر.
+  async function streamSession(text, session) {
+    const res = await fetch(full + '/api/chat/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-miki-session': session },
+      body: JSON.stringify({ messages: [{ role: 'user', content: text }], settings: {} }),
+    });
+    const raw = await res.text();
+    const frames = raw.split('\n').filter((line) => line.startsWith('data: ')).map((line) => line.slice(6));
+    let last = {};
+    for (const frame of frames) {
+      try { last = JSON.parse(frame); } catch (error) { /* سطر مش JSON */ }
+    }
+    return last;
+  }
+
+  await check('انحدار: امتحان بالوقت بيبدأ مؤقت و«الوقت كام» بيرد بالباقي', async () => {
+    const session = 'examtest' + Date.now().toString(36);
+    const first = await streamSession('امتحان بالوقت عن الخلية', session);
+    assert.ok(/الوقت بدأ/.test(String(first.reply || '')), 'مفيش مؤقت: ' + String(first.reply || '').slice(0, 160));
+    const second = await streamSession('الوقت كام', session);
+    assert.ok(/فاضل لك/.test(String(second.reply || '')), 'رد المؤقت: ' + String(second.reply || '').slice(0, 160));
+  });
+
+  await check('انحدار: تصحيح الامتحان بيحسب الوقت اللي أخده', async () => {
+    const session = 'examgrade' + Date.now().toString(36);
+    await streamSession('امتحان بالوقت ٢٠ دقيقة عن الخلية', session);
+    const last = await streamSession('1. وحدة بناء الكائن الحي\n2. بتخزن الطاقة', session);
+    assert.ok(/الوقت: خلصت في/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 160));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');

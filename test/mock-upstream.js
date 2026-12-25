@@ -97,7 +97,30 @@ const server = http.createServer(async (req, res) => {
     return res.end('ده رد مش JSON خالص');
   }
 
+  // ردود منظمة لما السؤال يكون امتحان أو تصحيح (عشان اختبارات بند ٦٢).
+  const examPaperReply = JSON.stringify({
+    title: 'امتحان تجريبي',
+    totalMarks: 6,
+    questions: [
+      { n: 1, q: 'عرّف الخلية', marks: 2, answer: 'وحدة بناء الكائن الحي' },
+      { n: 2, q: 'اذكر وظيفة النواة', marks: 2, answer: 'بتحتوي المادة الوراثية' },
+      { n: 3, q: 'ما هي الميتوكوندريا', marks: 2, answer: 'بيت الطاقة في الخلية' },
+    ],
+  });
+  const examGradeReply = JSON.stringify({
+    results: [
+      { n: 1, student: 'وحدة بناء الكائن الحي', marksAwarded: 2, maxMarks: 2, why: 'صح', topic: 'تعريف الخلية' },
+      { n: 2, student: 'بتخزن الطاقة', marksAwarded: 0, maxMarks: 2, why: 'النواة مش بتخزن الطاقة', topic: 'وظيفة النواة' },
+    ],
+  });
+
   if (provider === 'gemini') {
+    if (/مصحح امتحان/.test(raw)) {
+      return json(res, 200, { candidates: [{ content: { parts: [{ text: examGradeReply }] } }] });
+    }
+    if (/نموذج امتحان/.test(raw)) {
+      return json(res, 200, { candidates: [{ content: { parts: [{ text: examPaperReply }] } }] });
+    }
     return json(res, 200, {
       candidates: [{ content: { parts: [{ text: 'رد تجريبي من Gemini' }] } }],
     });
