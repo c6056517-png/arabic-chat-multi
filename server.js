@@ -6295,6 +6295,25 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (studyPlanReq) {
     const savedTables = await store.listProgress(store.ownerOf(req), null).catch(() => []);
     const examRows = collectExamRows(savedTables);
+    // لو الجدول مكتوب في الرسالة نفسها (مش صورة)، بنستخدمه على طول.
+    if (!examRows.length && /\d/.test(String(lastUserText || '')) && String(lastUserText || '').split(/\n/).length >= 2) {
+      send({ status: 'بقرا الجدول وبجهز الخطة…' });
+      const inline = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) => adapters.chat(provider, {
+          messages: [{ role: 'user', content: 'جدول الامتحانات:\n' + String(lastUserText).slice(0, 2500) }],
+          attachments: [],
+          system: 'اعمل خطة مذاكرة يوم بيوم من الجدول ده. لكل يوم: اليوم + المادة + اللي يذاكره بالظبط. رتب الأصعب قبل امتحانه، وسيب يوم مراجعة قبل كل امتحان. النهاردة ' + cairoToday() + '. بالعامية المصرية، جدول Markdown، من غير مقدمات.',
+          signal: workController.signal,
+        }),
+        emptyMessage: 'مش قادر أجهز الخطة دلوقتي.',
+        allFailedMessage: 'مش قادر أجهز الخطة دلوقتي.',
+      }).catch(() => null);
+      const plan = String((inline && inline.result) || '').trim();
+      if (plan) return finish({ done: true, reply: plan, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     if (!examRows.length) {
       return finish({
         done: true,
