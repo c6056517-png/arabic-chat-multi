@@ -3426,6 +3426,44 @@ function numbersAudit(text) {
   return lines.join('\n');
 }
 
+// ---------- طلب مجموعة صور (١٠ صور) ----------
+// بيرجع {count, description} لو الطلب صور متعددة أو «كمّل الصور».
+function imageBatchRequest(text, history) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const asksContinue = /(كمل|كمّل|نكمل|كملهم|كمّلهم|كمل الصور|كمّل الصور|كملهم كلهم)\s*(الصور|صور)?/.test(t) && /(صور|صورة|كمل|كمّل)/.test(t);
+  const countMatch = t.match(/(\d{1,2}|عشره|عشرة|خمسه|خمسة|تلاته|ثلاثة|اتنين|اتنينه)\s*(?:صور|صوره|صورة)/);
+  const wantsImages = looksLikeImageRequest(raw) || /(صور|صورة)/.test(t);
+  if (!asksContinue && !(wantsImages && countMatch)) return null;
+  const wordNumbers = { 'عشره': 10, 'عشرة': 10, 'خمسه': 5, 'خمسة': 5, 'تلاته': 3, 'ثلاثة': 3, 'اتنين': 2, 'اتنينه': 2 };
+  let count = 1;
+  if (countMatch) {
+    const token = countMatch[1];
+    count = wordNumbers[token] || Number(String(token).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))) || 1;
+  }
+  count = Math.min(Math.max(count, 1), 10);
+  if (!asksContinue && count < 2) return null;
+  // الوصف: من الرسالة الحالية، أو آخر طلب صور من المحادثة لو قال «كمّل».
+  let description = raw;
+  if (asksContinue) {
+    const prior = (Array.isArray(history) ? history : [])
+      .filter((m) => m && m.role === 'user')
+      .map((m) => String(m.content || ''))
+      .filter((content) => looksLikeImageRequest(content) || /(\d{1,2})\s*(?:صور|صوره|صورة)/.test(reminders.normalize(content)));
+    description = prior.length ? prior[prior.length - 1] : '';
+    if (count < 2) {
+      const priorCount = reminders.normalize(description).match(/(\d{1,2}|عشره|عشرة)\s*(?:صور|صوره|صورة)/);
+      if (priorCount) {
+        const token = priorCount[1];
+        count = wordNumbers[token] || Number(String(token).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))) || 1;
+        count = Math.min(Math.max(count, 1), 10);
+      }
+    }
+  }
+  if (!description) return null;
+  return { count: count, description: description.slice(0, 800) };
+}
+
 // ---------- رسم بياني من جدول (بند ٤١) ----------
 function chartIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -5358,7 +5396,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const imageOnlyRequest = earlyAttachments.length === 0 &&
     looksLikeImageRequest(earlyUserText) &&
     !/(جدول|خطه|خطة|خريطه|خريطة|ملف|ملخص|اشرح|شرح|خطوات|تلخيص)/.test(reminders.normalize(earlyUserText));
-  const watchdogMs = imageOnlyRequest ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs;
+  const earlyBatch = earlyAttachments.length === 0 ? imageBatchRequest(earlyUserText, (req.body && req.body.messages) || []) : null;
+  const watchdogMs = earlyBatch
+    ? Math.max(defaultWatchdogMs, 120000)
+    : (imageOnlyRequest ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs);
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
   const alreadyWaited = Math.max(0, Date.now() - (req.startedAt || Date.now()));
   const watchdogDelay = Math.max(6000, watchdogMs - alreadyWaited);
@@ -7546,6 +7587,59 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (three) {
       return finish({ done: true, reply: three, provider: 'ميكي', provider_name: 'ميكي' });
     }
+  }
+
+  // طلب مجموعة صور (١٠ صور أو «كمّل الصور»): بنجهزها كلها وبنبعتها.
+  if (earlyBatch) {
+    send({ status: 'بجهز ' + earlyBatch.count + ' صور…' });
+    // (١) الموديل يحوّل الوصف لعبارات إنجليزية قصيرة، كل واحدة مشهد مختلف.
+    let prompts = [];
+    try {
+      const planned = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) => adapters.chat(provider, {
+          messages: [{ role: 'user', content: 'الطلب: ' + earlyBatch.description }],
+          attachments: [],
+          system: 'حوّل طلب الصور ده لـ' + earlyBatch.count + ' وصف إنجليزي قصير (سطر لكل صورة) بزوايا ومشاهد مختلفة، من غير ترقيم ولا شرح. رد بالوصفات بس، كل واحدة في سطر.',
+          signal: workController.signal,
+        }),
+        emptyMessage: '', allFailedMessage: '',
+      }).catch(() => null);
+      prompts = String((planned && planned.result) || '')
+        .split(/\n+/)
+        .map((line) => line.replace(/^[-*\d.\s)]+/, '').trim())
+        .filter((line) => line.length > 12)
+        .slice(0, earlyBatch.count);
+    } catch (_) { prompts = []; }
+    if (!prompts.length) prompts = [earlyBatch.description];
+    // (٢) التوليد: اتنين في نفس الوقت، وبحد أقصى ٩٠ ثانية.
+    const images = [];
+    const startedAt = Date.now();
+    let index = 0;
+    const worker = async () => {
+      while (index < prompts.length && Date.now() - startedAt < 90000) {
+        const current = prompts[index];
+        index += 1;
+        try {
+          const made = await generateImage(current);
+          if (made && made.image) images.push(made.image);
+        } catch (error) { /* نكمّل الباقي */ }
+        send({ status: 'جهزت ' + images.length + ' من ' + prompts.length + '…' });
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    if (images.length) {
+      return finish({
+        done: true,
+        reply: 'دي ' + images.length + ' صورة' + (images.length < earlyBatch.count ? ' من ' + earlyBatch.count + ' (الباقي المزوّد رفضه دلوقتي)' : '') + '.',
+        images: images,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    return finish({ done: true, reply: 'حاولت أجهز الصور بس المزوّد رفض كل المحاولات دلوقتي. جرّب تاني بعد شوية.', provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   // طلب صورة صريح: بنولّدها على طول بدل ما نصرف وقت في نداء موديل الأول.

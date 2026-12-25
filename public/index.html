@@ -2074,6 +2074,15 @@
         pic.alt = 'صورة مولّدة';
         node.bubble.appendChild(pic);
       }
+      // مجموعة صور (طلب ١٠ صور أو «كمّل الصور»).
+      if (Array.isArray(data.images) && data.images.length) {
+        data.images.forEach(function (src) {
+          var batchPic = el('img');
+          batchPic.src = src;
+          batchPic.alt = 'صورة مولّدة';
+          node.bubble.appendChild(batchPic);
+        });
+      }
       finishStreaming(node, 'ميكي');
       if (data.file && data.file.data) {
         var fileUrl = 'data:' + (data.file.mimeType || 'application/octet-stream') + ';base64,' + data.file.data;
