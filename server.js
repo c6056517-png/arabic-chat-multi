@@ -3116,6 +3116,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- وضع «علّمني» (بند ٣١): تدريس خطوة بخطوة بسؤال في الآخر ----------
+function teachMeIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(علّمني|علمني|علمنى|درّسني|درسني|درسنى|اشرحلي خطوه خطوه|اشرحلي خطوة خطوة|علمني من الاول|علمني من الأول)/.test(t)) return null;
+  const topic = String(text || '')
+    .replace(/^[\s\S]*?(?:علّمني|علمني|علمنى|درّسني|درسني|درسنى|اشرحلي خطوه خطوه|اشرحلي خطوة خطوة|علمني من الاول|علمني من الأول)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (topic.length < 2) return null;
+  return { topic: topic.slice(0, 200) };
+}
+
 // ---------- سكريبت → قايمة مشاهد (بند ١٤) ----------
 function shotListIntent(text) {
   const raw = String(text || '');
@@ -6572,6 +6584,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع «علّمني» (بند ٣١): درس صغير + سؤال في الآخر، مش محاضرة.
+  const teach = teachMeIntent(lastUserText);
+  if (teach && !attachments.length) {
+    send({ status: 'بجهزلك الدرس…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + teach.topic }],
+        attachments: [],
+        system: 'انت مدرس بيعلم واحد واحد. اشرح الموضوع في ٤ لـ٦ سطور بالعامية المصرية، بمثال من الحياة، وبعدين اسأله سؤال واحد بس يتأكد إنه فهم، وقوله «جاوبني وأنا أكمل معاك». ممنوع تحل الواجب كله في مرة واحدة وممنوع أسئلة كتير.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز الدرس دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز الدرس دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // سكريبت → قايمة مشاهد (بند ١٤).
   const shotReq = shotListIntent(lastUserText);
