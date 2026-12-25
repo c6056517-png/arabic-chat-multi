@@ -304,6 +304,12 @@ async function main() {
     assert.ok(/قاعدة البيانات|مفيش مهمة شغالة/.test(reply), 'رد: ' + reply.slice(0, 140));
   });
 
+  await check('انحدار: طلب تقرير PDF بيدخل مسار البحث مش كتابة من الذاكرة', async () => {
+    const last = await stream(full, 'اعمل تقرير PDF عن تأثير السهر على الذاكرة');
+    const reply = String(last.reply || '');
+    assert.ok(/مصدر|مصادر/.test(reply), 'رد: ' + reply.slice(0, 160));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');

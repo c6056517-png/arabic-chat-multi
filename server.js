@@ -427,6 +427,24 @@ function capabilitiesPayload() {
 const FILE_FORMATS = /(pdf|docx|word|excel|xlsx|اكسل|إكسل|بوربوينت|pptx|powerpoint|عرض\s*تقديمي|csv|txt|نص|ملف)/i;
 const FILE_VERBS = /(اعمل|اعملي|اعمللي|جهز|جهزي|جهزلي|حضر|حضري|طلع|طلعلي|عايز|عاوز|محتاج|اكتب\s*لي|سجل)/;
 
+// تقرير PDF من بحث حقيقي: بحث، كتابة من المصادر بس، وملف جاهز (بند ٦٠).
+function researchReportIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw).toLowerCase();
+  if (!t || t.length > 220) return null;
+  if (!/(تقرير|ريبورت)/.test(t)) return null;
+  if (!/(pdf|ملف|مستند)/.test(t)) return null;
+  const match = raw.match(/(?:عن|حول|بخصوص)\s+(.{3,140})$/);
+  if (!match) return null;
+  const topic = match[1]
+    .replace(/pdf/gi, ' ')
+    .replace(/(واعمله|واعملها|واعمل|اعمله|اعملها|اعمل|على شكل|في شكل|كملف|ملف|تقرير)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (topic.length < 3) return null;
+  return { topic: topic };
+}
+
 function detectFileIntent(text) {
   const raw = String(text || '');
   const t = reminders.normalize(raw);
@@ -5831,6 +5849,69 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'ميكي',
       image: mapImage || undefined,
     });
+  }
+
+  const reportReq = researchReportIntent(lastUserText);
+  if (reportReq) {
+    send({ status: 'بدور على مصادر عن ' + reportReq.topic.slice(0, 40) + '…' });
+    const hits = await searchWeb(reportReq.topic, 6).catch(() => []);
+    const usableHits = (Array.isArray(hits) ? hits : []).filter((hit) => hit && hit.url).slice(0, 6);
+    if (!usableHits.length) {
+      return finish({
+        done: true,
+        reply: 'دورت على مصادر عن «' + reportReq.topic + '» وم لقيتش حاجة أعتمد عليها، ومش هكتب تقرير من غير مصدر. جرّب تحدد الموضوع أكتر.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'بكتب التقرير من ' + usableHits.length + ' مصدر…' });
+    const sourceBlock = usableHits
+      .map((hit, index) => '[' + (index + 1) + '] ' + (hit.title || '') + ' — ' + hit.url + '\n' + String(hit.snippet || '').slice(0, 300))
+      .join('\n\n');
+    const written = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) =>
+        adapters.chat(provider, {
+          messages: [{ role: 'user', content: 'الموضوع: ' + reportReq.topic + '\n\nالمصادر:\n' + sourceBlock }],
+          attachments: [],
+          system:
+            'اكتب تقرير عربي منظم من المصادر دي بس: عنوان بـ #، أقسام بـ ##، نقاط بـ -، وجنب كل معلومة رقم مصدرها [1]. ' +
+            'ممنوع أي معلومة مش في المصادر، وممنوع تخترع أرقام أو تواريخ. في الآخر قسم «المصادر» فيه روابطها.',
+          signal: workController.signal,
+        }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const body = String((written && written.result) || '').trim();
+    if (!body) {
+      return finish({ done: true, reply: 'لقيت ' + usableHits.length + ' مصدر بس مقدرتش أكتب التقرير دلوقتي. جرّب تاني بعد لحظة.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const reportSources = usableHits.map((hit) => ({ title: hit.title || hit.url, url: hit.url }));
+    try {
+      const built = await files.build({
+        title: 'تقرير: ' + reportReq.topic.slice(0, 60),
+        text: body,
+        format: 'pdf',
+      });
+      return finish({
+        done: true,
+        reply: 'جهزت تقرير عن «' + reportReq.topic.slice(0, 60) + '» من ' + usableHits.length + ' مصدر، والملف تحت.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
+        sources: reportSources,
+      });
+    } catch (_) {
+      return finish({
+        done: true,
+        reply: body.slice(0, 2000),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        sources: reportSources,
+      });
+    }
   }
 
   const fileIntent = detectFileIntent(lastUserText);
