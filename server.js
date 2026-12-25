@@ -4751,6 +4751,9 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
     memory && memory.notes && memory.notes.length
       ? 'اللي فاكره عنه من كلامه قبل كده (استخدمه من غير ما تسأله تاني): ' + memory.notes.slice(-12).join(' | ')
       : '',
+    memory && (memory.notes || []).filter((note) => String(note).indexOf('توفير النت:') === 0).slice(-1)[0] === 'توفير النت: مفعل'
+      ? 'وضع توفير النت شغال: خلي الرد قصير جدًا (٣ سطور بالكتير)، من غير أمثلة زيادة، ومن غير اقتراح صور أو بحث.'
+      : '',
   ];
   return lines.filter(Boolean).join(' ');
 }
@@ -6750,6 +6753,20 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع توفير النت (بند ٦٨): ردود أقصر ومن غير صور أو بحث.
+  const saverToggle = String(lastUserText || '').match(/(شغل|فعّل|فعل|اقفل|اوقف|أوقف|وقف|الغي|ألغي)\s*(وضع\s*)?توفير\s*(ال)?نت/i);
+  if (saverToggle && store.enabled()) {
+    const turningOn = /^(شغل|فعّل|فعل)/.test(saverToggle[1]);
+    // بنسجل آخر حالة، والقراءة بتاخد آخر ملاحظة عن توفير النت.
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, turningOn ? 'توفير النت: مفعل' : 'توفير النت: مقفول'), 5000, 'addMemoryNote(saver)').catch(() => false);
+    return finish({
+      done: true,
+      reply: turningOn ? 'تمام، شغلت وضع توفير النت: ردود قصيرة ومن غير صور.' : 'تمام، قفلت وضع توفير النت.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
 
   // وضع تجربة الواجهة (بند ٥٤): نقد واجهة بتحسينات محددة.
   const uxReq = String(lastUserText || '').match(/(?:راجع الواجهه|راجع الواجهة|تجربه الواجهه|تجربة الواجهة|ux review|قيّم الواجهه|قيّم الواجهة)\s*[:\-]?\s*([\s\S]{10,1500})/i);
