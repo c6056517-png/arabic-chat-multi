@@ -5916,6 +5916,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         return finish({ done: true, reply: 'المسح محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
       }
       let removed = 0;
+      let tables = 0;
+      let notes = 0;
       try {
         const convs = await store.listConversations(wipeOwner).catch(() => []);
         for (const conv of convs) {
@@ -5924,11 +5926,25 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
             removed += 1;
           }
         }
+        const saved = await store.listProgress(wipeOwner, null).catch(() => []);
+        for (const table of saved) {
+          if (table && table.id) {
+            await store.deleteProgress(wipeOwner, table.id).catch(() => {});
+            tables += 1;
+          }
+        }
+        const savedNotes = await store.listReminders(wipeOwner).catch(() => []);
+        for (const item of savedNotes) {
+          if (item && item.id) {
+            await store.deleteReminder(wipeOwner, item.id).catch(() => {});
+            notes += 1;
+          }
+        }
         await store.clearMessages(wipeOwner).catch(() => {});
       } catch (_) {}
       return finish({
         done: true,
-        reply: 'مسحت ' + removed + ' محادثة وكل الرسايل المحفوظة على السيرفر. لو عايز تمسح اللي على جهازك كمان، من الإعدادات: «مسح كل البيانات».',
+        reply: 'مسحت ' + removed + ' محادثة و' + tables + ' جدول و' + notes + ' تذكير، وكل الرسايل المحفوظة على السيرفر. لو عايز تمسح اللي على جهازك كمان، من الإعدادات: «مسح كل البيانات».',
         provider: 'ميكي',
         provider_name: 'ميكي',
       });
