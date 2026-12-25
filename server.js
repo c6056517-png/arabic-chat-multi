@@ -6751,6 +6751,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // وضع تجربة الواجهة (بند ٥٤): نقد واجهة بتحسينات محددة.
+  const uxReq = String(lastUserText || '').match(/(?:راجع الواجهه|راجع الواجهة|تجربه الواجهه|تجربة الواجهة|ux review|قيّم الواجهه|قيّم الواجهة)\s*[:\-]?\s*([\s\S]{10,1500})/i);
+  if (uxReq) {
+    send({ status: 'براجع الواجهة…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: attachments,
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الواجهة/الشاشة: ' + uxReq[1].trim() }],
+        attachments: attachments,
+        system: 'انت مصمم تجربة مستخدم. راجع الواجهة دي بالعامية المصرية في ٥ نقط: (١) أول حاجة المستخدم هيتلخبط فيها، (٢) أهم ٣ تحسينات مرتبة بالأثر، (٣) حاجة كويسة لازم تتسيب زي ما هي. كن محدد: قول غيّر إيه لمكان إيه. من غير كلام عام.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أراجع الواجهة دلوقتي.',
+      allFailedMessage: 'مش قادر أراجع الواجهة دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // مساعد القنوات (بند ٥٩): عنوان ووصف وهوك لفيديو.
   const channelReq = String(lastUserText || '').match(/(?:مساعد القنوات|عنوان ووصف|عنوان الفيديو|هوك للفيديو|هوك الفيديو|tags للفيديو)\s*[:\-]?\s*([\s\S]{4,300})/i);
   if (channelReq && !attachments.length) {
