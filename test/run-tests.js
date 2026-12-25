@@ -356,6 +356,16 @@ async function main() {
     assert.ok(!/ارفع ملف المادة/.test(reply), 'رد: ' + reply.slice(0, 120));
   });
 
+  await check('انحدار: «مشروع: ورقة مراجعة» مش طلب ورقة مراجعة', async () => {
+    const last = await stream(full, 'مشروع: ورقة مراجعة');
+    assert.ok(!/ارفع ملف المادة/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 120));
+  });
+
+  await check('انحدار: «كلمني بجدية عن الفيزياء» مش أمر نبرة', async () => {
+    const last = await stream(full, 'كلمني بجدية عن الفيزياء');
+    assert.ok(!/بنبرة/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 120));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
