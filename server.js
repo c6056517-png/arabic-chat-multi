@@ -544,6 +544,15 @@ async function buildScript(topic, attachments, signal) {
 const RESUME_WORDS = /((كمّل|كمل|نكمل)\s+(المهمه|المهمة|الخطه|الخطة)|فين\s+وصلنا|وصلنا\s+فين|رجعني\s+للمهمه|رجعني\s+للمهمة|رجعني\s+للخطه|رجعني\s+للخطة|المهمه\s+اللي\s+وقفنا|المهمة\s+اللي\s+وقفنا)/;
 const STEP_DONE_WORDS = /(خلصت\s+(الخطوه|الخطوة|المرحله|المرحلة)|خلصت\s+اللي\s+بعدها|عملت\s+الخطوه|عملت\s+الخطوة)/;
 
+// «وقف المهمة»: بيقفل المهمة الطويلة المفتوحة (بند ٦١).
+function cancelJobIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 40) return false;
+  return /(وقف|الغي|الغى|بلاش|بطل|اقفل|قفل)\s*(المهمه|المهمة|الخطه|الخطة|الشغل|المذاكره|المذاكرة|المهمه دي)?\s*$/.test(t) &&
+    /(وقف|الغي|الغى|بلاش|بطل|اقفل|قفل)/.test(t) &&
+    /(المهمه|المهمة|الخطه|الخطة|الشغل|المذاكره|المذاكرة)/.test(t);
+}
+
 function resumeJobIntent(text) {
   const t = reminders.normalize(String(text || ''));
   if (!t || t.length > 160) return null;
@@ -6328,6 +6337,28 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     const lines = hits.map((hit, index) => (index + 1) + '. [' + hit.title + '] …' + hit.snippet + '…');
     return finish({ done: true, reply: 'لقيت «' + term + '» في ' + hits.length + ' موضع:\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // إيقاف مهمة طويلة شغالة (بند ٦١).
+  if (cancelJobIntent(lastUserText)) {
+    if (!store.enabled()) {
+      return finish({ done: true, reply: 'المهام الطويلة محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const cancelOwner = store.ownerOf(req);
+    const openJob = await store.latestOpenJob(cancelOwner).catch(() => null);
+    if (!openJob) {
+      return finish({ done: true, reply: 'مفيش مهمة شغالة دلوقتي عشان أوقفها. لو عندك خطة قديمة اكتب «فين وصلنا» وأنا أوريك خطواتها.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const canceled = await store.cancelJob(cancelOwner, openJob.id).catch(() => false);
+    if (!canceled) {
+      return finish({ done: true, reply: 'حاولت أوقف المهمة بس ماعرفتش أعدّلها دلوقتي. جرّب تاني بعد لحظة.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    return finish({
+      done: true,
+      reply: 'وقفت المهمة «' + (openJob.title || 'المهمة') + '» ومش هكمّل خطواتها. الخطوات اللي خلصتها محفوظة في الكارت تحت. تحب نبدأ حاجة تانية؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // استكمال مهمة طويلة بعد انقطاع: بنقرا الحالة المحفوظة ونكمّل من نفس الخطوة.

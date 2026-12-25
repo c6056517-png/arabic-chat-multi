@@ -467,6 +467,7 @@
     <textarea id="input" rows="1" placeholder="اسأل عن أي شيء" autocomplete="off"></textarea>
     <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
     <div id="replyBar" hidden><b>رد على</b><span class="rtext"></span><button type="button" id="replyCancel" aria-label="إلغاء الرد">×</button></div>
+    <button class="tool" id="stop" type="button" aria-label="وقّف الرد" title="وقّف" hidden>■</button>
     <button class="send" id="send" type="submit" aria-label="إرسال">➤</button>
   </form>
 
@@ -571,6 +572,7 @@
   var form = document.getElementById('form');
   var input = document.getElementById('input');
   var sendBtn = document.getElementById('send');
+  var stopBtn = document.getElementById('stop');
   var capsBar = document.getElementById('caps');
   var statusEl = document.getElementById('status');
   var dot = document.getElementById('dot');
@@ -584,6 +586,8 @@
   var history = load();
   var pending = [];
   var busy = false;
+  var activeStream = null;   // عشان زرار الإيقاف يقدر يقطع الطلب الشغال
+  var stoppedByUser = false;
   var caps = [];
   var toastTimer = null;
 
@@ -1212,6 +1216,17 @@
     busy = value;
     attachBtn.disabled = value;
     micBtn.disabled = value;
+    if (stopBtn) stopBtn.hidden = !value;
+    if (!value) activeStream = null;
+  }
+
+  // زرار الإيقاف: بيقطع الطلب الشغال فعلًا، مش بيسيب الرد يكمل في الخلف.
+  if (stopBtn) {
+    stopBtn.addEventListener('click', function () {
+      stoppedByUser = true;
+      if (activeStream) { try { activeStream.abort(); } catch (error) { /* خلاص */ } }
+      toast('وقفت الرد.');
+    });
   }
 
   function autoGrow() {
@@ -1850,7 +1865,7 @@
   }
 
   // الرد بيتبني حرف بحرف من السيرفر.
-  async function streamChat(payload, onDelta, onWake, onReset) {
+  async function streamChat(payload, onDelta, onWake, onReset, onStatus) {
     var res = null;
     var lastError = null;
     // الاستضافة المجانية بتنام، وأول طلب بعد النوم بيرجع فشل: بنستنى ونعيد لحد ما تصحى.
@@ -1861,10 +1876,13 @@
       var response = null;
       for (var attempt = 0; attempt <= waits.length; attempt++) {
         try {
+          if (activeStream) { try { activeStream.abort(); } catch (abortError) { /* خلاص */ } }
+          activeStream = new AbortController();
           response = await fetch('/api/chat/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: body
+            body: body,
+            signal: activeStream.signal
           });
           if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < waits.length) {
             if (onReset) onReset();
@@ -1875,6 +1893,7 @@
           }
           break;
         } catch (error) {
+          if (error && error.name === 'AbortError') throw error;
           lastError = error;
           if (onReset) onReset();
           if (attempt === 1 && onWake) onWake();
@@ -1920,6 +1939,7 @@
             if (!line) continue;
             var event = null;
             try { event = JSON.parse(line.slice(5).trim()); } catch (error) { continue; }
+            if (event.status) { if (onStatus) onStatus(String(event.status)); continue; }
             if (event.delta) { started = true; onDelta(event.delta); }
             if (event.error) {
               try { reader.cancel(); } catch (cancelError) { /* خلاص */ }
@@ -2005,6 +2025,7 @@
       return;
     }
 
+    stoppedByUser = false;
     var typingRow = addTyping();
     var node = null;
 
@@ -2037,6 +2058,9 @@
       }, function () {
         // إعادة المحاولة بتبدأ الرد من الأول: بنمسح النص اللي اتكتب قبل كده.
         if (node) { node.text = ''; node.bubble.textContent = ''; }
+      }, function (label) {
+        // تقدم حقيقي من السيرفر («جهزت ٣ من ١٠»)، بيتكتب مكان «بفكر…».
+        if (waitLabel && typingRow && typingRow.isConnected && label) waitLabel.textContent = label;
       });
 
       if (typingRow && typingRow.isConnected) typingRow.remove();
@@ -2125,6 +2149,19 @@
       history.push({ role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now() });
       save();
     } catch (err) {
+      // المستخدم وقّف الرد بنفسه: بنسيب اللي اتكتب، من غير ما نجرب طريق تاني.
+      if ((err && err.name === 'AbortError') || stoppedByUser) {
+        if (typingRow && typingRow.isConnected) typingRow.remove();
+        if (node && node.text && node.row && node.row.isConnected) {
+          node.text = node.text + '\n\n(وقفت الرد)';
+          node.bubble.textContent = node.text;
+          finishStreaming(node, 'ميكي');
+        } else {
+          addBubble('assistant', 'وقفت الرد.');
+        }
+        stoppedByUser = false;
+        return;
+      }
       // لو الاتصال المتدفّق اتخنق، بنجرب الطريق العادي مرة واحدة قبل ما نطلع خطأ.
       if (!node || !node.text) {
         try {
@@ -2768,6 +2805,7 @@
     input.value = '';
     autoGrow();
     setBusy(true);
+    stoppedByUser = false;
     var typingRow = addTyping();
     var waitLabel = typingRow.querySelector('.typing-label');
     if (waitLabel) waitLabel.textContent = 'بجهز الصورة…';

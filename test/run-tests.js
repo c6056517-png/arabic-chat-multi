@@ -298,6 +298,12 @@ async function main() {
     assert.ok(/الوقت: خلصت في/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 160));
   });
 
+  await check('انحدار: «وقف المهمة» بيدخل مسار المهام مش الموديل', async () => {
+    const last = await stream(full, 'وقف المهمة');
+    const reply = String(last.reply || '');
+    assert.ok(/قاعدة البيانات|مفيش مهمة شغالة/.test(reply), 'رد: ' + reply.slice(0, 140));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
