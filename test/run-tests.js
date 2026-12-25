@@ -264,7 +264,7 @@ async function main() {
     }
     const reply = String(last.reply || '');
     assert.ok(!/مفيش شرح قبل كده/.test(reply), 'رجع لفرع الشرح: ' + reply.slice(0, 80));
-    assert.ok(Array.isArray(last.images) && last.images.length >= 1, 'مفيش صور في الرد: ' + reply.slice(0, 80));
+    assert.ok(Array.isArray(last.images) && last.images.length >= 2, 'العدد اللي كان مطلوب في المحادثة ضاع: ' + reply.slice(0, 80));
   });
 
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {

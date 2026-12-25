@@ -3452,7 +3452,7 @@ function imageBatchRequest(text, history) {
       .filter((content) => looksLikeImageRequest(content) || /(\d{1,2})\s*(?:صور|صوره|صورة)/.test(reminders.normalize(content)));
     description = prior.length ? prior[prior.length - 1] : '';
     if (count < 2) {
-      const priorCount = reminders.normalize(description).match(/(\d{1,2}|عشره|عشرة)\s*(?:صور|صوره|صورة)/);
+      const priorCount = reminders.normalize(description).match(/(\d{1,2}|عشره|عشرة|خمسه|خمسة|تلاته|ثلاثة|اتنين|اتنينه|صورتين|صورتان)\s*(?:صور|صوره|صورة)?/);
       if (priorCount) {
         const token = priorCount[1];
         count = wordNumbers[token] || Number(String(token).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))) || 1;
@@ -7615,6 +7615,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         .slice(0, earlyBatch.count);
     } catch (_) { prompts = []; }
     if (!prompts.length) prompts = [earlyBatch.description];
+    // لو الموديل رجّع أقل من العدد المطلوب، بنكمّل من نفس الوصف بزوايا مختلفة بدل ما ننقص الصور.
+    if (prompts.length < earlyBatch.count) {
+      const angles = ['مشهد قريب', 'زاوية مختلفة', 'لقطة أوسع', 'تفاصيل أقرب', 'وقت تاني من اليوم'];
+      let extra = 0;
+      while (prompts.length < earlyBatch.count) {
+        prompts.push(earlyBatch.description + ' — ' + angles[extra % angles.length]);
+        extra += 1;
+      }
+    }
     // (٢) التوليد: اتنين في نفس الوقت، وبحد أقصى ٩٠ ثانية.
     const images = [];
     const startedAt = Date.now();
