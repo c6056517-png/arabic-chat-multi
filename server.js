@@ -3342,6 +3342,8 @@ function missingRequirements(text) {
   const t = reminders.normalize(raw);
   const isBuildRequest = /(اعمل|اعملي|اعمللي|صمم|جهز|ابني|برمج|اكتبلي|اكتب لي)/.test(t);
   if (!isBuildRequest) return null;
+  // «اقترح عليا حاجة أعملها» طلب اقتراح، مش طلب تنفيذ ناقص المتطلبات.
+  if (/(اقترح|اقتراح|رشح|رشحلي|فاجئني|فاجىني|عندك ايه|ايه الجديد)/.test(t)) return null;
   // لو الطلب فيه بيانات جاهزة أو نوع طلب معروف، مش ناقص — منسألش.
   if (raw.indexOf('|') > -1) return null;
   // «اعمل جدول الضرب» سؤال دراسة، مش طلب محتاج متطلبات.

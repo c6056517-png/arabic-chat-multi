@@ -255,6 +255,12 @@ async function main() {
     }
   });
 
+  await check('انحدار: «اقترح عليا حاجة أعملها» اقتراح مش طلب ناقص المتطلبات', async () => {
+    const last = await stream(full, 'اقترح عليا حاجة أعملها');
+    const reply = String(last.reply || '');
+    assert.ok(!/قبل ما أبدأ، محتاج أعرف/.test(reply), 'اتحسب طلب تنفيذ: ' + reply.slice(0, 60));
+  });
+
   await check('انحدار: «فكرني إيه الفرق بين…» سؤال مش تذكير', async () => {
     const last = await stream(full, 'فكرني إيه الفرق بين الكتلة والوزن');
     const reply = String(last.reply || '');
