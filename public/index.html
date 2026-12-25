@@ -584,6 +584,13 @@
   var micBtn = document.getElementById('mic');
   var toastEl = document.getElementById('toast');
 
+  // تسجيل عامل الخدمة: الصفحة تفتح من غير نت (بند ١١/٦٩).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () { /* مش مشكلة لو مش مدعوم */ });
+    });
+  }
+
   var history = load();
   var pending = [];
   var busy = false;
