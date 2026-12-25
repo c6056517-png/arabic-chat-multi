@@ -1588,7 +1588,7 @@ function handwritingReply(ocr) {
     lines.push('', 'الكلمات اللي بين ⟪ ⟫ مش متأكد منها في خط الإيد — راجعها بنفسك، مش هخمّنها:');
     lines.push(ocr.unclear.map((item) => '«' + item + '»').join(' — '));
   } else if (ocr.checked) {
-    lines.push('', 'قريت الورقة مرتين والقرايتين اتفقوا على كل كلمة.');
+    lines.push('', 'قريت الورقة مرتين والقرايتين اتفقوا على كل كلمة. لو النص فيه حتت غريبة، ارفع صورة أوضح وأنا أعيد القراية.');
   } else {
     lines.push('', 'قريت الورقة مرة واحدة بس (المراجعة التانية ماشتغلتش)، فراجع النص بنفسك.');
   }
@@ -5670,11 +5670,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyBatch = earlyAttachments.length === 0 ? imageBatchRequest(earlyUserText, (req.body && req.body.messages) || []) : null;
   // تقرير من بحث: بحث + كتابة + بناء PDF، فمحتاج مهلة أطول من الرد العادي.
   const earlyReport = earlyAttachments.length === 0 && researchReportIntent(earlyUserText);
+  // قراية خط الإيد: قرايتين OCR + أول تحميل للموديل، فمحتاجة مهلة أطول من الرد العادي.
+  const earlyHandwriting = earlyAttachments.some((file) => file && file.kind === 'image') && handwritingReadIntent(earlyUserText);
   const watchdogMs = earlyBatch
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
       ? Math.max(defaultWatchdogMs, 100000)
-      : (imageOnlyRequest ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs));
+      : ((earlyHandwriting || imageOnlyRequest) ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs));
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
   const alreadyWaited = Math.max(0, Date.now() - (req.startedAt || Date.now()));
   const watchdogDelay = Math.max(6000, watchdogMs - alreadyWaited);
