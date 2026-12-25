@@ -6754,6 +6754,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // خريطة ناقصة للتدريب (بند ٤٣): فراغات + الإجابات.
+  const blankMap = String(lastUserText || '').match(/(?:خريطه ناقصه|خريطة ناقصة|خريطه فيها فراغات|خريطة فيها فراغات)\s*[:\-]?\s*([\s\S]{2,160})/i);
+  if (blankMap && !attachments.length) {
+    send({ status: 'بجهز الخريطة الناقصة…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + blankMap[1].trim() }],
+        attachments: [],
+        system: 'اعمل خريطة مفاهيم نصية للموضوع ده على شكل فروع، وفيها ٥ فراغات (____) في أهم النقط، وبعدين قسم «الإجابات» مرقّم. بالعامية المصرية، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز الخريطة دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز الخريطة دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // وضع توفير النت (بند ٦٨): ردود أقصر ومن غير صور أو بحث.
   const saverToggle = String(lastUserText || '').match(/(شغل|فعّل|فعل|اقفل|اوقف|أوقف|وقف|الغي|ألغي)\s*(وضع\s*)?توفير\s*(ال)?نت/i);
   if (saverToggle && store.enabled()) {
