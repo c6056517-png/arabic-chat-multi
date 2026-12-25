@@ -3116,6 +3116,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- وضع «اشرح بطريقتين» (بند ٢٧) ----------
+function twoWaysIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(بطريقتين|بطريقتين مختلفتين|طريقتين مختلفتين|اشرحه بطريقتين|اشرحلي بطريقتين|بأسلوبين|باسلوبين)/.test(t)) return null;
+  const topic = String(text || '')
+    .replace(/^[\s\S]*?(?:اشرحه|اشرحلي|اشرح|فسر|وضح)?\s*(?:بطريقتين مختلفتين|بطريقتين|طريقتين مختلفتين|بأسلوبين|باسلوبين)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (topic.length < 2) return null;
+  return { topic: topic.slice(0, 200) };
+}
+
 // ---------- وضع «علّمني» (بند ٣١): تدريس خطوة بخطوة بسؤال في الآخر ----------
 function teachMeIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6584,6 +6596,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع «اشرح بطريقتين» (بند ٢٧): شرح بسيط + شرح دقيق.
+  const twoWays = twoWaysIntent(lastUserText);
+  if (twoWays && !attachments.length) {
+    send({ status: 'بجهز الشرحين…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + twoWays.topic }],
+        attachments: [],
+        system: 'اشرح الموضوع بطريقتين، كل واحدة بعنوان واضح: «الطريقة الأولى — ببساطة» (تشبيه من الحياة اليومية، ٣ سطور) و«الطريقة الثانية — بالدقة العلمية» (تعريف ومصطلحات صح، ٣ سطور). بالعامية المصرية، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز الشرحين دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز الشرحين دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // وضع «علّمني» (بند ٣١): درس صغير + سؤال في الآخر، مش محاضرة.
   const teach = teachMeIntent(lastUserText);
