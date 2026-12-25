@@ -467,6 +467,8 @@ function progressIntent(text) {
   if (/(رسم بياني|رسمه بيانيه|رسمة بيانية|شارت|chart|جراف)/.test(t)) return null;
   // جدول تصوير فيديو مش كارت تقدم.
   if (/(تصوير|شوتنج|shooting)/.test(t)) return null;
+  // طلب خطة مذاكرة من جدول الامتحانات مش كارت تقدم.
+  if (/(جدول الامتحانات|جدول امتحانات|خطه مذاكره|خطة مذاكرة|خطه مراجعه|خطة مراجعة)/.test(t)) return null;
   if (!PROGRESS_WORDS.test(t)) return null;
   const wantsBars = BAR_WORDS.test(t);
   const wantsTable = CHECK_WORDS.test(t);
