@@ -35,6 +35,9 @@ const SYSTEM_PROMPT = process.env.WA_SYSTEM_PROMPT || [
   'متقولش انك ChatGPT ولا موديل من ميكروسوفت؛ انت مساعد المستخدم.',
 ].join('\n');
 
+// سجل المزوّدين بيتبعت من السيرفر الأساسي وقت التحميل.
+let registry = null;
+
 // ذاكرة المحادثة لكل رقم، في الذاكرة بس (بتتصفّر لو السيرفر قام من جديد).
 const chats = new Map();
 
@@ -156,7 +159,7 @@ function verifySignature(req) {
 }
 
 function mount(app, sharedRegistry) {
-  const registry = sharedRegistry || buildRegistry(process.env);
+  registry = sharedRegistry || buildRegistry(process.env);
   app.get('/whatsapp', (req, res) => {
     const query = req.query || {};
     const mode = query['hub.mode'];
