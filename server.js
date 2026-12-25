@@ -2299,7 +2299,25 @@ function asyncRoute(handler) {
 
 // ---------- المسارات ----------
 
+// التشخيص مش حاجة عامة: أي حد كان يقدر يشوف معلومات السيرفر (بند ٩٤).
+// بيتفتح بس بمفتاح إداري (ADMIN_TOKEN) أو لحساب مسجّل إيميله في ADMIN_EMAILS.
+function adminAllowed(req) {
+  const token = String(process.env.ADMIN_TOKEN || '').trim();
+  const given = String((req.headers && (req.headers['x-admin-token'] || req.headers['X-Admin-Token'])) || '').trim();
+  if (token && given && given === token) return true;
+  const emails = String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  const userEmail = String((req.mikiUser && (req.mikiUser.email || req.mikiUser.sub)) || '').toLowerCase();
+  if (emails.length && userEmail && emails.includes(userEmail)) return true;
+  return false;
+}
+
 app.get('/api/diag', asyncRoute(async (req, res) => {
+  if (!adminAllowed(req)) {
+    return res.status(403).json({ error: 'التشخيص للإدارة بس. محتاج مفتاح إداري أو حساب مصرّح له.' });
+  }
   const os = require('os');
   // ?providers=1: بنجرّب كل مزوّد شات مسجّل برد صغير جدًا ونقول مين بيرد فعلًا.
   if (req.query && (req.query.providers === '1' || req.query.providers === 'true')) {

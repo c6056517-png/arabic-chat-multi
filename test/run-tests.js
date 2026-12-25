@@ -311,6 +311,11 @@ async function main() {
     assert.ok(/مصدر|مصادر/.test(reply), 'رد: ' + reply.slice(0, 160));
   });
 
+  await check('انحدار: /api/diag مش مفتوح لأي حد', async () => {
+    const res = await fetch(full + '/api/diag');
+    assert.strictEqual(res.status, 403, 'التشخيص اتفتح من غير مفتاح');
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
