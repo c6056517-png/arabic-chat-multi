@@ -5893,15 +5893,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: 'لقيت ' + usableHits.length + ' مصدر بس مقدرتش أكتب التقرير دلوقتي. جرّب تاني بعد لحظة.', provider: 'ميكي', provider_name: 'ميكي' });
     }
     const reportSources = usableHits.map((hit) => ({ title: hit.title || hit.url, url: hit.url }));
+    // المصادر في الملف بعنوانها وموقعها بس: الروابط الطويلة كانت بتكسر الصفحة،
+    // والروابط الكاملة القابلة للدوس موجودة في الشات تحت الرد.
+    const bodyClean = body.replace(/\n#{1,3}\s*المصادر[\s\S]*$/, '').trim() || body;
+    const sourcesList = usableHits
+      .map((hit, index) => (index + 1) + ') ' + (hit.domain || '') + ' — ' + (hit.title || hit.url))
+      .join('\n');
     try {
       const built = await files.build({
         title: 'تقرير: ' + reportReq.topic.slice(0, 60),
-        text: body,
+        text: bodyClean + '\n\n## المصادر\n' + sourcesList,
         format: 'pdf',
       });
       return finish({
         done: true,
-        reply: 'جهزت تقرير عن «' + reportReq.topic.slice(0, 60) + '» من ' + usableHits.length + ' مصدر، والملف تحت.',
+        reply: 'جهزت تقرير عن «' + reportReq.topic.slice(0, 60) + '» من ' + usableHits.length + ' مصدر. الملف تحت، وروابط المصادر الكاملة في اللستة اللي تحته.',
         provider: 'ميكي',
         provider_name: 'ميكي',
         file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
