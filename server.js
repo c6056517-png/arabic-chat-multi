@@ -6792,6 +6792,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // دمج خرائط المحاضرات (بند ٤٤).
+  const mergeMaps = String(lastUserText || '').match(/(?:ادمج|دمج|وحّد|وحد)\s*(?:ال)?خرايط\s*(?:المحاضرات)?\s*[:\-]?\s*([\s\S]{20,2500})/i);
+  if (mergeMaps) {
+    send({ status: 'بدمج الخرايط…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الخرايط:\n' + mergeMaps[1].trim() }],
+        attachments: [],
+        system: 'ادمج الخرايط دي في خريطة واحدة نصية: فروع رئيسية مشتركة، والنقط اللي اتكررت تتجمع مرة واحدة، وأي تعارض بينهم قوله صريح في آخر سطرين. شكل هرمي بنقط، بالعامية المصرية، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أدمج الخرايط دلوقتي.',
+      allFailedMessage: 'مش قادر أدمج الخرايط دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // بطاقات مراجعة بالتكرار (بند ٦٣): حفظ بطاقة، ومراجعة اللي مستحق النهاردة.
   const cardSave = String(lastUserText || '').match(/(?:بطاقه|بطاقة|كارت|فلاش كارد)\s*[:\-]\s*(.{2,70}?)\s*(?:=|=>|\?)\s*(.{2,70})$/i);
   if (cardSave && store.enabled()) {
