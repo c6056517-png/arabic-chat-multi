@@ -1538,45 +1538,59 @@ async function ocrImage(file) {
   return text;
 }
 
-// قراية خط الإيد بتفصيل: النص + الكلمات اللي الثقة فيها قليلة (بند ١٢).
+// قراية خط الإيد بتفصيل: بنقرا الصورة مرتين بإعدادات مختلفة، وأي كلمة تختلف بين
+// القرايتين بتتعلّم إنها مش واضحة (بدل ما نخمّنها أو نقول إن الخط سليم وهو مش سليم).
 async function ocrImageDetailed(file) {
   const raw = String((file && file.data) || '');
   const comma = raw.indexOf(',');
   const buffer = Buffer.from(comma >= 0 ? raw.slice(comma + 1) : raw, 'base64');
   const worker = await withTimeout(getOcrWorker(), 12000, 'ocr-worker');
-  const result = await withTimeout(worker.recognize(buffer), 15000, 'ocr-read');
-  const data = (result && result.data) || {};
-  const text = String(data.text || '').replace(/[ \t]+/g, ' ').trim();
-  const words = Array.isArray(data.words) ? data.words : [];
+  const first = await withTimeout(worker.recognize(buffer), 15000, 'ocr-read');
+  const text = String((first && first.data && first.data.text) || '').replace(/[ \t]+/g, ' ').trim();
+  let secondText = '';
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+    const second = await withTimeout(worker.recognize(buffer), 15000, 'ocr-read-2');
+    secondText = String((second && second.data && second.data.text) || '').replace(/[ \t]+/g, ' ').trim();
+    await worker.setParameters({ tessedit_pageseg_mode: '3' });
+  } catch (error) {
+    secondText = '';
+  }
+  const tokensOf = (value) => String(value || '').split(/\s+/).map((word) => word.replace(/[^\u0600-\u06FFa-zA-Z]/g, '')).filter((word) => word.length >= 3);
+  const secondSet = new Set(tokensOf(secondText));
   const unclear = [];
-  words.forEach((word) => {
-    const clean = String((word && word.text) || '').replace(/[^\u0600-\u06FFa-zA-Z]/g, '');
-    const confidence = Number(word && word.confidence) || 0;
-    if (clean.length >= 2 && confidence < 70 && !unclear.some((item) => item.word === clean)) {
-      unclear.push({ word: clean, confidence: Math.round(confidence) });
-    }
-  });
-  return { text: text, unclear: unclear.slice(0, 20) };
+  if (secondSet.size) {
+    tokensOf(text).forEach((word) => {
+      if (!secondSet.has(word) && !unclear.includes(word)) unclear.push(word);
+    });
+  }
+  const letters = (text.match(/[\u0600-\u06FFa-zA-Z]/g) || []).length;
+  const quality = text.length ? letters / text.length : 0;
+  return { text: text, unclear: unclear.slice(0, 20), quality: quality, checked: Boolean(secondSet.size) };
 }
 
 // «اقرا خط الإيد»: بنعلّم الكلمات المش واضحة بدل ما نخمّنها.
 function handwritingReadIntent(text) {
   const t = reminders.normalize(String(text || ''));
   if (!t || t.length > 90) return false;
-  return /(خط الايد|خط الإيد|بخط اليد|مكتوب بخط|فك الخط|افك الخط|اقرا الخط|اقرا الورقه|اقرا الورقة|حولها نص|حول الصوره نص|حول الصورة نص|استخرج النص|اكتب اللي في الصوره|اكتب اللي في الصورة|فرغ الصوره|فرغ الصورة)/i.test(t);
+  if (/(خط الايد|خط الإيد|بخط اليد|مكتوب بخط|فك الخط|افك الخط|اقرا الخط|حولها نص)/i.test(t)) return true;
+  // «اقرا/فرّغ/استخرج/اكتب» + كلمة عن الصورة أو الورقة.
+  return /(اقرا|اقرأ|فرغ|فرّغ|استخرج|اكتب|حول|حوّل)/.test(t) && /(الصوره|الصورة|الورقه|الورقة|صوره|صورة|الخط|المكتوب|النص)/.test(t);
 }
 
 function handwritingReply(ocr) {
   let marked = ocr.text;
   ocr.unclear.forEach((item) => {
-    marked = marked.split(item.word).join('⟪' + item.word + '⟫');
+    marked = marked.split(item).join('⟪' + item + '⟫');
   });
   const lines = ['اللي قريته من الصورة:', '', marked.slice(0, 3000)];
   if (ocr.unclear.length) {
     lines.push('', 'الكلمات اللي بين ⟪ ⟫ مش متأكد منها في خط الإيد — راجعها بنفسك، مش هخمّنها:');
-    lines.push(ocr.unclear.map((item) => '«' + item.word + '»').join(' — '));
+    lines.push(ocr.unclear.map((item) => '«' + item + '»').join(' — '));
+  } else if (ocr.checked) {
+    lines.push('', 'قريت الورقة مرتين والقرايتين اتفقوا على كل كلمة.');
   } else {
-    lines.push('', 'الخط اتقرا كله ومفيش كلمة وقفت قدامي.');
+    lines.push('', 'قريت الورقة مرة واحدة بس (المراجعة التانية ماشتغلتش)، فراجع النص بنفسك.');
   }
   return lines.join('\n');
 }
@@ -5816,7 +5830,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
     send({ status: 'بقرا خط الإيد وأعلّم الكلمات المش واضحة…' });
     const ocr = await ocrImageDetailed(handwritingImage).catch(() => null);
-    if (!ocr || !sourceCheck.looksReadable(ocr.text) || ocr.text.length < 20) {
+    if (!ocr || !sourceCheck.looksReadable(ocr.text) || ocr.text.length < 20 || (ocr.quality || 0) < 0.4) {
       return finish({ done: true, reply: UNREADABLE_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
     }
     return finish({ done: true, reply: handwritingReply(ocr), provider: 'ميكي', provider_name: 'ميكي' });
