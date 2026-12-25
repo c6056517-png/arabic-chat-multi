@@ -2164,7 +2164,7 @@ app.get('/api/diag', asyncRoute(async (req, res) => {
       }
       const started = Date.now();
       try {
-        const out = await adapters.chat(id, {
+        const out = await adapters.chat(provider, {
           messages: [{ role: 'user', content: 'قول كلمة: تمام' }],
           attachments: [],
           system: 'رد بكلمة واحدة بس.',
