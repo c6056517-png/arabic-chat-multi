@@ -138,6 +138,18 @@ function sanitizeReply(text) {
   return out.trim() ? out : text;
 }
 
+// رقم إحصائي في رد من غير مصدر: بنقولها صريحة بدل ما الرقم يعدي كأنه متحقق.
+function needsSourceCaveat(reply, question) {
+  const text = String(reply || '');
+  if (!text) return false;
+  if (/(المصدر|مصدر:|source:|وفق[ًا]?\s|حسب\s+(?:البنك|الجهاز|وزارة|تقرير))/.test(text)) return false;
+  const asksForNumber = /(كام|نسبه|نسبة|عدد|احصائيه|إحصائية|كم\s)/.test(reminders.normalize(String(question || '')));
+  const hasPercent = /\d+\s*%/.test(text);
+  const hasBig = /\d+\s*(?:مليون|مليار|تريليون)/.test(text);
+  // النِسب والأرقام الكبيرة في سؤال إحصائي بس، مش في شرح رياضة أو كود.
+  return (asksForNumber && hasPercent) || hasBig;
+}
+
 // أي رد خارج من السيرفر بيتنضّف من الألقاب.
 app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
@@ -5008,6 +5020,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
       }
     } catch (_) {}
+    // رقم من غير مصدر: تنبيه صادق في آخر الرد.
+    try {
+      if (event && typeof event.reply === 'string' && needsSourceCaveat(event.reply, (Array.isArray(req.body && req.body.messages) ? (req.body.messages.filter((m) => m && m.role === 'user').slice(-1)[0] || {}).content : ''))) {
+        event = Object.assign({}, event, {
+          reply: event.reply.trimEnd() + '\n\n(الرقم ده من معرفتي العامة مش من مصدر متحقق — لو محتاج رقم موثوق قوللي وأنا أدور عليه.)',
+        });
+      }
+    } catch (_) {}
+
     // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
     try {
       if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
