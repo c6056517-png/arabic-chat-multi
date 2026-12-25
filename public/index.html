@@ -232,6 +232,7 @@
   button.tool { background: var(--panel-2); color: var(--text); border: 1px solid rgba(255,255,255,.1); }
   button.tool.busy { opacity: .5; }
   button.send { background: var(--me); color: #fff; width: 48px; font-size: 20px; }
+  button.tool[hidden], button.send[hidden] { display: none !important; }
   button.send:disabled, button.tool:disabled { opacity: .5; cursor: default; }
   .voicepanel { border-bottom: 1px solid var(--border, #22304a); padding: 10px 14px; background: #0d1526; }
   .vrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
@@ -2026,6 +2027,7 @@
     }
 
     stoppedByUser = false;
+    setBusy(true);
     var typingRow = addTyping();
     var node = null;
 
@@ -2038,11 +2040,12 @@
       { at: 14000, text: 'معلش، لسه شغال…' },
       { at: 28000, text: 'واخد وقت شوية، لسه بكمّل — مش هسيبك من غير رد.' }
     ];
+    var serverStatus = '';
     var waitTimer = setInterval(function () {
       if (!waitLabel || !typingRow || !typingRow.isConnected) { clearInterval(waitTimer); return; }
       var elapsed = Date.now() - waitStart;
-      var shown = waitStages[0].text;
-      for (var wi = 0; wi < waitStages.length; wi++) { if (elapsed >= waitStages[wi].at) shown = waitStages[wi].text; }
+      var shown = serverStatus || waitStages[0].text;
+      for (var wi = 0; wi < waitStages.length; wi++) { if (!serverStatus && elapsed >= waitStages[wi].at) shown = waitStages[wi].text; }
       if (waitLabel.textContent !== shown) waitLabel.textContent = shown;
     }, 1000);
 
@@ -2059,8 +2062,10 @@
         // إعادة المحاولة بتبدأ الرد من الأول: بنمسح النص اللي اتكتب قبل كده.
         if (node) { node.text = ''; node.bubble.textContent = ''; }
       }, function (label) {
-        // تقدم حقيقي من السيرفر («جهزت ٣ من ١٠»)، بيتكتب مكان «بفكر…».
-        if (waitLabel && typingRow && typingRow.isConnected && label) waitLabel.textContent = label;
+        // تقدم حقيقي من السيرفر («جهزت ٣ من ١٠»)، بيتكتب مكان «بفكر…» ويفضل ظاهر.
+        if (!label) return;
+        serverStatus = label;
+        if (waitLabel && typingRow && typingRow.isConnected) waitLabel.textContent = label;
       });
 
       if (typingRow && typingRow.isConnected) typingRow.remove();
@@ -2213,6 +2218,8 @@
       } else {
         addBubble('assistant', text, { error: true });
       }
+    } finally {
+      setBusy(false);
     }
   }
 
