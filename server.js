@@ -558,6 +558,8 @@ function tasksFromSpeech(text) {
   const raw = String(text || '').trim();
   if (!raw || raw.length < 12 || raw.length > 400) return null;
   if (/[؟?]/.test(raw)) return null;
+  // جدول امتحانات أو طلب خطة مذاكرة مش قايمة مهام.
+  if (/(جدول الامتحانات|جدول امتحانات|خطه مذاكره|خطة مذاكرة|خطه مراجعه|خطة مراجعة)/.test(reminders.normalize(raw))) return null;
   const t = reminders.normalize(raw);
   if (!TASK_MARKERS.test(t)) return null;
   // بنقسم على الفواصل و«و» اللي بعدها فعل، مش على كل «و».
