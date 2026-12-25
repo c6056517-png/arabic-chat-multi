@@ -3118,6 +3118,26 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- اكتشاف المتطلبات الناقصة (بند ٤٨) ----------
+// لو الطلب ناقص تفاصيل جوهرية، بنسأل قبل ما ننفّذ — سؤال واحد مركّز مش استجواب.
+function missingRequirements(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const isBuildRequest = /(اعمل|اعملي|اعمللي|صمم|جهز|ابني|برمج|اكتبلي|اكتب لي)/.test(t);
+  if (!isBuildRequest) return null;
+  // لو الطلب فيه تفاصيل كفاية، مانسألش.
+  const hasDetails = raw.length > 160 || /(مده|مدة|عدد|صفحه|صفحة|لون|بالعربي|بالانجليزي|pdf|docx|xlsx|pptx|كلمه|كلمة|سطر|يوم|اسبوع|شهر)/i.test(t);
+  if (hasDetails) return null;
+  const asks = [];
+  if (/(فيديو|سكريبت)/.test(t)) asks.push('الفيديو لمدة قد إيه ولمين؟');
+  else if (/(ملف|تقرير|مستند|pdf|مذكره|مذكرة)/.test(t)) asks.push('الملف لصالح مين، وكام صفحة تقريبًا؟');
+  else if (/(خطه|خطة|جدول)/.test(t)) asks.push('الخطة لمدة قد إيه وتبدأ امتى؟');
+  else if (/(سؤال|اسئله|أسئلة|امتحان|كويز)/.test(t)) asks.push('الأسئلة لمستوى إيه وكام سؤال؟');
+  else asks.push('الطلب لصالح مين وكام حجمه التقريبي؟');
+  asks.push('فيه أي حاجة ممنوعة أو لازم تتضمنها؟');
+  return { questions: asks.slice(0, 2) };
+}
+
 // ---------- وضع مقارنة آراء (بند ٣٨) ----------
 function compareViewsIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6692,6 +6712,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // اكتشاف المتطلبات الناقصة (بند ٤٨): سؤال قبل التنفيذ.
+  const missing = missingRequirements(lastUserText);
+  if (missing && !attachments.length) {
+    return finish({
+      done: true,
+      reply: 'قبل ما أبدأ، محتاج أعرف:\n- ' + missing.questions.join('\n- '),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
 
   // وضع مقارنة آراء (بند ٣٨).
   const views = compareViewsIntent(lastUserText);
