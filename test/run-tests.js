@@ -238,6 +238,20 @@ async function main() {
     assert.ok(!/أنادي عليك إيه/.test(String(last.reply || '')), 'سؤال الاسم اتلزق في الإجابة');
   });
 
+  await check('انحدار: «مراجعة سريعة» جوه اسم فكرة أو مشروع ميعملش ورقة مراجعة', async () => {
+    for (const text of ['فكرة يوتيوب: مراجعة سريعة', 'مشروع: ورقة مراجعة', 'حالة مشروع ورقة مراجعة']) {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!/ارفع ملف المادة/.test(reply), '«' + text + '» راح لمسار ورقة المراجعة: ' + reply.slice(0, 60));
+    }
+  });
+
+  await check('انحدار: «كلمني بجدية عن الفيزياء» طلب شرح مش أمر نبرة', async () => {
+    const last = await stream(full, 'كلمني بجدية عن الفيزياء');
+    const reply = String(last.reply || '');
+    assert.ok(!/من دلوقتي هكلمك بنبرة/.test(reply), 'اتحسب أمر نبرة: ' + reply.slice(0, 60));
+  });
+
   await check('انحدار: جدول + رسم بياني يطلع رسم مش سؤال متطلبات', async () => {
     const last = await stream(full, 'اعمل رسم بياني من الجدول:\nأ | 5\nب | 3');
     assert.ok(/الرسوم البيانية/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 80));
