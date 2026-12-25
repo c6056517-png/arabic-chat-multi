@@ -1420,6 +1420,22 @@ function cairoToday() {
   return CAIRO_YMD.format(new Date());
 }
 
+// «الساعة كام»: الوقت الحقيقي بتوقيت القاهرة، مش رسالة امتحان.
+function cairoClock() {
+  return new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'Africa/Cairo',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date());
+}
+
+function asksForClock(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 30) return false;
+  return /(الساعه|الساعة|الوقت)\s*(كام|كم|ايه|إيه)/.test(t) || /كام\s*(الساعه|الساعة)/.test(t);
+}
+
 function cairoDayLabel(ymd) {
   const parts = String(ymd || '').split('-');
   if (parts.length !== 3) return String(ymd || '');
@@ -7260,6 +7276,19 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // «الساعة كام» سؤال عن الوقت الحقيقي — إلا لو فيه امتحان بالوقت مفتوح.
+  if (asksForClock(lastUserText)) {
+    const openPaper = lastPapers.get(store.ownerOf(req));
+    if (!(openPaper && openPaper.minutes && openPaper.startedAt)) {
+      return finish({
+        done: true,
+        reply: 'الساعة دلوقتي ' + cairoClock() + ' بتوقيت القاهرة.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+  }
+
   // «الوقت كام؟»: مؤقت الامتحان المفتوح (بند ٦٢).
   if (examTimerQuery(lastUserText)) {
     const timed = lastPapers.get(store.ownerOf(req));
@@ -7267,6 +7296,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: examTimerStatusLine(timed), provider: 'ميكي', provider_name: 'ميكي' });
     }
     if (!timed) {
+      if (asksForClock(lastUserText)) {
+        return finish({
+          done: true,
+          reply: 'الساعة دلوقتي ' + cairoClock() + ' بتوقيت القاهرة.',
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
       return finish({
         done: true,
         reply: 'مفيش امتحان بالوقت شغال دلوقتي. اكتب «امتحان بالوقت عن [المادة]» وأنا أبدأ المؤقت.',
