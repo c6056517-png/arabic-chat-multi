@@ -6792,6 +6792,51 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // بطاقات مراجعة بالتكرار (بند ٦٣): حفظ بطاقة، ومراجعة اللي مستحق النهاردة.
+  const cardSave = String(lastUserText || '').match(/(?:بطاقه|بطاقة|كارت|فلاش كارد)\s*[:\-]\s*(.{2,70}?)\s*(?:=|=>|\?)\s*(.{2,70})$/i);
+  if (cardSave && store.enabled()) {
+    const q = cardSave[1].replace(/\|/g, '/').trim();
+    const a = cardSave[2].replace(/\|/g, '/').trim();
+    const note = ('بطاقة|' + Date.now() + '|1|' + q + '|' + a).slice(0, 150);
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, note), 5000, 'addMemoryNote(card)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'سجلت البطاقة: «' + q + '» → ' + a + '.\nهترجعلك في المراجعة بكرة، وبعدها كل ٣ أيام، وبعدها كل أسبوع.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+  if (/(راجع بطاقاتي|بطاقات المراجعه|بطاقات المراجعة|راجعلي البطاقات|كروت المراجعه|كروت المراجعة)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const cards = {};
+    (memory.notes || []).forEach((note) => {
+      const parts = String(note).split('|');
+      if (parts.length !== 5 || parts[0] !== 'بطاقة') return;
+      cards[parts[3]] = { savedAt: Number(parts[1]) || 0, interval: Number(parts[2]) || 1, q: parts[3], a: parts[4] };
+    });
+    const now = Date.now();
+    const due = Object.values(cards).filter((card) => card.savedAt + card.interval * 86400000 <= now);
+    const all = Object.values(cards);
+    if (!all.length) {
+      return finish({ done: true, reply: 'مفيش بطاقات مسجلة لسه. اكتب «بطاقة: السؤال = الجواب» وأنا أسجلها.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    if (!due.length) {
+      return finish({ done: true, reply: 'مفيش بطاقات مستحقة النهاردة. عندك ' + all.length + ' بطاقة، وأقرب مراجعة لسه مجتش.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    // المراجعة بتأجل البطاقة للمرحلة اللي بعدها.
+    for (const card of due) {
+      const nextInterval = card.interval === 1 ? 3 : (card.interval === 3 ? 7 : 30);
+      const note = ('بطاقة|' + now + '|' + nextInterval + '|' + card.q + '|' + card.a).slice(0, 150);
+      await withStoreTimeout(store.addMemoryNote(memoryOwner, note), 5000, 'addMemoryNote(card-next)').catch(() => false);
+    }
+    return finish({
+      done: true,
+      reply: 'مراجعة النهاردة (' + due.length + ' بطاقة):\n' + due.map((card, index) => (index + 1) + '. ' + card.q).join('\n') +
+        '\n\nالإجابات:\n' + due.map((card, index) => (index + 1) + '. ' + card.a).join('\n'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // خريطة ناقصة للتدريب (بند ٤٣): فراغات + الإجابات.
   const blankMap = String(lastUserText || '').match(/(?:خريطه ناقصه|خريطة ناقصة|خريطه فيها فراغات|خريطة فيها فراغات)\s*[:\-]?\s*([\s\S]{2,160})/i);
   if (blankMap && !attachments.length) {
