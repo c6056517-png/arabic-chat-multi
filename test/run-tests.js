@@ -196,7 +196,8 @@ async function main() {
   await check('توليد الصور بيرفض برسالة عربية', async () => {
     const res = await api(noKeys, '/api/image', { method: 'POST', body: { prompt: 'قطة' } });
     // الصور ممكن تشتغل من غير مفاتيح (مزوّد مجاني)؛ لو مش متاحة لازم الرسالة تبقى عربية واضحة.
-    if (res.status === 503) assert.ok(/[\u0600-\u06FF]/.test(res.body.error), res.body.error);
+    // 502 و503 الاتنين واردين حسب المزوّد المجاني، والمهم إن الرسالة عربية.
+    if (res.status === 502 || res.status === 503) assert.ok(/[\u0600-\u06FF]/.test(res.body.error || ''), res.body.error);
     else assert.strictEqual(res.status, 200);
   });
 

@@ -3892,6 +3892,63 @@ async function searchIndex(query, index, limit) {
   }
 }
 
+// بحث بديل مستقل عن FreeSerp: ويكيبيديا العربية (سريع ومستقر، مفيد للحقائق).
+async function searchWikipedia(query, limit = 5) {
+  const endpoint =
+    'https://ar.wikipedia.org/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=' +
+    Math.min(Math.max(limit, 1), 6) + '&srsearch=' + encodeURIComponent(String(query).slice(0, 200));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(endpoint, { signal: controller.signal, headers: { 'user-agent': SEARCH_USER_AGENT, accept: 'application/json' } });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    const rows = (data && data.query && data.query.search) || [];
+    return rows
+      .filter((row) => row && row.title)
+      .map((row) => ({
+        url: 'https://ar.wikipedia.org/wiki/' + encodeURIComponent(String(row.title).replace(/ /g, '_')),
+        domain: 'ar.wikipedia.org',
+        title: String(row.title),
+        snippet: String(row.snippet || '').replace(/<[^>]*>/g, '').slice(0, 400),
+        index: 'wiki',
+      }));
+  } catch (error) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// بحث بديل تاني: DuckDuckGo بنسخة HTML (من غير مفتاح).
+async function searchDuckDuckGo(query, limit = 5) {
+  const endpoint = 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(String(query).slice(0, 200));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(endpoint, { signal: controller.signal, headers: { 'user-agent': SEARCH_USER_AGENT, accept: 'text/html' } });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const out = [];
+    const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+    let match = null;
+    while ((match = linkRe.exec(html)) && out.length < limit) {
+      let href = match[1];
+      const wrapped = href.match(/uddg=([^&]+)/);
+      if (wrapped) { try { href = decodeURIComponent(wrapped[1]); } catch (_) { /* سيبها زي ما هي */ } }
+      if (!/^https?:/i.test(href)) continue;
+      let domain = '';
+      try { domain = new URL(href).hostname.replace(/^www\./, ''); } catch (_) { domain = ''; }
+      out.push({ url: href, domain: domain, title: match[2].replace(/<[^>]*>/g, '').trim(), snippet: '', index: 'ddg' });
+    }
+    return out;
+  } catch (error) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // مواقع ضعيفة أو سبام بتطلع كتير في نتايج العربي: بنستبعدها بالاسم.
 const SPAM_DOMAINS = [
   'indiasmayaguez', 'icartea', 'w3ask', 'askvila', 'qaqoot', 'mhtwyat',
@@ -4017,6 +4074,21 @@ async function searchWeb(query, limit = 6) {
     const text = (item.title || '') + ' ' + (item.snippet || '');
     return keywords.some((word) => text.indexOf(word) > -1);
   };
+  // لو المصدر الأساسي رجع قليل أو وقع، بنسأل مصادر مستقلة عنه عشان البحث ما يبقاش معلّق على مزوّد واحد.
+  if (merged.length < 3) {
+    const extra = await Promise.all([
+      searchWikipedia(searchQuery, limit).catch(() => []),
+      searchDuckDuckGo(searchQuery, limit).catch(() => []),
+    ]);
+    extra.flat().forEach((item) => {
+      if (!item || !item.url) return;
+      const key = item.url.split('#')[0];
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(item);
+    });
+    if (merged.length) console.log('[search] fallback filled ' + merged.length + ' results');
+  }
   const clean = merged.filter((item) => !isSpammy(item) && onTopic(item));
   const tokens = String(query).split(/\s+/).filter((word) => word.length >= 3);
   const queryIsArabic = /[\u0600-\u06FF]/.test(query);
