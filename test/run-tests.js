@@ -246,6 +246,20 @@ async function main() {
     }
   });
 
+  await check('انحدار: «الجدول الدوري» موضوع دراسي مش كارت تقدم', async () => {
+    for (const text of ['الجدول الدوري في الكيمياء', 'اعمل جدول الضرب']) {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!/الجدول لمدة قد إيه/.test(reply), '«' + text + '» اتحسب كارت تقدم: ' + reply.slice(0, 60));
+    }
+  });
+
+  await check('انحدار: «فكرني إيه الفرق بين…» سؤال مش تذكير', async () => {
+    const last = await stream(full, 'فكرني إيه الفرق بين الكتلة والوزن');
+    const reply = String(last.reply || '');
+    assert.ok(!/عايز أفكرك، بس محتاج أعرف الوقت/.test(reply), 'اتحسب تذكير: ' + reply.slice(0, 60));
+  });
+
   await check('انحدار: «كلمني بجدية عن الفيزياء» طلب شرح مش أمر نبرة', async () => {
     const last = await stream(full, 'كلمني بجدية عن الفيزياء');
     const reply = String(last.reply || '');
