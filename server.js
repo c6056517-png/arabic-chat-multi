@@ -6792,6 +6792,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // قاموس داخل الخريطة (بند ٤٢): تعريفات المصطلحات اللي في الخريطة.
+  const mapDict = String(lastUserText || '').match(/(?:قاموس الخريطه|قاموس الخريطة|عرف مصطلحات|عريف مصطلحات|مصطلحات الخريطه|مصطلحات الخريطة)\s*[:\-]?\s*([\s\S]{5,800})/i);
+  if (mapDict) {
+    send({ status: 'بجمع المصطلحات…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الخريطة/النص:\n' + mapDict[1].trim() }],
+        attachments: [],
+        system: 'استخرج أهم ٥–٨ مصطلحات من الخريطة دي، ولكل مصطلح سطر واحد: المصطلح — تعريفه في ٦ كلمات. بالعامية المصرية، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجمع المصطلحات دلوقتي.',
+      allFailedMessage: 'مش قادر أجمع المصطلحات دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // دمج خرائط المحاضرات (بند ٤٤).
   const mergeMaps = String(lastUserText || '').match(/(?:ادمج|دمج|وحّد|وحد)\s*(?:ال)?خرايط\s*(?:المحاضرات)?\s*[:\-]?\s*([\s\S]{20,2500})/i);
   if (mergeMaps) {
