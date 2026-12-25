@@ -3118,6 +3118,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- وضع «راجع كلامي» (بند ٤٥) ----------
+function reviewMyWordsIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!/(راجع كلامي|راجع النص ده|صحح كلامي|راجع الرساله دي|راجع الرسالة دي|راجع الايميل ده|راجع الإيميل ده|راجع البوست ده)/.test(t)) return null;
+  const body = raw
+    .replace(/^[\s\S]*?(?:راجع كلامي|راجع النص ده|صحح كلامي|راجع الرساله دي|راجع الرسالة دي|راجع الايميل ده|راجع الإيميل ده|راجع البوست ده)\s*[:\-]?\s*/i, '')
+    .trim();
+  if (body.length < 10) return null;
+  return { text: body.slice(0, 4000) };
+}
+
 // ---------- فكرة فيديو → جدول تصوير (بند ٣٧) ----------
 function shootTableIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6610,6 +6622,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع «راجع كلامي» (بند ٤٥): تصحيح النص مع سبب كل تعديل.
+  const reviewReq = reviewMyWordsIntent(lastUserText);
+  if (reviewReq && !attachments.length) {
+    send({ status: 'براجع النص…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'النص:\n' + reviewReq.text }],
+        attachments: [],
+        system: 'انت مدقق لغوي مصري. راجع النص ده ورجّع: (١) النص المصحح كامل، (٢) قايمة التعديلات المهمة بس مع سبب كل تعديل في سطر. من غير مجاملة ولا كلام زيادة. لو النص سليم قول كده.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أراجع النص دلوقتي.',
+      allFailedMessage: 'مش قادر أراجع النص دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // فكرة فيديو → جدول تصوير (بند ٣٧).
   const shootReq = shootTableIntent(lastUserText);
