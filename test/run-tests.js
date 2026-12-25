@@ -350,6 +350,12 @@ async function main() {
     assert.ok(parsed && /20:00/.test(parsed.label), 'الوقت: ' + (parsed && parsed.label));
   });
 
+  await check('انحدار: «فكرة يوتيوب: مراجعة سريعة» تتسجل كفكرة مش ورقة مراجعة', async () => {
+    const last = await stream(full, 'فكرة يوتيوب: مراجعة سريعة');
+    const reply = String(last.reply || '');
+    assert.ok(!/ارفع ملف المادة/.test(reply), 'رد: ' + reply.slice(0, 120));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');

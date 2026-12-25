@@ -1802,10 +1802,13 @@ async function groundedFromPdf(source, mode, opts) {
 const REVISE_WORDS = /(مراجعه سريعه|مراجعة سريعة|ورقه مراجعه|ورقة مراجعة|اهم النقط قبل الامتحان|أهم النقط قبل الامتحان|مراجعه قبل الامتحان|مراجعة قبل الامتحان|لخصلي المراجعه|ملخص مراجعه|شيت مراجعه|شيت مراجعة)/;
 
 function reviseIntent(text) {
-  const t = reminders.normalize(String(text || ''));
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
   if (!t || t.length > 160) return null;
   if (!REVISE_WORDS.test(t)) return null;
-  return { text: String(text || '') };
+  // «فكرة يوتيوب: مراجعة سريعة» تسجيل فكرة، مش طلب ورقة مراجعة.
+  if (/(فكره|فكرة)\s*[^:\n]{0,20}:/.test(raw)) return null;
+  return { text: raw };
 }
 
 async function buildRevision(text, attachments) {
