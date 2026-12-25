@@ -3118,6 +3118,28 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- تحويل المحتوى لصيغ مختلفة (بند ٥٢) ----------
+function reformatIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  const map = [
+    { key: 'thread', re: /(ثريد|thread|تويته طويله|بوست تويتر)/, name: 'ثريد تويتر (٤–٦ تغريدات مرقّمة، كل واحدة أقصر من ٢٨٠ حرف)' },
+    { key: 'summary', re: /(ملخص|تلخيص|summary)/, name: 'ملخص في ٥ نقط' },
+    { key: 'quiz', re: /(اسئله|أسئلة|كويز|quiz|امتحان قصير)/, name: '٥ أسئلة باختيار من متعدد مع الإجابات في الآخر' },
+    { key: 'script', re: /(سكريبت|script|فيديو)/, name: 'سكريبت فيديو قصير بصوت المتكلم' },
+    { key: 'bullets', re: /(نقط|bullets|قايمه)/, name: 'قايمة نقط مختصرة' },
+  ];
+  const wantsConvert = /(حوّل|حول|اعمل|اعملي|طلع|استخرج)/.test(t) && /(لـ|ل|الى|إلى)\s*(ثريد|ملخص|اسئله|أسئلة|كويز|سكريبت|نقط|قايمه)/.test(t);
+  if (!wantsConvert) return null;
+  const target = map.find((item) => item.re.test(t));
+  if (!target) return null;
+  const body = raw
+    .replace(/^[\s\S]*?(?:الى|إلى|لـ|ل)\s*(?:ثريد|ملخص|اسئله|أسئلة|كويز|سكريبت|نقط|قايمه)\s*[:\-]?\s*/i, '')
+    .trim();
+  if (body.length < 20) return null;
+  return { format: target.name, text: body.slice(0, 4000) };
+}
+
 // ---------- شرح الأخطاء التقنية (بند ٥٠) ----------
 function techErrorIntent(text) {
   const raw = String(text || '');
@@ -6644,6 +6666,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // تحويل المحتوى لصيغ مختلفة (بند ٥٢).
+  const reformat = reformatIntent(lastUserText);
+  if (reformat && !attachments.length) {
+    send({ status: 'بحوّل المحتوى…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'المحتوى:\n' + reformat.text }],
+        attachments: [],
+        system: 'حوّل المحتوى ده لـ' + reformat.format + '. بالعامية المصرية، من غير مقدمات ولا شرح، سيب المحتوى نفسه بس.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أحوّل المحتوى دلوقتي.',
+      allFailedMessage: 'مش قادر أحوّل المحتوى دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // شرح خطأ تقني (بند ٥٠): يعني إيه، وسببه، وإصلاحه.
   const techErr = techErrorIntent(lastUserText);
