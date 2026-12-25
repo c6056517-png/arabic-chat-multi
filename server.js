@@ -3118,6 +3118,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- وضع «ناقشني» (بند ٢٠) ----------
+function debateIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(ناقشني|ناقشني في|خلينا نتكلم في|عايز اتكلم معاك عن|ناقش معايا|تناقش معايا)/.test(t)) return null;
+  const topic = String(text || '')
+    .replace(/^[\s\S]*?(?:ناقشني في|ناقشني|خلينا نتكلم في|عايز اتكلم معاك عن|ناقش معايا|تناقش معايا)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (topic.length < 2) return null;
+  return { topic: topic.slice(0, 200) };
+}
+
 // ---------- وضع «راجع كلامي» (بند ٤٥) ----------
 function reviewMyWordsIntent(text) {
   const raw = String(text || '');
@@ -6622,6 +6634,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع «ناقشني» (بند ٢٠): رأي واضح وسؤال، مش محاضرة.
+  const debate = debateIntent(lastUserText);
+  if (debate && !attachments.length) {
+    send({ status: 'بجهز النقاش…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + debate.topic }],
+        attachments: [],
+        system: 'انت محاور. خد رأي واضح في الموضوع ده في ٣ سطور بالعامية المصرية، اذكر سببين، وبعدين اسأل المستخدم رأيه وسؤال واحد يفتح النقاش. ممنوع محاضرة وممنوع تعليق طويل. لو الموضوع رأي شخصي، قول رأيك صريح ومتقلبش.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز النقاش دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز النقاش دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // وضع «راجع كلامي» (بند ٤٥): تصحيح النص مع سبب كل تعديل.
   const reviewReq = reviewMyWordsIntent(lastUserText);
