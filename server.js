@@ -6765,11 +6765,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
   if (/(افكار فيديو|أفكار فيديو|افكار الفيديوهات|ارشيف الافكار|أرشيف الأفكار)/.test(reminders.normalize(String(lastUserText || '')))) {
     const ideas = (memory.notes || []).filter((note) => String(note).indexOf('فكرة:') === 0);
-    const query = reminders.normalize(String(lastUserText || ''))
-      .replace(/(افكار فيديو|أفكار فيديو|افكار الفيديوهات|ارشيف الافكار|أرشيف الأفكار|عن|في|على|قوللي|هات|ايه|إيه)/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const words = query.split(' ').filter((word) => word.length >= 3);
+    // بنشيل كلمات الطلب بس لما تكون كلمة لوحدها، وإلا «في» بتقطع «الفيزياء».
+    const stop = ['افكار', 'أفكار', 'فيديو', 'الفيديوهات', 'ارشيف', 'أرشيف', 'الأفكار', 'عن', 'في', 'على', 'قوللي', 'هات', 'ايه', 'إيه', 'عندي', 'كل'];
+    const words = reminders.normalize(String(lastUserText || ''))
+      .replace(/[؟?!.،]/g, ' ')
+      .split(/\s+/)
+      .filter((word) => word && word.length >= 3 && stop.indexOf(word) < 0);
+    const query = words.join(' ');
     const matched = words.length
       ? ideas.filter((note) => words.some((word) => reminders.normalize(String(note)).indexOf(word) > -1))
       : ideas;
