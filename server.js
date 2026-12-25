@@ -6751,6 +6751,38 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // أرشيف أفكار الفيديو (بند ٢٤): تسجيل فكرة، والبحث فيها بالكلمات.
+  const ideaSave = String(lastUserText || '').match(/(?:فكره فيديو|فكرة فيديو|سجل فكره|سجل فكرة)\s*[:\-]\s*([\s\S]{5,140})/i);
+  if (ideaSave && ideaSave[1] && store.enabled()) {
+    const idea = ideaSave[1].replace(/\s+/g, ' ').trim();
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('فكرة: ' + idea).slice(0, 150)), 5000, 'addMemoryNote(idea)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'سجلت الفكرة: ' + idea + '\nهتلاقيها لما تسأل «أفكار فيديو عن…».',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+  if (/(افكار فيديو|أفكار فيديو|افكار الفيديوهات|ارشيف الافكار|أرشيف الأفكار)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const ideas = (memory.notes || []).filter((note) => String(note).indexOf('فكرة:') === 0);
+    const query = reminders.normalize(String(lastUserText || ''))
+      .replace(/(افكار فيديو|أفكار فيديو|افكار الفيديوهات|ارشيف الافكار|أرشيف الأفكار|عن|في|على|قوللي|هات|ايه|إيه)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const words = query.split(' ').filter((word) => word.length >= 3);
+    const matched = words.length
+      ? ideas.filter((note) => words.some((word) => reminders.normalize(String(note)).indexOf(word) > -1))
+      : ideas;
+    return finish({
+      done: true,
+      reply: matched.length
+        ? 'الأفكار اللي عندي' + (words.length ? ' عن «' + query + '»' : '') + ':\n' + matched.slice(-8).map((note, index) => (index + 1) + '. ' + String(note).replace(/^فكرة:\s*/, '')).join('\n')
+        : (ideas.length ? 'مفيش فكرة فيها الكلام ده. عندي ' + ideas.length + ' فكرة تانية — قوللي «كل أفكار الفيديو» وأنا أعرضهم.' : 'مفيش أفكار مسجلة لسه. قوللي «فكرة فيديو: …» وأنا أسجلها.'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // محاكي مقابلات (بند ٢٨).
   const interview = String(lastUserText || '').match(/(?:محاكي مقابلات|محاكاة مقابله|محاكاة مقابلة|interview me|عايز اتدرب على مقابله|عايز اتدرب على مقابلة)\s*[:\-]?\s*([\s\S]{0,120})/i);
   if (interview && !attachments.length) {
