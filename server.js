@@ -6751,6 +6751,28 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // محاكي مقابلات (بند ٢٨).
+  const interview = String(lastUserText || '').match(/(?:محاكي مقابلات|محاكاة مقابله|محاكاة مقابلة|interview me|عايز اتدرب على مقابله|عايز اتدرب على مقابلة)\s*[:\-]?\s*([\s\S]{0,120})/i);
+  if (interview && !attachments.length) {
+    const field = (interview[1] || '').trim();
+    send({ status: 'بجهز المقابلة…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: field ? ('المجال: ' + field) : 'مقابلة عمل عامة' }],
+        attachments: [],
+        system: 'انت مسؤول توظيف بيعمل مقابلة. اسأل سؤال واحد بس في كل رد (بالعامية المصرية)، وبعد ما المستخدم يجاوب ادي تقييم قصير في سطرين (نقطة قوة ونقطة تتحسن) وبعدين السؤال اللي بعده. ابدأ بسؤال تعريفي واحد دلوقتي، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أبدأ المقابلة دلوقتي.',
+      allFailedMessage: 'مش قادر أبدأ المقابلة دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // وضع «حوّلها لقصة» (بند ٤٧).
   const storyReq = String(lastUserText || '').match(/(?:حوّلها|حولها|حوّل ده|حول ده|اعملها|اعمل منه)\s*(?:ل|الى|إلى)?\s*(?:قصه|قصة|حكايه|حكاية)\s*[:\-]?\s*([\s\S]{15,2000})/i);
   if (storyReq && storyReq[1] && !attachments.length) {
