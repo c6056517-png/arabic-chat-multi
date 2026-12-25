@@ -6751,6 +6751,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // وضع «حوّلها لقصة» (بند ٤٧).
+  const storyReq = String(lastUserText || '').match(/(?:حوّلها|حولها|حوّل ده|حول ده|اعملها|اعمل منه)\s*(?:ل|الى|إلى)?\s*(?:قصه|قصة|حكايه|حكاية)\s*[:\-]?\s*([\s\S]{15,2000})/i);
+  if (storyReq && storyReq[1] && !attachments.length) {
+    send({ status: 'بكتب القصة…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'المحتوى:\n' + storyReq[1].trim() }],
+        attachments: [],
+        system: 'حوّل المحتوى ده لقصة قصيرة (٦–٨ سطور) بالعامية المصرية، فيها شخصية ومشكلة وحل، وتخلي المعلومة العلمية أو الفكرة الأساسية واضحة جوه القصة. من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أكتب القصة دلوقتي.',
+      allFailedMessage: 'مش قادر أكتب القصة دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // اختصارات مخصصة (بند ٣٢): «اختصار: كلمة = اللي يتعمل».
   const shortcutSave = String(lastUserText || '').match(/(?:اختصار|شورت\s*كت|shortcut)\s*[:=]\s*(.{2,30}?)\s*(?:=|=>|->|يعني|يعنى)\s*(.{3,160})$/i);
   if (shortcutSave && store.enabled()) {
