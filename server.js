@@ -5322,7 +5322,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   if (!attachments.length && wantsWebSearch(lastUserText)) {
     const web = await answerFromWebSafe(lastUserText);
-    return res.json({ reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+    return res.json({ reply: web.reply, sources: Array.isArray(web.sources) ? web.sources : [], provider: 'web', provider_name: 'ميكي' });
   }
 
   mark('before-model');
@@ -7776,7 +7776,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       send({ delta: piece });
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
-    return finish({ done: true, reply: web.reply, sources: [], provider: 'web', provider_name: 'ميكي' });
+    return finish({ done: true, reply: web.reply, sources: Array.isArray(web.sources) ? web.sources : [], provider: 'web', provider_name: 'ميكي' });
     }
   }
 
