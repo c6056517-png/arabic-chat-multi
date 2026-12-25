@@ -3432,10 +3432,10 @@ function imageBatchRequest(text, history) {
   const raw = String(text || '').trim();
   const t = reminders.normalize(raw);
   const asksContinue = /(كمل|كمّل|نكمل|كملهم|كمّلهم|كمل الصور|كمّل الصور|كملهم كلهم)\s*(الصور|صور)?/.test(t) && /(صور|صورة|كمل|كمّل)/.test(t);
-  const countMatch = t.match(/(\d{1,2}|عشره|عشرة|خمسه|خمسة|تلاته|ثلاثة|اتنين|اتنينه)\s*(?:صور|صوره|صورة)/);
+  const countMatch = t.match(/(\d{1,2}|عشره|عشرة|خمسه|خمسة|تلاته|ثلاثة|اتنين|اتنينه|صورتين|صورتان|تلات صور|ثلاث صور)\s*(?:صور|صوره|صورة)?/);
   const wantsImages = looksLikeImageRequest(raw) || /(صور|صورة)/.test(t);
   if (!asksContinue && !(wantsImages && countMatch)) return null;
-  const wordNumbers = { 'عشره': 10, 'عشرة': 10, 'خمسه': 5, 'خمسة': 5, 'تلاته': 3, 'ثلاثة': 3, 'اتنين': 2, 'اتنينه': 2 };
+  const wordNumbers = { 'عشره': 10, 'عشرة': 10, 'خمسه': 5, 'خمسة': 5, 'تلاته': 3, 'ثلاثة': 3, 'اتنين': 2, 'اتنينه': 2, 'صورتين': 2, 'صورتان': 2, 'تلات صور': 3, 'ثلاث صور': 3 };
   let count = 1;
   if (countMatch) {
     const token = countMatch[1];
@@ -7633,7 +7633,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (images.length) {
       return finish({
         done: true,
-        reply: 'دي ' + images.length + ' صورة' + (images.length < earlyBatch.count ? ' من ' + earlyBatch.count + ' (الباقي المزوّد رفضه دلوقتي)' : '') + '.',
+        reply: (images.length === 1 ? 'دي الصورة.' : (images.length === 2 ? 'دي صورتين.' : 'دي ' + images.length + ' صور.')) +
+          (images.length < earlyBatch.count ? ' (كنت طالب ' + earlyBatch.count + ' والباقي المزوّد رفضه دلوقتي)' : ''),
         images: images,
         provider: 'ميكي',
         provider_name: 'ميكي',
