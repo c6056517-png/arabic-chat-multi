@@ -8196,6 +8196,33 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // طلب كتابة سكريبت: بيكتب بقواعد الفريق المخزّنة، ويقول استخدم إيه.
+  // «نسخ سكريبت X» و«هات النسخة ٢ من سكريبت X» (بند ٢٦).
+  const versionsAsk = String(lastUserText || '').match(/(?:نسخ|اصدارات|إصدارات|تاريخ)\s*سكريبت\s*([^؟?]{2,60})/i);
+  const versionPick = String(lastUserText || '').match(/النسخه|النسخة\s*(\d{1,2})\s*من\s*سكريبت\s*([^؟?]{2,60})/i);
+  if ((versionsAsk || versionPick) && store.enabled()) {
+    const topic = String((versionPick && versionPick[2]) || (versionsAsk && versionsAsk[1]) || '').trim().replace(/[.؟?]$/, '');
+    const savedTables = await store.listProgress(store.ownerOf(req), null).catch(() => []);
+    const table = (savedTables || []).find((row) => row && row.kind === 'script' && String(row.title || '').indexOf(topic.slice(0, 25)) > -1);
+    if (!table) {
+      return finish({ done: true, reply: 'مفيش سكريبت محفوظ بالاسم ده. اكتب «سكريبت عن …» وأنا أكتبه وأحفظ نسخه.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const items = Array.isArray(table.items) ? table.items : [];
+    if (versionPick) {
+      const wanted = items.find((item) => Number(item.version) === Number(versionPick[1]));
+      if (!wanted) {
+        return finish({ done: true, reply: 'مفيش نسخة رقم ' + versionPick[1] + '. عندك ' + items.length + ' نسخة — اكتب «نسخ سكريبت ' + topic.slice(0, 20) + '» تشوفهم.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      return finish({ done: true, reply: 'نسخة ' + wanted.version + ' (' + (wanted.at || '') + '):\n\n' + String(wanted.text || ''), provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const lines = ['نسخ سكريبت «' + String(table.title).replace(/^سكريبت:\s*/, '') + '» (' + items.length + '):'];
+    items.forEach((item) => {
+      const firstLine = String(item.text || '').split('\n').filter(Boolean)[0] || '';
+      lines.push('نسخة ' + item.version + ' — ' + (item.at || '') + ' — ' + firstLine.slice(0, 70));
+    });
+    lines.push('', 'عايز نص نسخة معينة؟ اكتب «هات النسخة ١ من سكريبت …».');
+    return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   const scriptReq = scriptIntent(lastUserText);
   if (scriptReq) {
     send({ status: 'بكتب السكريبت بقواعد الفريق…' });
@@ -8203,7 +8230,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (script && script.text) {
       const used = script.used || {};
       const footer = '\n\n— اتكتب بقواعد الفريق: ' + (used.rules || 0) + ' قاعدة، ' + (used.hooks || 0) + ' صيغة هوك' + ((used.examples || 0) ? '، و' + used.examples + ' سكريبت معتمد' : ' (مفيش سكريبتات معتمدة متسجلة لسه)') + '.';
-      return finish({ done: true, reply: script.text + footer, provider: 'ميكي', provider_name: 'ميكي' });
+      // نسخ السكريبت: كل مرة بتتكتب نسخة جديدة بتتحفظ بتاريخها (بند ٢٦).
+      let versionLabel = '';
+      if (store.enabled()) {
+        try {
+          const topic = String(scriptReq.topic || '').slice(0, 60);
+          const savedTables = await store.listProgress(store.ownerOf(req), null).catch(() => []);
+          const existing = (savedTables || []).find((table) => table && table.kind === 'script' && String(table.title || '') === 'سكريبت: ' + topic);
+          const items = existing && Array.isArray(existing.items) ? existing.items.slice() : [];
+          const version = items.length + 1;
+          items.push({ version: version, text: String(script.text).slice(0, 6000), at: new Date().toISOString().slice(0, 10) });
+          await store.saveProgress(store.ownerOf(req), {
+            id: existing ? existing.id : ('s' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+            conversationId: progressConvId,
+            kind: 'script',
+            title: 'سكريبت: ' + topic,
+            items: items.slice(-10),
+          }).catch(() => {});
+          versionLabel = '\n\nنسخة ' + version + ' من سكريبت «' + topic + '». اكتب «نسخ سكريبت ' + topic.slice(0, 20) + '» تشوف كل النسخ.';
+        } catch (_) {}
+      }
+      return finish({ done: true, reply: script.text + footer + versionLabel, provider: 'ميكي', provider_name: 'ميكي' });
     }
   }
 
