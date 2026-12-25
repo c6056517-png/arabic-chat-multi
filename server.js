@@ -4978,7 +4978,10 @@ function sendOnBehalfIntent(text) {
 function toneCommandIntent(text) {
   const t = reminders.normalize(String(text || ''));
   if (!t || t.length > 60) return null;
-  if (!/(كلمني|كلمنى|اتكلم|اتكلمي|خليك|خلي|نبره|نبرة|اسلوب|أسلوب|رسمي|رسميات|بجديه|بجدية|بساطه|بساطة|عاميه|عامية|فصحه|فصحى)/.test(t)) return null;
+  // لازم يكون كلام عن طريقة الكلام نفسها: «كلمني/اتكلم/خليك» + صفة.
+  // من غير كده «اشرحلي ببساطة» كان بيتحوّل لأمر نبرة بالغلط.
+  if (!/(كلمني|كلمنى|اتكلم|اتكلمي|خليك|خلي|نبرتك|نبره|نبرة|اسلوبك|أسلوبك)/.test(t)) return null;
+  if (/(اشرح|فسر|حل|اكتب|لخص|ترجم|اعمل|احسب)/.test(t)) return null;
   if (/(رسمي|رسميات|بجديه|بجدية)/.test(t) && !/(بلاش|متبقاش|متكونش|من غير)/.test(t)) return { tone: 'رسمية', label: 'رسمية ومباشرة' };
   if (/(بلاش رسميات|من غير رسميات|متبقاش رسمي|خفف|بساطه|بساطة|ابسط|أبسط)/.test(t)) return { tone: 'بسيطة', label: 'بسيطة من غير تكلف' };
   if (/(عاميه|عامية)/.test(t)) return { tone: 'عامية', label: 'عامية مصرية' };
@@ -4991,8 +4994,10 @@ function ambiguousRequestIntent(text) {
   const t = reminders.normalize(raw).replace(/[!.,،؛؟?]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!t || t.length > 30) return null;
   const tokens = t.split(' ').filter(Boolean);
-  if (tokens.length > 4) return null;
-  if (/(ورقني|ورقنى|ساعدني|ساعدنى|اعمل لي حاجه|اعملي حاجه|اعمل حاجه|عايز حاجه|محتاج حاجه|عندك ايه|ايه الجديد|فاجئني|فاجىني)/.test(t)) {
+  if (tokens.length > 5) return null;
+  // لازم تكون الجملة نفسها طلب من غير موضوع — مش «ساعدني أفهم الحركة».
+  const core = t.replace(/^(يا ميكي|ميكي|ممكن|لو سمحت)\s+/, '').trim();
+  if (/^(ورقني|ورقنى|ساعدني|ساعدنى|اعمل لي حاجه|اعملي حاجه|اعمل حاجه|عايز حاجه|محتاج حاجه|عندك ايه|ايه الجديد|فاجئني|فاجىني)$/.test(core)) {
     return { text: raw };
   }
   return null;

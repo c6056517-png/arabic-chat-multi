@@ -326,6 +326,16 @@ async function main() {
     assert.ok(/مش ببعت/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 120));
   });
 
+  await check('انحدار: «اشرحلي ببساطة» مش أمر نبرة', async () => {
+    const last = await stream(full, 'اشرحلي الجاذبية ببساطة');
+    assert.ok(!/بنبرة/.test(String(last.reply || '')), 'اتحوّل لأمر نبرة: ' + String(last.reply || '').slice(0, 100));
+  });
+
+  await check('انحدار: «ساعدني أفهم الحركة» مش طلب فاضي', async () => {
+    const last = await stream(full, 'ساعدني أفهم الحركة');
+    assert.ok(!/محتاج أعرف تعمل إيه بالظبط/.test(String(last.reply || '')), 'اتحوّل لسؤال اختيارات: ' + String(last.reply || '').slice(0, 100));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
