@@ -2150,8 +2150,34 @@ function asyncRoute(handler) {
 
 // ---------- المسارات ----------
 
-app.get('/api/diag', asyncRoute(async (_req, res) => {
+app.get('/api/diag', asyncRoute(async (req, res) => {
   const os = require('os');
+  // ?providers=1: بنجرّب كل مزوّد شات مسجّل برد صغير جدًا ونقول مين بيرد فعلًا.
+  if (req.query && (req.query.providers === '1' || req.query.providers === 'true')) {
+    const report = [];
+    const ids = ['gemini', 'groq-chat', 'openrouter', 'deepseek', 'anthropic', 'openai'];
+    for (const id of ids) {
+      const provider = Array.isArray(registry) ? registry.find((item) => item.id === id) : null;
+      if (!provider || !provider.configured) {
+        report.push({ id: id, configured: false });
+        continue;
+      }
+      const started = Date.now();
+      try {
+        const out = await adapters.chat(id, {
+          messages: [{ role: 'user', content: 'قول كلمة: تمام' }],
+          attachments: [],
+          system: 'رد بكلمة واحدة بس.',
+          signal: AbortSignal.timeout(20000),
+        });
+        const text = String((out && (out.text || out.reply || out)) || '').slice(0, 40);
+        report.push({ id: id, configured: true, ok: Boolean(text), ms: Date.now() - started, sample: text });
+      } catch (error) {
+        report.push({ id: id, configured: true, ok: false, ms: Date.now() - started, error: String((error && error.message) || error).slice(0, 120) });
+      }
+    }
+    return res.json({ providers: report });
+  }
   const { execFile } = require('child_process');
   const info = {
     cpus: os.cpus().length,
