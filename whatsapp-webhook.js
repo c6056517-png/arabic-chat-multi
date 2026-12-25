@@ -13,7 +13,7 @@
 //   WA_GRAPH_VERSION    افتراضي v21.0.
 
 const crypto = require('crypto');
-const { registry } = require('./providers');
+const { buildRegistry } = require('./providers');
 const { runWithFallback } = require('./lib/pipeline');
 const adapters = require('./lib/adapters');
 
@@ -155,7 +155,8 @@ function verifySignature(req) {
   }
 }
 
-function mount(app) {
+function mount(app, sharedRegistry) {
+  const registry = sharedRegistry || buildRegistry(process.env);
   app.get('/whatsapp', (req, res) => {
     const query = req.query || {};
     const mode = query['hub.mode'];

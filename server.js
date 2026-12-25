@@ -7879,7 +7879,7 @@ module.exports = { app, start, registry };
 
 // ويبهوك واتساب (Cloud API): بيتحمّل بعد ما التطبيق يتعرّف وقبل ما السيرفر يسمع.
 try {
-  require('./whatsapp-webhook').mount(app);
+  require('./whatsapp-webhook').mount(app, registry);
 } catch (error) {
   console.warn('[wa] mount failed: ' + String((error && error.message) || error));
 }
