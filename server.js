@@ -3118,6 +3118,19 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- مولّد تمارين بايثون (بند ٢٥) ----------
+function pythonDrillsIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(تمارين|أسئلة|اسئله|تدريبات|drills)/.test(t)) return null;
+  if (!/(بايثون|python)/.test(t)) return null;
+  if (!/(اعمل|اعملي|ولد|هات|عايز|عاوز|محتاج|جهز)/.test(t)) return null;
+  const countMatch = t.match(/(\d+|[٠-٩]+)\s*(?:تمرين|سؤال|سئال|سؤالا)/);
+  const count = countMatch ? Math.min(10, Math.max(1, Number(countMatch[1].replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))))) : 3;
+  const level = /(مبتدئ|سهل|اساسيات|أساسيات)/.test(t) ? 'مبتدئ' : (/(متقدم|صعب|advanced)/.test(t) ? 'متقدم' : 'متوسط');
+  const topic = String(text || '').replace(/^[\s\S]*?(?:تمارين|أسئلة|اسئله|تدريبات|drills)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').trim();
+  return { count: count, level: level, topic: topic.slice(0, 120) };
+}
+
 // ---------- تحويل المحتوى لصيغ مختلفة (بند ٥٢) ----------
 function reformatIntent(text) {
   const raw = String(text || '');
@@ -6666,6 +6679,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // مولّد تمارين بايثون (بند ٢٥).
+  const drills = pythonDrillsIntent(lastUserText);
+  if (drills && !attachments.length) {
+    send({ status: 'بجهز التمارين…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع/المستوى: ' + drills.topic + ' — ' + drills.level }],
+        attachments: [],
+        system: 'اعمل ' + drills.count + ' تمارين بايثون مستوى ' + drills.level + '. كل تمرين: عنوان قصير، المطلوب، ومثال على المدخلات والمخرجات. وحط الحلول في الآخر تحت عنوان «الحلول» بكود مختصر. بالعامية المصرية في الشرح.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز التمارين دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز التمارين دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // تحويل المحتوى لصيغ مختلفة (بند ٥٢).
   const reformat = reformatIntent(lastUserText);
