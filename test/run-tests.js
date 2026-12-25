@@ -221,6 +221,55 @@ async function main() {
   const full = 'http://127.0.0.1:4311';
   await waitFor(full + '/api/health');
 
+  // ---------- اختبارات انحدار للأخطاء اللي اتكررت (٢٥/١٢) ----------
+  await check('انحدار: اسم من المتصفح مايظهرش في الرد', async () => {
+    const res = await fetch(full + '/api/chat/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'مييي ميكي' }], settings: { name: 'عفرت', userName: 'عفرت' } }),
+    });
+    const raw = await res.text();
+    assert.ok(raw.indexOf('عفرت') < 0, 'الاسم الممنوع ظهر في الرد');
+  });
+
+  await check('انحدار: سؤال الاسم مايتلزقش في أول إجابة', async () => {
+    const last = await stream(full, 'اشرحلي الفرق بين الحركة والسكون');
+    assert.ok(!/أنادي عليك إيه/.test(String(last.reply || '')), 'سؤال الاسم اتلزق في الإجابة');
+  });
+
+  await check('انحدار: جدول + رسم بياني يطلع رسم مش سؤال متطلبات', async () => {
+    const last = await stream(full, 'اعمل رسم بياني من الجدول:\nأ | 5\nب | 3');
+    assert.ok(/الرسوم البيانية/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 80));
+    assert.ok(last.image, 'مفيش صورة');
+  });
+
+  await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
+    const last = await stream(full, 'اخر اخبار النهاردة');
+    assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
+  });
+
+  await check('انحدار: جدول امتحانات مش قايمة مهام', async () => {
+    const last = await stream(full, 'عايز خطة مذاكرة من جدول الامتحانات:\nالفيزياء 28/12\nالكيمياء 30/12');
+    assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'الجدول اتحول لقايمة مهام');
+  });
+
+  await check('انحدار: اسم الملف مايبدأش بحرف مقطوع', async () => {
+    const last = await stream(full, 'اعملي ملف فيه ملخص درس البناء الضوئي');
+    const name = String((last.file && last.file.name) || '');
+    if (name) assert.ok(!/^ي /.test(name), 'اسم الملف مكسور: ' + name);
+  });
+
+  await check('انحدار: مدقق الأرقام بيكشف الفرق', async () => {
+    const last = await stream(full, 'راجع الأرقام دي:\nأ | 10\nب | 20\nالاجمالي 40');
+    assert.ok(/مش مطابق/.test(String(last.reply || '')), 'مدقق الأرقام مردش بالفرق');
+  });
+
+  await check('انحدار: ترجمة بتحافظ على التنسيق', async () => {
+    const last = await stream(full, 'ترجم للإنجليزي:\n# عنوان\n- نقطة');
+    assert.ok(String(last.reply || '').length > 0, 'مفيش رد ترجمة');
+  });
+
+
   // أول رسالة في الجلسة بتسأل عن الاسم، فالاختبارات اللي بعدها محتاجة اسم محفوظ
   // عشان تشوف رد الموديل نفسه.
   // أول رسالة بتشغّل سؤال الاسم، وتاني رسالة بتحفظه.

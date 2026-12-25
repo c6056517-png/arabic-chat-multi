@@ -3167,6 +3167,10 @@ function missingRequirements(text) {
   const t = reminders.normalize(raw);
   const isBuildRequest = /(اعمل|اعملي|اعمللي|صمم|جهز|ابني|برمج|اكتبلي|اكتب لي)/.test(t);
   if (!isBuildRequest) return null;
+  // لو الطلب فيه بيانات جاهزة أو نوع طلب معروف، مش ناقص — منسألش.
+  if (raw.indexOf('|') > -1) return null;
+  if (/(رسم بياني|خط زمني|خط زمنى|تايم لاين|شارت|ترجم|لخص|قايمه مشاهد|قائمة مشاهد|شوت ليست|جدول تصوير|بطاقه|بطاقة|اختصار|فكره فيديو|فكرة فيديو)/.test(t)) return null;
+  if (/\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(raw)) return null;
   // لو الطلب فيه تفاصيل كفاية، مانسألش.
   const hasDetails = raw.length > 160 || /(مده|مدة|عدد|صفحه|صفحة|لون|بالعربي|بالانجليزي|pdf|docx|xlsx|pptx|كلمه|كلمة|سطر|يوم|اسبوع|شهر)/i.test(t);
   if (hasDetails) return null;
@@ -3204,6 +3208,54 @@ function pythonDrillsIntent(text) {
   const level = /(مبتدئ|سهل|اساسيات|أساسيات)/.test(t) ? 'مبتدئ' : (/(متقدم|صعب|advanced)/.test(t) ? 'متقدم' : 'متوسط');
   const topic = String(text || '').replace(/^[\s\S]*?(?:تمارين|أسئلة|اسئله|تدريبات|drills)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').trim();
   return { count: count, level: level, topic: topic.slice(0, 120) };
+}
+
+// ---------- الطقس من مصدر مجاني (بدل البحث اللي بيرجع صفر) ----------
+const WEATHER_CITIES = [
+  { words: ['القاهره', 'القاهرة', 'cairo'], lat: 30.0444, lon: 31.2357, name: 'القاهرة' },
+  { words: ['اسكندريه', 'الإسكندرية', 'الاسكندرية', 'alexandria'], lat: 31.2001, lon: 29.9187, name: 'الإسكندرية' },
+  { words: ['الجيزه', 'الجيزة', 'giza'], lat: 30.0131, lon: 31.2089, name: 'الجيزة' },
+  { words: ['المنصوره', 'المنصورة', 'mansoura'], lat: 31.0409, lon: 31.3785, name: 'المنصورة' },
+  { words: ['اسيوط', 'أسيوط', 'asyut'], lat: 27.1809, lon: 31.1837, name: 'أسيوط' },
+  { words: ['الاقصر', 'الأقصر', 'luxor'], lat: 25.6872, lon: 32.6396, name: 'الأقصر' },
+  { words: ['اسوان', 'أسوان', 'aswan'], lat: 24.0889, lon: 32.8998, name: 'أسوان' },
+  { words: ['طنطا', 'tanta'], lat: 30.7865, lon: 31.0004, name: 'طنطا' },
+  { words: ['بورسعيد', 'port said'], lat: 31.2653, lon: 32.3019, name: 'بورسعيد' },
+  { words: ['الرياض', 'riyadh'], lat: 24.7136, lon: 46.6753, name: 'الرياض' },
+  { words: ['جده', 'جدة', 'jeddah'], lat: 21.4858, lon: 39.1925, name: 'جدة' },
+  { words: ['دبي', 'dubai'], lat: 25.2048, lon: 55.2708, name: 'دبي' },
+];
+
+const WEATHER_CODES = {
+  0: 'صحو', 1: 'صحو غالبًا', 2: 'غيوم متفرقة', 3: 'غائم', 45: 'شبورة', 48: 'شبورة متجمدة',
+  51: 'رذاذ خفيف', 53: 'رذاذ', 55: 'رذاذ كثيف', 61: 'مطر خفيف', 63: 'مطر', 65: 'مطر غزير',
+  71: 'ثلج خفيف', 73: 'ثلج', 75: 'ثلج كثيف', 80: 'زخات مطر', 81: 'زخات متوسطة', 82: 'زخات غزيرة',
+  95: 'عاصفة رعدية', 96: 'عاصفة رعدية بحبات برد', 99: 'عاصفة رعدية شديدة',
+};
+
+async function weatherAnswer(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(t)) return null;
+  const city = WEATHER_CITIES.find((entry) => entry.words.some((word) => t.indexOf(reminders.normalize(word)) > -1)) || WEATHER_CITIES[0];
+  try {
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + city.lat + '&longitude=' + city.lon +
+      '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Africa%2FCairo&forecast_days=1';
+    const data = await (await fetch(url, { signal: AbortSignal.timeout(12000) })).json();
+    const cur = data && data.current;
+    if (!cur || typeof cur.temperature_2m !== 'number') return null;
+    const desc = WEATHER_CODES[cur.weather_code] || 'حالة جوية غير معروفة';
+    const max = data.daily && data.daily.temperature_2m_max && data.daily.temperature_2m_max[0];
+    const min = data.daily && data.daily.temperature_2m_min && data.daily.temperature_2m_min[0];
+    return {
+      reply: 'الطقس في ' + city.name + ' دلوقتي: ' + desc + '، الحرارة ' + Math.round(cur.temperature_2m) + '°' +
+        (typeof max === 'number' ? ' (النهاردة من ' + Math.round(min) + '° لـ' + Math.round(max) + '°)' : '') +
+        '، الرطوبة ' + Math.round(cur.relative_humidity_2m || 0) + '%، الرياح ' + Math.round(cur.wind_speed_10m || 0) + ' كم/س.\n' +
+        'المصدر: https://api.open-meteo.com (بيانات طقس مباشرة)',
+      source: 'https://api.open-meteo.com/v1/forecast',
+    };
+  } catch (error) {
+    return null;
+  }
 }
 
 // ---------- تحويل المحتوى لصيغ مختلفة (بند ٥٢) ----------
@@ -3629,6 +3681,8 @@ async function sourcedAnswer(text) {
     const fx = await currencyAnswer(text);
     if (fx) return fx;
   }
+  const weather = await weatherAnswer(text);
+  if (weather) return weather;
   const leader = await leaderAnswer(text);
   if (leader) return leader;
   if (/(اخبار|أخبار|اخر الاخبار|آخر الأخبار|الجديد|اخبار النهاردة|اخبار اليوم)/.test(t)) {
