@@ -8234,7 +8234,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       let versionLabel = '';
       if (store.enabled()) {
         try {
-          const topic = String(scriptReq.topic || '').slice(0, 60);
+          // اسم السكريبت من غير «مدته… لمتابعين…»: بناخد اللي بعد «عن» لو موجود.
+          const rawTopic = String(scriptReq.topic || '');
+          const aboutMatch = rawTopic.match(/عن\s+(.{3,60})$/);
+          const topic = (aboutMatch ? aboutMatch[1] : rawTopic).replace(/\s+/g, ' ').trim().slice(0, 60);
           const savedTables = await store.listProgress(store.ownerOf(req), null).catch(() => []);
           const existing = (savedTables || []).find((table) => table && table.kind === 'script' && String(table.title || '') === 'سكريبت: ' + topic);
           const items = existing && Array.isArray(existing.items) ? existing.items.slice() : [];
