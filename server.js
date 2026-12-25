@@ -3837,7 +3837,7 @@ async function answerFromWebSafe(question) {
   // لو ملقاش حاجة مؤكدة في الوقت ده، بيقول الحقيقة بدل ما يخترع رقم.
   const SEARCH_CAP_MS = (() => {
     const n = Number(process.env.SEARCH_CAP_MS);
-    return Number.isFinite(n) && n >= 5000 && n <= 28000 ? n : 12000;
+    return Number.isFinite(n) && n >= 5000 && n <= 28000 ? n : 16000;
   })();
   const fallback = new Promise((resolve) =>
     setTimeout(
