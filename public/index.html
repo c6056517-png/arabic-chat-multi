@@ -1964,6 +1964,8 @@
         }
         return result;
       } catch (error) {
+        // المستخدم وقّف: مفيش إعادة محاولة، الطلب يقف هنا فعلًا.
+        if (error && error.name === 'AbortError') throw error;
         // السيرفر قال سبب واضح؟ مفيش إعادة محاولة.
         var canRetry = tries < 2 && !error.noRetry && !error.serverSaid && (!started || error.beforeText);
         if (canRetry) {
