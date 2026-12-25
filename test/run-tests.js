@@ -251,6 +251,7 @@ async function main() {
       const last = await stream(full, text);
       const reply = String(last.reply || '');
       assert.ok(!/الجدول لمدة قد إيه/.test(reply), '«' + text + '» اتحسب كارت تقدم: ' + reply.slice(0, 60));
+      assert.ok(!/الخطة لمدة قد إيه/.test(reply), '«' + text + '» اتحسب خطة: ' + reply.slice(0, 60));
     }
   });
 

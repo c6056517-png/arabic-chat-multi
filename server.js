@@ -2075,9 +2075,12 @@ async function buildPredicted(text, attachments) {
 const PLAN_WORDS = /(خطه|خطة|خطط|خططلي|خطط لي|برنامج مذاكره|برنامج مذاكرة|برنامج مراجعه|برنامج مراجعة|نظملي وقتى|نظملي وقتي|رتبلي)/;
 const PLAN_TOPIC = /(مذاكره|مذاكرة|مراجعه|مراجعة|امتحان|امتحانات|اسبوع|شهر|يوم|ايام|جدول)/;
 
+const STUDY_TABLE = /(جدول\s*الدوري|الدوري\s*في|جدول\s*الضرب|جدول\s*القسمه|جدول\s*النهايات|جدول\s*المشتقات|جدول\s*الدوال|جدول\s*التحويلات|جدول\s*الوحدات|جدول\s*القيم)/;
+
 function planIntent(text) {
   const t = reminders.normalize(String(text || ''));
   if (!t || t.length > 160) return null;
+  if (STUDY_TABLE.test(t)) return null;
   if (!PLAN_WORDS.test(t)) return null;
   if (!PLAN_TOPIC.test(t)) return null;
   return { text: String(text || '') };
@@ -3341,6 +3344,8 @@ function missingRequirements(text) {
   if (!isBuildRequest) return null;
   // لو الطلب فيه بيانات جاهزة أو نوع طلب معروف، مش ناقص — منسألش.
   if (raw.indexOf('|') > -1) return null;
+  // «اعمل جدول الضرب» سؤال دراسة، مش طلب محتاج متطلبات.
+  if (STUDY_TABLE.test(t)) return null;
   if (/(رسم بياني|خط زمني|خط زمنى|تايم لاين|شارت|ترجم|لخص|قايمه مشاهد|قائمة مشاهد|شوت ليست|جدول تصوير|بطاقه|بطاقة|اختصار|فكره فيديو|فكرة فيديو)/.test(t)) return null;
   if (/\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(raw)) return null;
   // لو الطلب فيه تفاصيل كفاية، مانسألش.
