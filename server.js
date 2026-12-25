@@ -4309,6 +4309,72 @@ app.get('/api/search', asyncRoute(async (req, res) => {
   res.json({ query: query, results: results });
 }));
 
+// ---------- نسخة احتياطية كاملة + استرجاع (بند ١٩) ----------
+app.get('/api/backup', asyncRoute(async (req, res) => {
+  if (!store.enabled()) {
+    return res.status(503).json({ error: 'النسخة الكاملة محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.' });
+  }
+  const backupOwner = store.ownerOf(req);
+  const [progress, dictionary, reminders, messages] = await Promise.all([
+    store.listProgress(backupOwner, null).catch(() => []),
+    store.listDictionary(backupOwner, 200).catch(() => []),
+    store.listReminders(backupOwner).catch(() => []),
+    store.recentMessages(backupOwner, 500).catch(() => []),
+  ]);
+  res.json({
+    version: 1,
+    app: 'miki',
+    exportedAt: new Date().toISOString(),
+    progress: progress || [],
+    dictionary: dictionary || [],
+    reminders: reminders || [],
+    messages: messages || [],
+  });
+}));
+
+app.post('/api/backup/restore', asyncRoute(async (req, res) => {
+  if (!store.enabled()) {
+    return res.status(503).json({ error: 'الاسترجاع محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.' });
+  }
+  const body = req.body || {};
+  if (!body || Number(body.version) !== 1 || !Array.isArray(body.progress)) {
+    return res.status(400).json({ error: 'الملف ده مش نسخة احتياطية من ميكي. اختار ملف miki-backup.json اللي نزّلته من الإعدادات.' });
+  }
+  const restoreOwner = store.ownerOf(req);
+  let tables = 0;
+  for (const table of (body.progress || []).slice(0, 300)) {
+    if (!table || !table.id || !Array.isArray(table.items)) continue;
+    await store.saveProgress(restoreOwner, {
+      id: String(table.id),
+      conversationId: table.conversationId || null,
+      kind: table.kind || 'checklist',
+      title: String(table.title || ''),
+      items: table.items,
+    }).catch(() => {});
+    tables += 1;
+  }
+  let terms = 0;
+  for (const row of (body.dictionary || []).slice(0, 500)) {
+    if (!row || !row.term) continue;
+    await store.saveDictionaryTerm(restoreOwner, row.term, row.definition || '').catch(() => {});
+    terms += 1;
+  }
+  let reminders = 0;
+  for (const item of (body.reminders || []).slice(0, 300)) {
+    if (!item || !item.text || !item.dueAt) continue;
+    const id = String(item.id || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    await store.saveReminder(restoreOwner, { id: id, text: String(item.text).slice(0, 300), dueAt: Number(item.dueAt) || Date.now() }).catch(() => {});
+    reminders += 1;
+  }
+  res.json({
+    ok: true,
+    progress: tables,
+    terms: terms,
+    reminders: reminders,
+    note: 'رجّعت ' + tables + ' جدول و' + terms + ' مصطلح و' + reminders + ' تذكير لحسابك.',
+  });
+}));
+
 app.get('/api/history', asyncRoute(async (req, res) => {
   const owner = store.ownerOf(req);
   if (!store.enabled()) return res.json({ enabled: false, messages: [] });

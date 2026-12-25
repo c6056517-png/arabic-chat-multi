@@ -3379,7 +3379,8 @@
     { key: 'sources', label: 'مصادر البحث', options: [['show', 'إظهار'], ['hide', 'إخفاء']] },
     { key: 'transcript', label: 'النسخة الأولى في تفريغ المحاضرة', options: [['full', 'كامل'], ['literal', 'حرفي'], ['key', 'المهم']] },
     { section: 'البيانات' },
-    { key: 'export', label: 'تصدير بياناتك', action: 'export' },
+    { key: 'export', label: 'نزّل نسخة كاملة من بياناتك', action: 'export' },
+    { key: 'restore', label: 'استرجع من نسخة احتياطية', action: 'restore' },
     { key: 'wipe', label: 'مسح كل البيانات', action: 'wipe' },
     { section: 'حسابك' },
     { key: 'account', label: 'حسابك', action: 'account' },
@@ -3423,10 +3424,15 @@
         });
         row.appendChild(voiceBtn);
       } else if (item.action === 'export') {
-        var exportBtn = el('button', 'setbtn', 'نزّل نسخة من بياناتك');
+        var exportBtn = el('button', 'setbtn', 'نزّل النسخة الكاملة');
         exportBtn.type = 'button';
         exportBtn.addEventListener('click', function () { exportData(); });
         row.appendChild(exportBtn);
+      } else if (item.action === 'restore') {
+        var restoreBtn = el('button', 'setbtn', 'اختار ملف النسخة');
+        restoreBtn.type = 'button';
+        restoreBtn.addEventListener('click', function () { restoreData(); });
+        row.appendChild(restoreBtn);
         row.appendChild(el('div', 'setnote', 'بيتحفظ على جهازك: المحادثات وإعداداتك. على السيرفر: الرسايل والتذكيرات والجداول عشان تفضل بعد ما تقفل. الصور والملفات بتتبعت للمزوّد وقت الطلب بس، مش بتتخزن عندنا.'));
       } else if (item.action === 'wipe') {
         var wipeBtn = el('button', 'setbtn danger', 'امسح كل المحادثات والبيانات');
@@ -3460,17 +3466,71 @@
     });
   }
 
-  function exportData() {
-    var dump = { settings: settings, history: history, exportedAt: new Date().toISOString() };
+  function downloadJson(dump, filename) {
     var blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
-    link.download = 'miki-data.json';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  // نسخة كاملة: جداولك وقاموسك وتذكيراتك ورسائلك من السيرفر، وكمان المحادثات المحلية.
+  function exportData() {
+    var localOnly = function () {
+      downloadJson({ version: 1, app: 'miki', settings: settings, history: history, exportedAt: new Date().toISOString() }, 'miki-data.json');
+    };
+    apiFetch('/api/backup', { method: 'GET' }, 60000)
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (!data) { localOnly(); return; }
+        data.settings = settings;
+        data.history = history;
+        downloadJson(data, 'miki-backup.json');
+        toast('نزّلت النسخة الكاملة.');
+      })
+      .catch(function () { localOnly(); });
+  }
+
+  // استرجاع: بيقرا الملف ويرجّع الجداول والقاموس والتذكيرات، والمحادثات المحلية لو موجودة.
+  function restoreData() {
+    var picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = 'application/json,.json';
+    picker.addEventListener('change', function () {
+      var file = picker.files && picker.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var parsed = null;
+        try { parsed = JSON.parse(String(reader.result || '{}')); } catch (error) { toast('الملف مش JSON صالح.'); return; }
+        apiFetch('/api/backup/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed)
+        }, 90000)
+          .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+          .then(function (out) {
+            if (!out.ok) { toast((out.data && out.data.error) || 'مقدرتش أسترجع النسخة.'); return; }
+            if (Array.isArray(parsed.history)) {
+              history = parsed.history.filter(function (m) {
+                return m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
+              });
+              save();
+              render();
+            }
+            toast(out.data.note || 'النسخة رجعت.');
+            if (typeof loadConversations === 'function') loadConversations();
+            if (typeof loadProgress === 'function') loadProgress();
+          })
+          .catch(function () { toast('لا يوجد اتصال بالإنترنت، حاول مرة أخرى'); });
+      };
+      reader.readAsText(file);
+    });
+    picker.click();
   }
 
   function wipeAll() {
