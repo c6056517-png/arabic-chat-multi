@@ -4943,6 +4943,37 @@ function isVagueShort(text) {
   return tokens.every((word) => isVagueToken(word));
 }
 
+// ---------- إذن قبل الحذف أو الإرسال (بند ١٧) ----------
+const pendingWipe = new Map();   // owner -> وقت طلب التأكيد
+const WIPE_TTL = 5 * 60 * 1000;
+
+function wipeRequestIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 60) return null;
+  if (/(امسح|احذف|شيل|نضف)/.test(t) && /(كل|المحادثات|المحادثه|الرسايل|البيانات|التذكيرات|التاريخ)/.test(t)) return { all: true };
+  return null;
+}
+
+function wipeConfirmIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  return /(أكد|اكد|متأكد|مؤكد|ايوه امسح|ايوة امسح|امسح خلاص|نعم امسح)/.test(t) && /(امسح|احذف|مسح|حذف|أكد|اكد|متأكد)/.test(t);
+}
+
+function wipeDoneIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  return /^(الغاء|إلغاء|بلاش|لا خلاص|استنى|استني|متبقاش|وقف)/.test(t);
+}
+
+// «ابعت لفلان»: ميكي مش بيبعت حاجة لحد لوحده — بيجهز الصيغة ويطلب موافقة صريحة.
+function sendOnBehalfIntent(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  if (!t || t.length > 200) return null;
+  if (!/(ابعت|ارسل|أرسل|كلم|راسل)/.test(t)) return null;
+  if (!/(لـ|ل |لواحد|لصاحبي|لمحمد|لاحمد|لعمرو|للمدرس|للأستاذ)/.test(t) && !/@|واتس|ايميل|ايميل|رساله|رسالة/.test(t)) return null;
+  return { text: raw };
+}
+
 // «كلمني بجدية» / «خفف الرسميات»: بنحفظ النبرة المطلوبة في ذاكرته (بند ٩٠).
 function toneCommandIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -5861,6 +5892,60 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'ميكي',
     });
   }
+  // حذف بطلب من الشات: مفيش حذف قبل تأكيد صريح (بند ١٧).
+  const wipeOwner = store.ownerOf(req);
+  const wipeReq = wipeRequestIntent(lastUserText);
+  if (wipeReq) {
+    pendingWipe.set(wipeOwner, Date.now());
+    return finish({
+      done: true,
+      reply: 'قبل ما أمسح: ده هيمسح محادثاتك ورسايلك المحفوظة على السيرفر، ومش هينفع أرجّعها. لو متأكد اكتب «أكد المسح»، ولو غلط اكتب «إلغاء».',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+  const wipeAskedAt = pendingWipe.get(wipeOwner);
+  if (wipeAskedAt && Date.now() - wipeAskedAt < WIPE_TTL) {
+    if (wipeDoneIntent(lastUserText)) {
+      pendingWipe.delete(wipeOwner);
+      return finish({ done: true, reply: 'تمام، لغيت المسح. مفيش حاجة اتمسحت.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    if (wipeConfirmIntent(lastUserText)) {
+      pendingWipe.delete(wipeOwner);
+      if (!store.enabled()) {
+        return finish({ done: true, reply: 'المسح محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      let removed = 0;
+      try {
+        const convs = await store.listConversations(wipeOwner).catch(() => []);
+        for (const conv of convs) {
+          if (conv && conv.id) {
+            await store.deleteConversation(wipeOwner, conv.id).catch(() => {});
+            removed += 1;
+          }
+        }
+        await store.clearMessages(wipeOwner).catch(() => {});
+      } catch (_) {}
+      return finish({
+        done: true,
+        reply: 'مسحت ' + removed + ' محادثة وكل الرسايل المحفوظة على السيرفر. لو عايز تمسح اللي على جهازك كمان، من الإعدادات: «مسح كل البيانات».',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+  }
+
+  // «ابعت لفلان»: ميكي بيجهز الصيغة بس، والإرسال بيحصل بموافقة المستخدم نفسه (بند ١٧).
+  const sendReq = sendOnBehalfIntent(lastUserText);
+  if (sendReq) {
+    return finish({
+      done: true,
+      reply: 'أنا مش ببعت رسايل لحد مكانك — الإرسال لازم يكون منك. اكتبلي المطلوب وأنا أجهزلك الصيغة النهائية، وانت تراجعها وتبعتها بنفسك.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // أمر نبرة: بنحفظه في ذاكرته وبنطبقه بعد كده (بند ٩٠).
   const toneReq = toneCommandIntent(lastUserText);
   if (toneReq && store.enabled()) {

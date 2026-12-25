@@ -316,6 +316,16 @@ async function main() {
     assert.strictEqual(res.status, 403, 'التشخيص اتفتح من غير مفتاح');
   });
 
+  await check('انحدار: طلب المسح بيسأل تأكيد قبل ما يمسح', async () => {
+    const first = await stream(full, 'امسح كل المحادثات');
+    assert.ok(/أكد المسح/.test(String(first.reply || '')), 'مفيش تأكيد: ' + String(first.reply || '').slice(0, 120));
+  });
+
+  await check('انحدار: «ابعت لفلان» ميكي مبيبعتش لوحده', async () => {
+    const last = await stream(full, 'ابعت رسالة لمحمد وقوله إني جاي بكرة');
+    assert.ok(/مش ببعت/.test(String(last.reply || '')), 'رد: ' + String(last.reply || '').slice(0, 120));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
