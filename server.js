@@ -3118,6 +3118,19 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- وضع مقارنة آراء (بند ٣٨) ----------
+function compareViewsIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(قارن|مقارنه|مقارنة|ايه الفرق بين اراء|آراء|وجهات نظر|الراى والراى التانى|compare)/.test(t)) return null;
+  if (!/(اراء|آراء|وجهات نظر|مدرستين|مذهبين|طرفين|مقارنه|مقارنة|قارن)/.test(t)) return null;
+  const topic = String(text || '')
+    .replace(/^[\s\S]*?(?:قارن|مقارنه|مقارنة|ايه الفرق بين|compare)\s*(?:اراء|آراء|وجهات نظر)?\s*(?:حول|عن|في)?\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (topic.length < 3) return null;
+  return { topic: topic.slice(0, 200) };
+}
+
 // ---------- مولّد تمارين بايثون (بند ٢٥) ----------
 function pythonDrillsIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6679,6 +6692,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // وضع مقارنة آراء (بند ٣٨).
+  const views = compareViewsIntent(lastUserText);
+  if (views && !attachments.length) {
+    send({ status: 'بجمع الآراء…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + views.topic }],
+        attachments: [],
+        system: 'اعرض الرأيين أو المدرستين في الموضوع ده بالعامية المصرية: لكل رأي ٣ سطور (أصحابه + حجته + أقوى نقطة عنده)، وبعدين سطر «الخلاصة» بيقول إيه اللي بيختلفوا فيه بالظبط. من غير تحيّز ومن غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجمع الآراء دلوقتي.',
+      allFailedMessage: 'مش قادر أجمع الآراء دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // مولّد تمارين بايثون (بند ٢٥).
   const drills = pythonDrillsIntent(lastUserText);
