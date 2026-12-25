@@ -7624,6 +7624,67 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  // تنظيم الأفكار (بند ٣): كل فكرة بقناتها وحالتها.
+  const channelSave = String(lastUserText || '').match(/(?:فكره|فكرة)\s*(يوتيوب|شورتس|تيك توك|انستجرام|فيسبوك)?\s*[:\-]\s*([\s\S]{5,140})/i);
+  if (channelSave && channelSave[2] && store.enabled() && /(فكره|فكرة)/.test(String(lastUserText || ''))) {
+    const channel = channelSave[1] ? channelSave[1].trim() : 'عام';
+    const body = channelSave[2].replace(/\s+/g, ' ').trim();
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('فكرة: [' + channel + '] (جديدة) ' + body).slice(0, 150)), 5000, 'addMemoryNote(idea)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'سجلت الفكرة على قناة ' + channel + ' بحالة «جديدة»: ' + body + '\nاكتب «أفكاري» تشوف كل فكرة بحالتها، أو «الفكرة ١ شغال عليها».',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // تغيير حالة فكرة: «الفكرة ٢ شغال عليها» / «الفكرة ٢ خلصت».
+  const ideaStatus = String(lastUserText || '').match(/(?:الفكره|الفكرة|فكره|فكرة)\s*(\d{1,2})\s*(خلصت|خلص|شغال عليها|شغال|جديده|جديدة|مؤجلة|مؤجله)/i);
+  if (ideaStatus && store.enabled()) {
+    const notesNow = (memory.notes || []).filter((note) => String(note).indexOf('فكرة:') === 0);
+    const index = Number(ideaStatus[1]) - 1;
+    const target = notesNow[index];
+    if (!target) {
+      return finish({ done: true, reply: 'مفيش فكرة بالرقم ده. اكتب «أفكاري» تشوف الأرقام.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const wanted = /(خلص)/.test(ideaStatus[2]) ? 'خلصت' : (/(شغال)/.test(ideaStatus[2]) ? 'شغال عليها' : (/(مؤجل)/.test(ideaStatus[2]) ? 'مؤجلة' : 'جديدة'));
+    const body = String(target).replace(/^فكرة:\s*/, '').replace(/^\[[^\]]*\]\s*\([^)]*\)\s*/, '').slice(0, 60);
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('حالة فكرة: ' + body + ' = ' + wanted).slice(0, 150)), 5000, 'addMemoryNote(idea-status)').catch(() => false);
+    return finish({ done: true, reply: 'تمام، «' + body + '» بقت ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // «أفكاري»: كل فكرة بقناتها وحالتها.
+  if (/(افكاري|أفكاري|كل الافكار|كل الأفكار|لوحة الافكار|لوحة الأفكار)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const rawIdeas = (memory.notes || []).filter((note) => String(note).indexOf('فكرة:') === 0);
+    if (!rawIdeas.length) {
+      return finish({ done: true, reply: 'مفيش أفكار مسجلة لسه. اكتب «فكرة شورتس: …» وأنا أسجلها بقناتها.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const statusNotes = (memory.notes || []).filter((note) => String(note).indexOf('حالة فكرة:') === 0);
+    const statusOf = (body) => {
+      const hit = statusNotes.filter((note) => String(note).indexOf(body.slice(0, 40)) > -1).slice(-1)[0];
+      return hit ? String(hit).split('=').slice(-1)[0].trim() : '';
+    };
+    const rows = rawIdeas.map((note, index) => {
+      const text = String(note).replace(/^فكرة:\s*/, '');
+      const channelMatch = text.match(/^\[([^\]]*)\]/);
+      const statusMatch = text.match(/\(([^)]*)\)/);
+      const body = text.replace(/^\[[^\]]*\]\s*\([^)]*\)\s*/, '').trim();
+      const status = statusOf(body) || (statusMatch ? statusMatch[1] : 'جديدة');
+      return { n: index + 1, channel: channelMatch ? channelMatch[1] : 'عام', status: status, body: body };
+    });
+    const channels = [];
+    rows.forEach((row) => { if (channels.indexOf(row.channel) < 0) channels.push(row.channel); });
+    const lines = [];
+    channels.forEach((channel) => {
+      lines.push('قناة ' + channel + ':');
+      rows.filter((row) => row.channel === channel).forEach((row) => {
+        lines.push('  ' + row.n + '. ' + row.body + ' — ' + row.status);
+      });
+    });
+    lines.push('', 'لتغيير الحالة: «الفكرة ٢ شغال عليها» أو «الفكرة ٢ خلصت».');
+    return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // أرشيف أفكار الفيديو (بند ٢٤): تسجيل فكرة، والبحث فيها بالكلمات.
   const ideaSave = String(lastUserText || '').match(/(?:فكره فيديو|فكرة فيديو|سجل فكره|سجل فكرة)\s*[:\-]\s*([\s\S]{5,140})/i);
   if (ideaSave && ideaSave[1] && store.enabled()) {
