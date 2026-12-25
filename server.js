@@ -3118,6 +3118,16 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- شرح الأخطاء التقنية (بند ٥٠) ----------
+function techErrorIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  const looksLikeError = /(error|exception|traceback|typeerror|syntaxerror|referenceerror|cannot read|undefined is not|npm err|econnrefused|errno|failed to|stack trace|كود الخطا|رساله الخطا|رسالة الخطأ|بيطلعلي خطا|بيطلع لي خطأ)/i.test(raw);
+  if (!looksLikeError) return null;
+  if (raw.length < 12) return null;
+  return { text: raw.slice(0, 3000) };
+}
+
 // ---------- وضع «ناقشني» (بند ٢٠) ----------
 function debateIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6634,6 +6644,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // شرح خطأ تقني (بند ٥٠): يعني إيه، وسببه، وإصلاحه.
+  const techErr = techErrorIntent(lastUserText);
+  if (techErr && !attachments.length) {
+    send({ status: 'بقرا الخطأ…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الخطأ:\n' + techErr.text }],
+        attachments: [],
+        system: 'انت مهندس بيفهم أخطاء البرمجة. اشرح الخطأ ده بالعامية المصرية في ٤ نقاط قصيرة: (١) يعني إيه بكلام بسيط، (٢) أشهر سبب ليه، (٣) إزاي تتأكد، (٤) الإصلاح خطوة خطوة. لو ناقص معلومة قول إيه اللي محتاجه. متألفش كود غلط.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أشرح الخطأ دلوقتي.',
+      allFailedMessage: 'مش قادر أشرح الخطأ دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // وضع «ناقشني» (بند ٢٠): رأي واضح وسؤال، مش محاضرة.
   const debate = debateIntent(lastUserText);
