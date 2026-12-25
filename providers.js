@@ -48,11 +48,11 @@ const PROVIDERS = [
     name: 'OpenRouter',
     keyEnv: 'OPENROUTER_API_KEY',
     capabilities: ['chat'],
-    defaultModel: 'prime-intellect/intellect-4:free',
+    defaultModel: 'z-ai/glm-5.3:free',
     // بدائل مجانية بنفس القدرة: لو الأول مضروب 429 بنكمّل على اللي بعده.
     modelFallbacks: [
       'google/gemma-4-31b-it:free',
-      'z-ai/glm-5.3:free',
+      'prime-intellect/intellect-4:free',
       'nvidia/nemotron-3.5-lightning:free',
       'google/gemma-4-26b-a4b-it:free',
     ],
