@@ -3116,6 +3116,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- سكريبت → قايمة مشاهد (بند ١٤) ----------
+function shotListIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!/(قايمه مشاهد|قائمة مشاهد|شوت ليست|shot ?list|مشاهد الفيديو|حوّل السكريبت|حول السكريبت|السكريبت لمشاهد)/.test(t)) return null;
+  const body = raw
+    .replace(/^[\s\S]*?(?:قايمه مشاهد|قائمة مشاهد|شوت ليست|shot ?list|مشاهد الفيديو|حوّل السكريبت|حول السكريبت|السكريبت لمشاهد)\s*[:\-]?\s*/i, '')
+    .trim();
+  if (body.length < 20) return null;
+  return { text: body.slice(0, 6000) };
+}
+
 // ---------- ترجمة مع الحفاظ على التنسيق (بند ٤) ----------
 function translateIntent(text) {
   const raw = String(text || '');
@@ -6560,6 +6572,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // سكريبت → قايمة مشاهد (بند ١٤).
+  const shotReq = shotListIntent(lastUserText);
+  if (shotReq && !attachments.length) {
+    send({ status: 'بفصّل السكريبت لمشاهد…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'السكريبت:' + String.fromCharCode(10) + shotReq.text }],
+        attachments: [],
+        system: 'انت مخرج فيديو. فكّك السكريبت ده لمشاهد بالترتيب. لكل مشهد اكتب في سطر واحد: رقم المشهد | اللي بيتشاف في الكادر | الكلام أو التعليق الصوتي | مدة تقريبية بالثواني. خليها ٦ لـ١٢ مشهد، بالعامية المصرية، من غير أي كلام تمهيدي.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
+      allFailedMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // ترجمة مع الحفاظ على التنسيق (بند ٤).
   const translateReq = translateIntent(lastUserText);
