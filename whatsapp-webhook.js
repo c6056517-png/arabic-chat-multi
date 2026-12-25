@@ -179,6 +179,21 @@ function mount(app, sharedRegistry) {
     handlePayload(req.body).catch((error) => log('handle error', String((error && error.message) || error).slice(0, 200)));
   });
 
+  // فحص سريع: بيولّد رد من الذكاء الاصطناعي من غير ما يبعت واتساب (محمي بالتوكن).
+  app.get('/whatsapp/selftest', async (req, res) => {
+    const query = req.query || {};
+    if (!VERIFY_TOKEN || query.token !== VERIFY_TOKEN) {
+      return res.status(403).json({ ok: false, error: 'forbidden' });
+    }
+    const question = String(query.q || 'قول تمام في سطر واحد').slice(0, 300);
+    try {
+      const reply = await answerFor('selftest-' + Date.now(), question);
+      return res.json({ ok: true, question, reply });
+    } catch (error) {
+      return res.status(500).json({ ok: false, error: String((error && error.message) || error).slice(0, 200) });
+    }
+  });
+
   app.get('/whatsapp/health', (_req, res) => {
     res.json({
       ok: true,
