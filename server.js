@@ -5510,7 +5510,9 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     });
   }
 
-  const reminderIntent = reminders.parseRequest(lastUserText, {
+  const wipePendingAt = pendingWipe.get(store.ownerOf(req));
+  const wipePendingNow = Boolean(wipePendingAt && Date.now() - wipePendingAt < WIPE_TTL);
+  const reminderIntent = wipePendingNow ? null : reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
   });
@@ -7475,7 +7477,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  const reminderIntent = reminders.parseRequest(lastUserText, {
+  const wipePendingAt = pendingWipe.get(store.ownerOf(req));
+  const wipePendingNow = Boolean(wipePendingAt && Date.now() - wipePendingAt < WIPE_TTL);
+  const reminderIntent = wipePendingNow ? null : reminders.parseRequest(lastUserText, {
     nowMs: req.body && req.body.nowMs,
     tzOffsetMinutes: req.body && req.body.tzOffsetMinutes,
   });
