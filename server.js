@@ -4925,6 +4925,30 @@ function isVagueShort(text) {
   return tokens.every((word) => isVagueToken(word));
 }
 
+// «كلمني بجدية» / «خفف الرسميات»: بنحفظ النبرة المطلوبة في ذاكرته (بند ٩٠).
+function toneCommandIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t || t.length > 60) return null;
+  if (!/(كلمني|كلمنى|اتكلم|اتكلمي|خليك|خلي|نبره|نبرة|اسلوب|أسلوب|رسمي|رسميات|بجديه|بجدية|بساطه|بساطة|عاميه|عامية|فصحه|فصحى)/.test(t)) return null;
+  if (/(رسمي|رسميات|بجديه|بجدية)/.test(t) && !/(بلاش|متبقاش|متكونش|من غير)/.test(t)) return { tone: 'رسمية', label: 'رسمية ومباشرة' };
+  if (/(بلاش رسميات|من غير رسميات|متبقاش رسمي|خفف|بساطه|بساطة|ابسط|أبسط)/.test(t)) return { tone: 'بسيطة', label: 'بسيطة من غير تكلف' };
+  if (/(عاميه|عامية)/.test(t)) return { tone: 'عامية', label: 'عامية مصرية' };
+  return null;
+}
+
+// طلب من غير موضوع («اعمل لي حاجة» / «ورقني» / «ساعدني»): سؤال توضيحي واحد بدل التخمين.
+function ambiguousRequestIntent(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw).replace(/[!.,،؛؟?]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 30) return null;
+  const tokens = t.split(' ').filter(Boolean);
+  if (tokens.length > 4) return null;
+  if (/(ورقني|ورقنى|ساعدني|ساعدنى|اعمل لي حاجه|اعملي حاجه|اعمل حاجه|عايز حاجه|محتاج حاجه|عندك ايه|ايه الجديد|فاجئني|فاجىني)/.test(t)) {
+    return { text: raw };
+  }
+  return null;
+}
+
 function salutationReply(text, savedName) {
   const t = reminders.normalize(String(text || ''));
   const name = safeName(savedName);
@@ -5132,6 +5156,9 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
     'ممنوع تنادي المستخدم باسم شغله أو دراسته أو صفته («يا محاسب»، «يا طالب»، «يا مهندس») — الوصف ده معلومة عنه مش اسم. الاسم اللي تنادي بيه هو اللي في سطر الاسم بس، ولو مفيش اسم ناديه من غير اسم.',
     memory && memory.notes && memory.notes.length
       ? 'اللي فاكره عنه من كلامه قبل كده (استخدمه من غير ما تسأله تاني): ' + memory.notes.slice(-12).join(' | ')
+      : '',
+    memory && (memory.notes || []).some((note) => String(note).indexOf('النبرة:') === 0)
+      ? 'فيه ملاحظة «النبرة:» في اللي فاكره عنه — التزم بيها في كل رد من غير ما تذكرها له.'
       : '',
     memory && (memory.notes || []).filter((note) => String(note).indexOf('توفير النت:') === 0).slice(-1)[0] === 'توفير النت: مفعل'
       ? 'وضع توفير النت شغال: خلي الرد قصير جدًا (٣ سطور بالكتير)، من غير أمثلة زيادة، ومن غير اقتراح صور أو بحث.'
@@ -5816,6 +5843,29 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'ميكي',
     });
   }
+  // أمر نبرة: بنحفظه في ذاكرته وبنطبقه بعد كده (بند ٩٠).
+  const toneReq = toneCommandIntent(lastUserText);
+  if (toneReq && store.enabled()) {
+    await withStoreTimeout(store.addMemoryNote(store.ownerOf(req), 'النبرة: ' + toneReq.tone), 5000, 'addMemoryNote(tone)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'تمام، من دلوقتي هكلمك بنبرة ' + toneReq.label + '. لو عايز ترجع لطبيعتي قولّي «ارجع لطبيعتك».',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // طلب من غير موضوع: سؤال توضيحي واحد بدل التخمين (بند ٩٠).
+  const vagueReq = ambiguousRequestIntent(lastUserText);
+  if (vagueReq && !attachments.length) {
+    return finish({
+      done: true,
+      reply: 'تحت أمرك — بس محتاج أعرف تعمل إيه بالظبط:\n1) شرح أو مراجعة لمادة معيّنة\n2) خطة مذاكرة أو جدول\n3) نموذج امتحان أو كويز\n4) حاجة تانية خالص (اكتبها في سطر)',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // «اسأل الملف»: بنفتكر آخر ملف اتبعت، ولو السؤال الجديد عن الملف بنرجّعه معاه.
   try {
     if (attachments.length) {
