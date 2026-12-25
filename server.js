@@ -3116,6 +3116,18 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- فكرة فيديو → جدول تصوير (بند ٣٧) ----------
+function shootTableIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(جدول تصوير|جدول التصوير|خطه تصوير|خطة تصوير|شوتنج|shooting schedule)/.test(t)) return null;
+  const idea = String(text || '')
+    .replace(/^[\s\S]*?(?:جدول تصوير|جدول التصوير|خطه تصوير|خطة تصوير|شوتنج|shooting schedule)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (idea.length < 5) return null;
+  return { idea: idea.slice(0, 400) };
+}
+
 // ---------- وضع «اشرح بطريقتين» (بند ٢٧) ----------
 function twoWaysIntent(text) {
   const t = reminders.normalize(String(text || ''));
@@ -6596,6 +6608,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // فكرة فيديو → جدول تصوير (بند ٣٧).
+  const shootReq = shootTableIntent(lastUserText);
+  if (shootReq && !attachments.length) {
+    send({ status: 'بجهز جدول التصوير…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الفكرة: ' + shootReq.idea }],
+        attachments: [],
+        system: 'انت مدير إنتاج. اعمل جدول تصوير بسيط للفيديو ده على شكل جدول Markdown بأعمدة: المشهد | المكان | الأدوات | مدة التصوير | ملاحظة. من ٥ لـ٨ صفوف، بالعامية المصرية، وخلّيه واقعي بحاجة مصوّر واحد بموبايل. من غير أي كلام قبل أو بعد الجدول.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز جدول التصوير دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز جدول التصوير دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
 
   // وضع «اشرح بطريقتين» (بند ٢٧): شرح بسيط + شرح دقيق.
   const twoWays = twoWaysIntent(lastUserText);
