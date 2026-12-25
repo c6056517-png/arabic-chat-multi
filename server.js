@@ -6751,6 +6751,48 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // اختصارات مخصصة (بند ٣٢): «اختصار: كلمة = اللي يتعمل».
+  const shortcutSave = String(lastUserText || '').match(/(?:اختصار|شورت\s*كت|shortcut)\s*[:=]\s*(.{2,30}?)\s*(?:=|=>|->|يعني|يعنى)\s*(.{3,160})$/i);
+  if (shortcutSave && store.enabled()) {
+    const trigger = shortcutSave[1].trim();
+    const action = shortcutSave[2].trim();
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('اختصار: ' + trigger + ' => ' + action).slice(0, 160)), 5000, 'addMemoryNote(shortcut)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'تمام، حفظت الاختصار: «' + trigger + '» → ' + action + '.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+  // تنفيذ اختصار لو الرسالة نفسها هي الكلمة.
+  try {
+    const bareMsg = reminders.normalize(String(lastUserText || '')).replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+    const shortcuts = (memory.notes || []).map((note) => String(note)).filter((note) => note.indexOf('اختصار:') === 0);
+    const hit = shortcuts.find((note) => {
+      const parts = note.replace(/^اختصار:\s*/, '').split('=>');
+      return parts.length === 2 && reminders.normalize(parts[0]).trim() === bareMsg;
+    });
+    if (hit && bareMsg.length > 1) {
+      const action = hit.split('=>')[1].trim();
+      send({ status: 'بنفّذ اختصارك…' });
+      const done = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) => adapters.chat(provider, {
+          messages: [{ role: 'user', content: action }],
+          attachments: [],
+          system: 'ده اختصار المستخدم بيطلبه دايماً. نفّذه بالظبط بالعامية المصرية، من غير مقدمات.',
+          signal: workController.signal,
+        }),
+        emptyMessage: 'مش قادر أنفّذ الاختصار دلوقتي.',
+        allFailedMessage: 'مش قادر أنفّذ الاختصار دلوقتي.',
+      }).catch(() => null);
+      const out = String((done && done.result) || '').trim();
+      if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+    }
+  } catch (_) {}
+
   // دفتر قرارات (بند ٤٩): «قررت إن…» بيتسجل، و«قراراتي» بيرجعها.
   const decisionSave = String(lastUserText || '').match(/(?:^|\s)(?:قررت|قررت ان|قررت إن|خدت قرار|اخدت قرار|اتفقنا)\s+(?:إن|ان|بإن|على|انه|أنه)?\s*(.{4,140})$/);
   if (decisionSave && decisionSave[1] && store.enabled()) {
