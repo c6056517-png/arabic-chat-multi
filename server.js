@@ -6751,6 +6751,31 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // دفتر قرارات (بند ٤٩): «قررت إن…» بيتسجل، و«قراراتي» بيرجعها.
+  const decisionSave = String(lastUserText || '').match(/(?:^|\s)(?:قررت|قررت ان|قررت إن|خدت قرار|اخدت قرار|اتفقنا)\s+(?:إن|ان|بإن|على|انه|أنه)?\s*(.{4,140})$/);
+  if (decisionSave && decisionSave[1] && store.enabled()) {
+    const decisionText = decisionSave[1].trim();
+    const note = ('قرار: ' + decisionText).slice(0, 150);
+    await withStoreTimeout(store.addMemoryNote(memoryOwner, note), 5000, 'addMemoryNote(decision)').catch(() => false);
+    return finish({
+      done: true,
+      reply: 'سجلت القرار: ' + decisionText + '\nهفضل فاكره، ولو عايز تراجعه قوللي «قراراتي».',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+  if (/(قراراتي|ايه القرارات|إيه القرارات|القرارات اللي خدتها|القرارات اللي اخدتها|دفتر قرارات)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const decisions = (memory.notes || []).filter((note) => String(note).indexOf('قرار:') === 0);
+    return finish({
+      done: true,
+      reply: decisions.length
+        ? 'قراراتك اللي عندي:\n' + decisions.slice(-10).map((note, index) => (index + 1) + '. ' + String(note).replace(/^قرار:\s*/, '')).join('\n')
+        : 'مفيش قرارات مسجلة عندي لسه. قوللي «قررت إن…» وأنا أسجلها.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // خط زمني تفاعلي (بند ٣٩): صورة خط زمني من الأحداث.
   const timeline = timelineIntent(lastUserText);
   if (timeline && !attachments.length) {
