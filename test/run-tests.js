@@ -343,6 +343,13 @@ async function main() {
     assert.ok(/الساعة دلوقتي/.test(reply), 'رد: ' + reply.slice(0, 120));
   });
 
+  await check('انحدار: «الساعة ٨» بالليل تتحسب ٨ مساءً مش ٨ الصبح', async () => {
+    const reminders = require(path.join(ROOT, 'lib', 'reminders.js'));
+    const now = Date.UTC(2026, 11, 25, 15, 0, 0); // ٦ مساءً بتوقيت القاهرة
+    const parsed = reminders.parseWhen('فكرني أذاكر الساعة 8', now, 120);
+    assert.ok(parsed && /20:00/.test(parsed.label), 'الوقت: ' + (parsed && parsed.label));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
