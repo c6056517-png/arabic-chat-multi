@@ -6751,6 +6751,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
 
+  // مساعد القنوات (بند ٥٩): عنوان ووصف وهوك لفيديو.
+  const channelReq = String(lastUserText || '').match(/(?:مساعد القنوات|عنوان ووصف|عنوان الفيديو|هوك للفيديو|هوك الفيديو|tags للفيديو)\s*[:\-]?\s*([\s\S]{4,300})/i);
+  if (channelReq && !attachments.length) {
+    send({ status: 'بجهز حزمة الفيديو…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الفيديو: ' + channelReq[1].trim() }],
+        attachments: [],
+        system: 'انت مسؤول قناة يوتيوب عربي. اعمل: (١) ٣ عناوين جذابة مختلفة، (٢) وصف في ٣ سطور فيه الكلمات المفتاحية طبيعي، (٣) هوك أول ٥ ثواني، (٤) ٨ تاجات. بالعامية المصرية، من غير مقدمات.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أجهز حزمة الفيديو دلوقتي.',
+      allFailedMessage: 'مش قادر أجهز حزمة الفيديو دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // أرشيف أفكار الفيديو (بند ٢٤): تسجيل فكرة، والبحث فيها بالكلمات.
   const ideaSave = String(lastUserText || '').match(/(?:فكره فيديو|فكرة فيديو|سجل فكره|سجل فكرة)\s*[:\-]\s*([\s\S]{5,140})/i);
   if (ideaSave && ideaSave[1] && store.enabled()) {
