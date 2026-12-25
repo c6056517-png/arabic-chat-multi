@@ -243,6 +243,30 @@ async function main() {
     assert.ok(last.image, 'مفيش صورة');
   });
 
+  await check('انحدار: «كمل الصور» يكمّل من آخر طلب صور مش يسأل عن الموضوع', async () => {
+    const res = await fetch(full + '/api/chat/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        messages: [
+          { role: 'user', content: 'عايز صورتين لمعبد أبو سمبل وقت الشروق' },
+          { role: 'assistant', content: 'دي صورتين.' },
+          { role: 'user', content: 'كمل الصور' },
+        ],
+        settings: {},
+      }),
+    });
+    const raw = await res.text();
+    const frames = raw.split('\n').filter((line) => line.startsWith('data: ')).map((line) => line.slice(6));
+    let last = {};
+    for (const frame of frames) {
+      try { last = JSON.parse(frame); } catch (error) { /* سطر مش JSON */ }
+    }
+    const reply = String(last.reply || '');
+    assert.ok(!/مفيش شرح قبل كده/.test(reply), 'رجع لفرع الشرح: ' + reply.slice(0, 80));
+    assert.ok(Array.isArray(last.images) && last.images.length >= 1, 'مفيش صور في الرد: ' + reply.slice(0, 80));
+  });
+
   await check('انحدار: أخبار مش كارت شريط تقدم', async () => {
     const last = await stream(full, 'اخر اخبار النهاردة');
     assert.ok(!/سجلت البنود/.test(String(last.reply || '')), 'أخبار اتحولت لكارت بنود');
