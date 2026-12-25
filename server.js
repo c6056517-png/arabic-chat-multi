@@ -3118,6 +3118,44 @@ function splitReaction(text) {
   return { reaction: match[1].trim(), reply: plainMath(raw.slice(match[0].length).trim()) };
 }
 
+// ---------- خط زمني تفاعلي (بند ٣٩) ----------
+function timelineIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(خط زمني|خط زمنى|تايم لاين|timeline|تسلسل زمني|تسلسل زمنى)/.test(t)) return null;
+  const events = [];
+  String(text || '').split(/\n+/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || /(خط زمني|خط زمنى|تايم لاين|timeline)/.test(trimmed)) return;
+    const m = trimmed.match(/^(.{2,60}?)\s*(?:[|:\-–—]|\s)\s*(.{2,80})$/);
+    if (!m) return;
+    const when = m[1].replace(/[*_`]/g, '').trim();
+    const what = m[2].replace(/[*_`]/g, '').trim();
+    if (when && what) events.push({ when: when, what: what });
+  });
+  if (events.length < 2) return null;
+  return { events: events.slice(0, 10) };
+}
+
+function buildTimelineSvg(events) {
+  const width = 900;
+  const rowH = 84;
+  const height = 40 + events.length * rowH + 30;
+  const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const parts = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif">',
+    '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
+    '<line x1="700" y1="30" x2="700" y2="' + (height - 30) + '" stroke="#cbd5e1" stroke-width="4"/>',
+  ];
+  events.forEach((event, index) => {
+    const y = 60 + index * rowH;
+    parts.push('<circle cx="700" cy="' + y + '" r="10" fill="#2563eb"/>');
+    parts.push('<text x="680" y="' + (y + 6) + '" font-size="17" font-weight="bold" fill="#111827" text-anchor="end">' + esc(event.when) + '</text>');
+    parts.push('<text x="40" y="' + (y + 6) + '" font-size="16" fill="#374151">' + esc(event.what.slice(0, 80)) + '</text>');
+  });
+  parts.push('</svg>');
+  return parts.join('');
+}
+
 // ---------- اكتشاف المتطلبات الناقصة (بند ٤٨) ----------
 // لو الطلب ناقص تفاصيل جوهرية، بنسأل قبل ما ننفّذ — سؤال واحد مركّز مش استجواب.
 function missingRequirements(text) {
@@ -6712,6 +6750,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
   if (quickReplyStream) return finish({ done: true, reply: quickReplyStream, provider: 'ميكي', provider_name: 'ميكي' });
+
+  // خط زمني تفاعلي (بند ٣٩): صورة خط زمني من الأحداث.
+  const timeline = timelineIntent(lastUserText);
+  if (timeline && !attachments.length) {
+    try {
+      const svg = buildTimelineSvg(timeline.events);
+      return finish({
+        done: true,
+        reply: 'دي الخط الزمني (' + timeline.events.length + ' حدث).',
+        image: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    } catch (_) { /* نكمّل */ }
+  }
 
   // اكتشاف المتطلبات الناقصة (بند ٤٨): سؤال قبل التنفيذ.
   const missing = missingRequirements(lastUserText);
