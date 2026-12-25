@@ -7755,6 +7755,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const web = await answerFromWebSafe(lastUserText);
     // البحث ملقاش حاجة؟ مانقفلش الباب: بنسيب باقي الرسالة للموديل بدل رد فاضي.
     const emptySearch = /(مقدرتش أوصل لمعلومة|م لقيتش نتايج|تعذّر البحث|مش لاقي)/.test(String(web.reply || ''));
+    // طلب بحث صريح والبحث رجع فاضي: منجاوبش من دماغنا (كان بيخترع أسماء كتب وأرقام).
+    const explicitSearch = /(ابحث|دور لي|دور على|دورلي|دور في الويب|دور في النت|اعمل بحث|هات لينك|لينكات عن|شوف في النت)/i.test(reminders.normalize(lastUserText));
+    if (emptySearch && explicitSearch) {
+      try { console.log('[search] explicit search with no usable results, refusing to invent'); } catch (_) {}
+      return finish({
+        done: true,
+        reply: 'دورت على النت وم لقيتش نتايج أقدر أعتمد عليها للسؤال ده، ومش هجاوب من دماغي. جرّب تصيغ السؤال بشكل تاني أو حدده أكتر (مادة، صف، سنة).',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        sources: [],
+      });
+    }
     if (emptySearch) {
       try { console.log('[search] empty result, falling through to the model'); } catch (_) {}
     } else {
