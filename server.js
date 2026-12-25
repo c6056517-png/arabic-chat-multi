@@ -3478,9 +3478,24 @@ async function currencyAnswer(text) {
     const updated = String(data.time_last_update_utc || '').slice(0, 16);
     const names = { USD: 'الدولار', EUR: 'اليورو', GBP: 'الجنيه الاسترليني', SAR: 'الريال السعودي', AED: 'الدرهم الإماراتي', EGP: 'الجنيه المصري', TRY: 'الليرة التركية' };
     const value = Number(rate) >= 100 ? Number(rate).toFixed(1) : Number(rate).toFixed(3);
+    // مصدر تاني للمقارنة (بند ١٠): لو الرقمين مختلفين بشكل واضح بنقولها.
+    let second = null;
+    try {
+      const alt = await (await fetch('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/' + from.toLowerCase() + '.json', { signal: AbortSignal.timeout(9000) })).json();
+      const altRate = alt && alt[from.toLowerCase()] && alt[from.toLowerCase()][to.toLowerCase()];
+      if (Number(altRate) > 0) second = { rate: Number(altRate), date: alt.date || '' };
+    } catch (error) { second = null; }
+    let compareLine = '';
+    if (second) {
+      const diffPercent = Math.abs(second.rate - Number(rate)) / Number(rate) * 100;
+      const secondValue = second.rate >= 100 ? second.rate.toFixed(1) : second.rate.toFixed(3);
+      compareLine = diffPercent <= 1
+        ? '\nمصدرين متفقين: التاني بيقول ' + secondValue + ' (فرق ' + diffPercent.toFixed(2) + '%).'
+        : '\n⚠️ المصدرين مختلفين: التاني بيقول ' + secondValue + ' (فرق ' + diffPercent.toFixed(1) + '%) — خد بالك ومتأكدش من رقم واحد.';
+    }
     return {
       reply: names[from] + ' النهاردة = ' + value + ' ' + names[to] + '.\n' +
-        'ده سعر مرجعي عالمي (سوق العملات)، مش سعر البنك المصري — البنوك بتفرق عنه شوية. آخر تحديث: ' + updated + ' UTC.\n' +
+        'ده سعر مرجعي عالمي (سوق العملات)، مش سعر البنك المصري — البنوك بتفرق عنه شوية. آخر تحديث: ' + updated + ' UTC.' + compareLine + '\n' +
         'المصدر: https://open.er-api.com/v6/latest/' + from,
       source: 'https://open.er-api.com/v6/latest/' + from,
     };
