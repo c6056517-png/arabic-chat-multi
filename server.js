@@ -3953,6 +3953,8 @@ async function searchDuckDuckGo(query, limit = 5) {
 const SPAM_DOMAINS = [
   'indiasmayaguez', 'icartea', 'w3ask', 'askvila', 'qaqoot', 'mhtwyat',
   'arabic-trends', 'top10a', 'ar.wikibio', 'almrsal-news', 'sotor-arab',
+  // مواقع تحميل كتب/PDF بتتسلل لنتايج البحث ومش مصادر موثوقة.
+  'download-pdf-ebooks', 'download-story-pdf-ebooks', 'pdf-ebooks', 'ebooks-download',
 ];
 const TRUSTED_DOMAINS = [
   'wikipedia.org', 'youm7.com', 'masrawy.com', 'ahram.org.eg', 'almasryalyoum.com',
