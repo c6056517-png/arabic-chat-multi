@@ -6327,7 +6327,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // «كمّل من هنا»: بيكمّل آخر شرح من النقطة اللي وقف عندها.
-  if (isContinueRequest(lastUserText)) {
+  // «كمّل الصور» مش استكمال شرح: لو فيه طلب صور من المحادثة، بنروح لمسار الصور بدل مسار الشرح.
+  if (isContinueRequest(lastUserText) && !earlyBatch) {
     const previous = recallReply(store.ownerOf(req));
     if (!previous) {
       return finish({
