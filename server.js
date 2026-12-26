@@ -20,7 +20,7 @@ try {
 
 const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers');
 const adapters = require('./lib/adapters');
-const { ApiError, runWithFallback } = require('./lib/pipeline');
+const { ApiError, runWithFallback, modelCallCount } = require('./lib/pipeline');
 const reminders = require('./lib/reminders');
 const files = require('./lib/files');
 const store = require('./lib/store');
@@ -78,6 +78,21 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '30mb' }));
+
+// لوج الطلبات البطيئة: أي طلب ياخد أكتر من ٥ ثواني بيتسجل بالمسار والمدة وهل دخل موديل.
+const SLOW_REQUEST_MS = 5000;
+app.use((req, res, next) => {
+  const startedAt = Date.now();
+  const callsAtStart = modelCallCount();
+  res.on('finish', () => {
+    const ms = Date.now() - startedAt;
+    if (ms < SLOW_REQUEST_MS) return;
+    const modelCalls = modelCallCount() - callsAtStart;
+    const owner = (req.mikiUser && req.mikiUser.sub) ? 'user' : 'guest';
+    console.log('[slow] ' + req.method + ' ' + (req.originalUrl || req.path) + ' ' + ms + 'ms model=' + modelCalls + ' owner=' + owner + ' status=' + res.statusCode);
+  });
+  next();
+});
 
 // الاسم مسموح دلوقتي: مفيش شيل للألقاب. بننضّف بس المسارات والروابط الوهمية.
 // سؤال الاسم في آخر الرد بيبان كأنه مسمعش السؤال. مكانه أول التعارف بس، مش بعد إجابة.
@@ -4810,6 +4825,26 @@ function isRecallRequest(text) {
   );
 }
 
+// «الرمز اللي قلت لك تحفظه» / «اللي قلت لي عليه»: سؤال عن حاجة اتقالت للحفظ.
+function savedLookupIntent(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  if (!t || t.length > 200) return null;
+  const askedToKeep = /(احفظ|احفظه|تحفظ|تحفظه|احفظها|قلت\s*(لك|لي|لى)|قولت\s*(لك|لي|لى)|اتفقنا\s*عليه|اتفقنا\s*عليها)/.test(t);
+  if (!askedToKeep) return null;
+  // لازم يكون سؤال عن الحاجة، مش أمر بالحفظ.
+  const isAsk = /[؟?]/.test(raw) || /^(ما|ايه|إيه|فين|قولي|قوللي|فكرني|افتكرني|هات)/.test(t);
+  if (!isAsk) return null;
+  const stop = new Set(['الذي','اللي','الي','قلت','قولت','لك','لي','لى','تحفظ','تحفظه','احفظ','احفظه','احفظها','للاختبار','عليه','عليها','اتفقنا','عنه','عنها','معلومه','معلومة','الرمز','الكود','الكلمه','الكلمة','الرقم','الحاجه','الحاجة','حاجه','حاجة','قولي','قوللي','فكرني','افتكرني','هات','ما','ايه','إيه','فين','انت','انتي','كان','كانت','دلوقتي','النهارده']);
+  const keywords = t
+    .replace(/[؟?!.،:]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stop.has(w))
+    .slice(0, 4);
+  if (!keywords.length) return null;
+  return { keywords: keywords, raw: raw };
+}
+
 function extractMemoryNote(text) {
   const raw = String(text || '').trim();
   if (!raw) return '';
@@ -5807,7 +5842,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyHandwriting = earlyAttachments.some((file) => file && file.kind === 'image') && handwritingReadIntent(earlyUserText);
   // خريطة مفاهيم/خريطة ذهنية/خط زمني: الرد طويل والموديل بياخد وقته، فالمهلة بتتوسّع.
   const earlyHeavyChart = earlyAttachments.length === 0 &&
-    /(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText));
+    (/(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText)) ||
+      historyRecallTerm(earlyUserText).isRecall);
   const watchdogMs = earlyBatch
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
@@ -6671,6 +6707,40 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({
       done: true,
       reply: memorySummary(memory, userPrefs, req.mikiUser),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
+  // «الرمز اللي قلت لك تحفظه؟»: بنرد من اللي اتحفظ فعلًا، ولو مفيش بنقول الحقيقة.
+  const savedLookup = savedLookupIntent(lastUserText);
+  if (savedLookup) {
+    const wanted = savedLookup.keywords;
+    const notesHit = (memory.notes || []).filter((note) => wanted.some((word) => reminders.normalize(String(note)).indexOf(word) !== -1));
+    let msgHit = [];
+    if (store.enabled() && !notesHit.length) {
+      msgHit = await store.searchMessages(memoryOwner, wanted.join(' '), 6).catch(() => []);
+    }
+    const lines = notesHit.slice(-5).map((note) => '• ' + String(note).replace(/^افتكر:\s*/, ''));
+    if (lines.length) {
+      return finish({
+        done: true,
+        reply: 'اللي حفظته:\n' + lines.join('\n'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    if (msgHit.length) {
+      return finish({
+        done: true,
+        reply: 'دي الحاجة اللي قلتها:\n' + msgHit.slice(-4).map((row) => '• ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160)).join('\n'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    return finish({
+      done: true,
+      reply: 'دورت في اللي حفظته ومفيش حاجة عن «' + wanted[0] + '». لو عايز أحفظها اكتب: احفظ: ' + wanted[0] + ' = …',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
