@@ -5013,8 +5013,12 @@ function sendOnBehalfIntent(text) {
   const raw = String(text || '').trim();
   const t = reminders.normalize(raw);
   if (!t || t.length > 200) return null;
-  if (!/(ابعت|ارسل|أرسل|كلم|راسل)/.test(t)) return null;
-  if (!/(لـ|ل |لواحد|لصاحبي|لمحمد|لاحمد|لعمرو|للمدرس|للأستاذ)/.test(t) && !/@|واتس|ايميل|ايميل|رساله|رسالة/.test(t)) return null;
+  // «دور في التسجيل على كلمة…» بحث جوه ملف، مش إرسال لحد.
+  if (/(دور|ابحث|فتش|لاقيلي)/.test(t)) return null;
+  // «كلمة» فيها حروف «كلم» — لازم فعل إرسال صريح.
+  if (!/(ابعت|ابعتلي|ارسل|أرسل|راسل|كلمني|كلمه|كلمها|كلمهم)/.test(t)) return null;
+  if (/(كلمه|كلمة|كلمات|كلام|كلمتين)/.test(t) && !/(ابعت|ارسل|أرسل)/.test(t)) return null;
+  if (!/(ابعت|ارسل|أرسل)\s*(ل|لـ)|لصاحبي|لواحد|للمدرس|للأستاذ|@|واتس|ايميل|رساله|رسالة/.test(t)) return null;
   return { text: raw };
 }
 
