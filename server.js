@@ -7976,6 +7976,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) { /* نكمّل */ }
   }
 
+  // نسخة احتياطية (بند ١٩): الفعل في الإعدادات، والرد بيقول مكانه بالظبط.
+  if (/(نسخه احتياطيه|نسخة احتياطية|باك اب|باكاب|backup)/.test(reminders.normalize(String(lastUserText || ''))) && !attachments.length) {
+    return finish({
+      done: true,
+      reply: 'النسخة الاحتياطية بتتنزّل من الإعدادات: افتح الإعدادات واضغط «نسخة احتياطية» — بتنزّل ملف miki-backup.json فيه محادثاتك وتذكيراتك وملاحظاتك. ولو عايز ترجّعها، نفس المكان فيه «استرجاع نسخة» وبتختار الملف.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // اكتشاف المتطلبات الناقصة (بند ٤٨): سؤال قبل التنفيذ.
   const missing = missingRequirements(lastUserText);
   if (missing && !attachments.length) {
