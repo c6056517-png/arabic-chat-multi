@@ -485,6 +485,8 @@ function progressIntent(text) {
   if (/(رسم بياني|رسمه بيانيه|رسمة بيانية|شارت|chart|جراف)/.test(t)) return null;
   // جدول تصوير فيديو مش كارت تقدم.
   if (/(تصوير|شوتنج|shooting)/.test(t)) return null;
+  // «حوّل الكلام ده لجدول» تحويل صيغة، مش كارت تقدم.
+  if (/(حوّل|حول|تحويل)\s+[^\n]{0,25}(لجدول|للقايمه|لقايمه|لقائمة|لنقاط|لنقط)/.test(t)) return null;
   // «الجدول الدوري» و«جدول الضرب» مواضيع دراسية، مش كارت تقدم.
   if (/(جدول\s*الدوري|الدوري\s*في|جدول\s*الضرب|جدول\s*القسمه|جدول\s*النهايات|جدول\s*المشتقات|جدول\s*الدوال|جدول\s*التحويلات|جدول\s*الوحدات|جدول\s*القيم)/.test(t)) return null;
   // طلب خطة مذاكرة من جدول الامتحانات مش كارت تقدم.
@@ -3346,6 +3348,8 @@ function missingRequirements(text) {
   if (/(اقترح|اقتراح|رشح|رشحلي|فاجئني|فاجىني|عندك ايه|ايه الجديد)/.test(t)) return null;
   // لو الطلب فيه بيانات جاهزة أو نوع طلب معروف، مش ناقص — منسألش.
   if (raw.indexOf('|') > -1) return null;
+  // نسخة احتياطية: أمر جاهز، مش طلب محتاج متطلبات.
+  if (/(نسخه احتياطيه|نسخة احتياطية|باك اب|باكاب|backup)/.test(t)) return null;
   // «اعمل جدول الضرب» سؤال دراسة، مش طلب محتاج متطلبات.
   if (STUDY_TABLE.test(t)) return null;
   if (/(رسم بياني|خط زمني|خط زمنى|تايم لاين|شارت|ترجم|لخص|قايمه مشاهد|قائمة مشاهد|شوت ليست|جدول تصوير|بطاقه|بطاقة|اختصار|فكره فيديو|فكرة فيديو)/.test(t)) return null;
@@ -5799,7 +5803,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyHandwriting = earlyAttachments.some((file) => file && file.kind === 'image') && handwritingReadIntent(earlyUserText);
   // خريطة مفاهيم/خريطة ذهنية/خط زمني: الرد طويل والموديل بياخد وقته، فالمهلة بتتوسّع.
   const earlyHeavyChart = earlyAttachments.length === 0 &&
-    Boolean(conceptMapIntent(earlyUserText) || timelineIntent(earlyUserText) || /(خريطه ذهنيه|خريطة ذهنية|خريطه مفاهيم|خريطة مفاهيم)/.test(reminders.normalize(earlyUserText)));
+    /(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText));
   const watchdogMs = earlyBatch
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
@@ -6931,7 +6935,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // «كمّل من هنا»: بيكمّل آخر شرح من النقطة اللي وقف عندها.
   // «كمّل الصور» مش استكمال شرح: لو فيه طلب صور من المحادثة، بنروح لمسار الصور بدل مسار الشرح.
   if (isContinueRequest(lastUserText) && !earlyBatch) {
-    const previous = recallReply(store.ownerOf(req));
+    // النص اللي جوه الرسالة نفسها («كمّل من هنا: …») يبقى هو الأساس لو مفيش شرح قبله.
+    const inlineBase = String(lastUserText || '')
+      .replace(/^[\s\S]*?(?:كمّل من هنا|كمل من هنا|كمّل الشرح|كمل الشرح|كمّل|كمل)\s*[:\-]?\s*/i, '')
+      .trim();
+    const previous = recallReply(store.ownerOf(req)) || (inlineBase.length >= 20 ? inlineBase : '');
     if (!previous) {
       return finish({
         done: true,
