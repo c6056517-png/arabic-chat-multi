@@ -4841,7 +4841,7 @@ function savedLookupIntent(text) {
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !stop.has(w))
     .slice(0, 4);
-  if (!keywords.length) return null;
+  // مفيش كلمة مميزة («الرمز اللي قلت لك تحفظه إيه؟»): بنجيب آخر اللي اتحفظ.
   return { keywords: keywords, raw: raw };
 }
 
@@ -6716,7 +6716,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const savedLookup = savedLookupIntent(lastUserText);
   if (savedLookup) {
     const wanted = savedLookup.keywords;
-    const notesHit = (memory.notes || []).filter((note) => wanted.some((word) => reminders.normalize(String(note)).indexOf(word) !== -1));
+    const notesHit = wanted.length
+      ? (memory.notes || []).filter((note) => wanted.some((word) => reminders.normalize(String(note)).indexOf(word) !== -1))
+      : (memory.notes || []).slice(-5);
     let msgHit = [];
     if (store.enabled() && !notesHit.length) {
       msgHit = await store.searchMessages(memoryOwner, wanted.join(' '), 6).catch(() => []);
@@ -6740,7 +6742,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     return finish({
       done: true,
-      reply: 'دورت في اللي حفظته ومفيش حاجة عن «' + wanted[0] + '». لو عايز أحفظها اكتب: احفظ: ' + wanted[0] + ' = …',
+      reply: 'دورت في اللي حفظته ومفيش حاجة' + (wanted.length ? ' عن «' + wanted[0] + '»' : '') + '. لو عايز أحفظها اكتب: احفظ: ' + (wanted[0] || 'الكلام') + ' = …',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
