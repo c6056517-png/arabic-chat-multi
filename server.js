@@ -6862,7 +6862,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // البحث جوّه التسجيلات (بند ٥): «دوّر في التسجيل عن…».
   const inRecording = String(lastUserText || '').match(/(?:دوّر|دور|بحث|فتّش|فتش|هات)\s+(?:جوّه|جوه|في|داخل)\s+(?:التسجيل|تسجيلاتي|المحاضرة|المحاضرات)\s*(?:عن|على)?\s*[:：]?\s*(.{2,80})/);
   if (inRecording && store.enabled()) {
-    const term = inRecording[1].replace(/[؟?!.]+$/, '').trim();
+    const term = inRecording[1]
+      .replace(/^\s*(ده|دي|كده|عن|على|علي|كلمة|كلمه|الكلمة|الكلمه)\s+/g, '')
+      .replace(/[؟?!.]+$/, '')
+      .trim();
     const hits = await store.searchTranscripts(store.ownerOf(req), term, 6).catch(() => []);
     if (!hits.length) {
       return finish({ done: true, reply: 'دورت في التسجيلات المحفوظة وم لقيتش «' + term + '». لو التسجيل لسه مرفوعش، ارفعه الأول وأنا أفرّغه وأحفظه.', provider: 'ميكي', provider_name: 'ميكي' });
