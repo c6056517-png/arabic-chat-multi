@@ -6693,7 +6693,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const recallReq = historyRecallTerm(lastUserText);
   if (recallReq.isRecall && store.enabled()) {
     send({ status: 'بدور في كلامنا القديم…' });
-    const found = await store.searchMessages(memoryOwner, recallReq.term, 12).catch(() => []);
+    // الحفظ بيتم بعد الرد، فلو سأل «فاكر لما قلت…» في نفس اللحظة بندي الحفظ فرصة قصيرة.
+    let found = await store.searchMessages(memoryOwner, recallReq.term, 12).catch(() => []);
+    for (let attempt = 0; !found.length && attempt < 3; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      found = await store.searchMessages(memoryOwner, recallReq.term, 12).catch(() => []);
+    }
     if (found && found.length) {
       // اسم المحادثة جنب كل نتيجة، عشان يعرف الكلام ده جه منين.
       const titles = {};
