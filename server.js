@@ -8907,7 +8907,12 @@ async function start() {
     const ready = registry.filter((provider) => provider.configured).map((p) => p.id);
     // بنسخّن قاعدة البيانات ونسيب اتصالاتها دافية من أول ما السيرفر يقوم.
     try {
-      if (store.enabled()) store.startKeepalive(45000);
+      if (store.enabled()) {
+        // بنجهّز الجداول في الخلفية من أول ما السيرفر يقوم، مش عند أول مستخدم —
+        // أول طلب بعد كل نشر كان بيدفع تكلفة إنشاء الجداول (١٠+ ثواني على قاعدة بطيئة).
+        if (typeof store.init === 'function') store.init().catch(() => {});
+        store.startKeepalive(45000);
+      }
     } catch (_) {}
     // مفاتيح المزوّدين: البيئة الأول، وبعدها إعداد مخزّن في قاعدة البيانات.
     // المفتاح بيفضل في السيرفر، مش بيتبعت لأي عميل ومش بيتكتب في اللوج.
