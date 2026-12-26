@@ -5797,11 +5797,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyReport = earlyAttachments.length === 0 && researchReportIntent(earlyUserText);
   // قراية خط الإيد: قرايتين OCR + أول تحميل للموديل، فمحتاجة مهلة أطول من الرد العادي.
   const earlyHandwriting = earlyAttachments.some((file) => file && file.kind === 'image') && handwritingReadIntent(earlyUserText);
+  // خريطة مفاهيم/خريطة ذهنية/خط زمني: الرد طويل والموديل بياخد وقته، فالمهلة بتتوسّع.
+  const earlyHeavyChart = earlyAttachments.length === 0 &&
+    Boolean(conceptMapIntent(earlyUserText) || timelineIntent(earlyUserText) || /(خريطه ذهنيه|خريطة ذهنية|خريطه مفاهيم|خريطة مفاهيم)/.test(reminders.normalize(earlyUserText)));
   const watchdogMs = earlyBatch
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
       ? Math.max(defaultWatchdogMs, 100000)
-      : ((earlyHandwriting || imageOnlyRequest) ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs));
+      : ((earlyHandwriting || imageOnlyRequest)
+        ? Math.max(defaultWatchdogMs, 60000)
+        : (earlyHeavyChart ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs)));
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
   const alreadyWaited = Math.max(0, Date.now() - (req.startedAt || Date.now()));
   const watchdogDelay = Math.max(6000, watchdogMs - alreadyWaited);
