@@ -6863,7 +6863,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const inRecording = String(lastUserText || '').match(/(?:دوّر|دور|بحث|فتّش|فتش|هات)\s+(?:جوّه|جوه|في|داخل)\s+(?:التسجيل|تسجيلاتي|المحاضرة|المحاضرات)\s*(?:عن|على)?\s*[:：]?\s*(.{2,80})/);
   if (inRecording && store.enabled()) {
     const term = inRecording[1]
-      .replace(/^\s*(ده|دي|كده|عن|على|علي|كلمة|كلمه|الكلمة|الكلمه)\s+/g, '')
+      .replace(/^(?:\s*(?:ده|دي|كده|عن|على|علي|كلمة|كلمه|الكلمة|الكلمه)\s+)+/, '')
       .replace(/[؟?!.]+$/, '')
       .trim();
     const hits = await store.searchTranscripts(store.ownerOf(req), term, 6).catch(() => []);
