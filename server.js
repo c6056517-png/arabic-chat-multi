@@ -2380,6 +2380,34 @@ app.get('/api/diag', asyncRoute(async (req, res) => {
     return res.status(403).json({ error: 'التشخيص للإدارة بس. محتاج مفتاح إداري أو حساب مصرّح له.' });
   }
   const os = require('os');
+  // ?db=1: معلومات قاعدة البيانات اللي بتفرق في الضبط — من غير أي ستر أو باراميتر اتصال.
+  if (req.query && (req.query.db === '1' || req.query.db === 'true')) {
+    const info = { enabled: store.enabled() };
+    try {
+      const url = String(process.env.DATABASE_URL || '');
+      const host = url ? String(new URL(url).hostname) : '';
+      info.host_domain = host ? host.split('.').slice(-2).join('.') : '';
+      info.pooler = /pooler/i.test(host);
+      info.ssl_required = /sslmode=require/i.test(url);
+    } catch (error) {
+      info.host_domain = '';
+    }
+    if (store.enabled()) {
+      const started = Date.now();
+      try {
+        const rows = await store.rawQuery("select current_setting('max_connections') as max_conn, (select count(*) from pg_stat_activity where datname = current_database()) as used, (select count(*) from pg_stat_activity where datname = current_database() and state = 'idle') as idle, version() as version");
+        const row = (rows && rows[0]) || {};
+        info.max_connections = Number(row.max_conn) || null;
+        info.connections_used = Number(row.used) || 0;
+        info.connections_idle = Number(row.idle) || 0;
+        info.server_version = String(row.version || '').split(' ').slice(0, 2).join(' ');
+      } catch (error) {
+        info.error = String(error && error.message || '').slice(0, 120);
+      }
+      info.query_ms = Date.now() - started;
+    }
+    return res.json(info);
+  }
   // ?providers=1: بنجرّب كل مزوّد شات مسجّل برد صغير جدًا ونقول مين بيرد فعلًا.
   if (req.query && (req.query.providers === '1' || req.query.providers === 'true')) {
     const report = [];
