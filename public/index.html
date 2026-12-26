@@ -2047,7 +2047,9 @@
       { at: 0, text: 'بفكر…' },
       { at: 5000, text: 'بجهز الرد…' },
       { at: 14000, text: 'معلش، لسه شغال…' },
-      { at: 28000, text: 'واخد وقت شوية، لسه بكمّل — مش هسيبك من غير رد.' }
+      { at: 28000, text: 'واخد وقت شوية، لسه بكمّل — مش هسيبك من غير رد.' },
+      { at: 45000, text: 'السيرفر كان نايم وبصحّيه دلوقتي — أول طلب بعد سكون بياخد لحد دقيقة.' },
+      { at: 65000, text: 'لسه بصحّي السيرفر… ثانية واحدة وهيرد.' }
     ];
     var serverStatus = '';
     var waitTimer = setInterval(function () {
@@ -2066,7 +2068,8 @@
         node.bubble.textContent = node.text;
         scrollDown();
       }, function () {
-        if (typingRow && typingRow.isConnected) toast('لحظة واحدة…');
+        serverStatus = 'بصحّي السيرفر… أول طلب بعد سكون بياخد لحد دقيقة.';
+        if (typingRow && typingRow.isConnected) toast('بصحّي السيرفر… لحظة');
       }, function () {
         // إعادة المحاولة بتبدأ الرد من الأول: بنمسح النص اللي اتكتب قبل كده.
         if (node) { node.text = ''; node.bubble.textContent = ''; }
