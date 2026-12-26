@@ -6753,7 +6753,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (msgHit.length) {
       return finish({
         done: true,
-        reply: 'دي الحاجة اللي قلتها:\n' + msgHit.slice(-4).map((row) => '• ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160)).join('\n'),
+        reply: 'دي الحاجة اللي قلتها:\n' + msgHit.filter((row) => row && row.role === 'user').slice(-4).map((row) => '• ' + String(row.content || '').replace(/\s+/g, ' ').slice(0, 160)).join('\n'),
         provider: 'ميكي',
         provider_name: 'ميكي',
       });
