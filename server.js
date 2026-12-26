@@ -118,15 +118,33 @@ function stripTrailingNameAsk(reply, userText) {
 }
 
 // أي نداء لقاعدة البيانات ممكن يعلّق. الرد مش هيستنى قاعدة البيانات أكتر من كده.
+// قاطع تيار بسيط: لو قاعدة البيانات ضربت timeout ٣ مرات ورا بعض، منستناهاش
+// في النداءات العادية ٣٠ ثانية — الرد يطلع بسرعة بدل ما يعلّق المستخدم.
+let storeBreakerUntil = 0;
+let storeTimeoutStreak = 0;
+
 function withStoreTimeout(promise, ms, label) {
   const limit = Number.isFinite(ms) && ms > 0 ? ms : 4000;
+  if (Date.now() < storeBreakerUntil) {
+    try { Promise.resolve(promise).catch(() => null); } catch (_) { /* خلاص */ }
+    return Promise.resolve(null);
+  }
   return Promise.race([
-    Promise.resolve(promise).catch((error) => {
+    Promise.resolve(promise).then((value) => {
+      storeTimeoutStreak = 0;
+      return value;
+    }).catch((error) => {
       console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
       return null;
     }),
     new Promise((resolve) => setTimeout(() => {
       console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
+      storeTimeoutStreak += 1;
+      if (storeTimeoutStreak >= 3) {
+        storeBreakerUntil = Date.now() + 30000;
+        storeTimeoutStreak = 0;
+        console.warn('[store] breaker open for 30s');
+      }
       resolve(null);
     }, limit)),
   ]);
@@ -359,7 +377,7 @@ async function checkQuota(owner, kind) {
 async function countUsage(owner, kind) {
   if (!store.enabled()) return;
   try {
-    await withStoreTimeout(store.bumpUsage(owner, kind), 6000, 'bumpUsage(' + kind + ')');
+    await withStoreTimeout(store.bumpUsage(owner, kind), 2000, 'bumpUsage(' + kind + ')');
   } catch (error) {
     try {
       console.log('[store] bumpUsage FAILED kind=' + kind + ' owner=' + String(owner).slice(0, 24) +
@@ -5731,10 +5749,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 12000, 'addMessage(user)');
-      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 12000, 'addMessage(assistant)');
+      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 5000, 'addMessage(user)');
+      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 5000, 'addMessage(assistant)');
       if (!convId) return;
-      const list = await withStoreTimeout(store.listConversations(owner), 4000, 'listConversations');
+      const list = await withStoreTimeout(store.listConversations(owner), 2000, 'listConversations');
       const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
       if (current && (!current.title || current.title === 'محادثة جديدة')) {
         await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
@@ -6116,7 +6134,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   try {
     const ownerKey = store.ownerOf(req);
     const settings = (req.body && req.body.settings) || {};
-    const memNow = await withStoreTimeout(store.getMemory(ownerKey), 3000, 'getMemory(askName)');
+    const memNow = await withStoreTimeout(store.getMemory(ownerKey), 1500, 'getMemory(askName)');
     const hasName = safeName(memNow && memNow.name);
     // لو الرسالة نفسها بتقول اسمه، مفيش داعي نسأله عنه في نفس الرد.
     // سؤال الاسم بيتوجه في أول تحية بس — مش ملزوق في أول إجابة على أي سؤال.
