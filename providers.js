@@ -114,16 +114,6 @@ const PROVIDERS = [
     kind: 'elevenlabs',
   },
   {
-    id: 'grexlabs',
-    name: 'Grex Labs (مجاني)',
-    keyEnv: null,
-    capabilities: ['image'],
-    defaultModel: 'a0',
-    kind: 'grexlabs',
-    baseUrl: 'https://www.grexlabs.in',
-    baseUrlEnv: 'GREXLABS_BASE_URL',
-  },
-  {
     id: 'pollinations',
     name: 'Pollinations (مجاني)',
     keyEnv: null,

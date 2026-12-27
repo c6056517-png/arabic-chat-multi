@@ -309,6 +309,18 @@ async function main() {
     assert.ok(/مش بديل عن/.test(reply), 'الحدود مش مذكورة: ' + reply.slice(0, 160));
   });
 
+  await check('فلتر «مساعدك الشخصي» بصيغة الملكية كمان', async () => {
+    await control({ reset: true, replies: { gemini: 'أنا ميكي، مساعدك الشخصي. أقدر أقرا ملفاتك وأجاوبك على أسئلتك.' } });
+    try {
+      const last = await stream(full, 'اشرحلي الخلية ببساطة');
+      const reply = String(last.reply || '');
+      assert.ok(!/مساعد(ك|ي)?\s*(ال)?شخصي/.test(reply), 'العبارة لسه موجودة: ' + reply);
+      assert.ok(/ميكي/.test(reply), 'الاسم ضاع: ' + reply);
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
   await check('فلتر «مساعد شخصي» بيشيل العبارة بس، مش الرد كله', async () => {
     await control({ reset: true, replies: { gemini: 'أنا مساعد شخصي بجاوبك بموديل Gemini 3.1 Flash Lite، ومش بديل عن دكتور.' } });
     try {

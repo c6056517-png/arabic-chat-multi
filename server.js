@@ -5799,7 +5799,17 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
         attempts: outcome.attempts,
       });
     } catch (error) {
-      // نكمّل بالرد النصي لو التوليد فشل.
+      // ممنوع نقول «دي الصورة» من غير صورة: بنقول الحقيقة بدل الرد الكاذب.
+      try { console.warn('[image] failed:', error && (error.message || error)); } catch (_) {}
+      return res.json({
+        reply: 'حاولت أولّد الصورة، بس المزوّد المجاني مردّش دلوقتي (فيه حد على نفس الشبكة استهلك الحد). جرّب تاني بعد دقيقة تقريبًا وأنا أعملهالك.',
+        reaction: split.reaction,
+        imageError: true,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
     }
   }
   res.json({
@@ -5909,9 +5919,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     // «مساعد شخصي / مساعد ذكي» عبارة كانت بتزعّل المستخدم: بنشيل العبارة نفسها،
     // مش الرد كله — الرد فيه إجابة حقيقية (زي الموديل والحدود) ومش صح نضيّعها.
     try {
-      if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
+      // «مساعدك الشخصي» بصيغة الملكية كانت بتعدّي من الفلتر وتوصل للمستخدم.
+      const personalAssistant = /مساعد(?:ك|ي)?\s*(?:ال)?(?:شخصي|شخصى|ذكي|ذكى)/;
+      if (event && typeof event.reply === 'string' && personalAssistant.test(event.reply)) {
         const cleaned = event.reply
-          .replace(/مساعد\s*شخصي|مساعد\s*ذكي/g, 'تطبيق محادثة')
+          .replace(new RegExp(personalAssistant.source, 'g'), 'تطبيق محادثة')
           .replace(/[ \t]{2,}/g, ' ')
           .trim();
         event = Object.assign({}, event, {
@@ -8804,7 +8816,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         attempts: outcome.attempts,
       });
     } catch (error) {
-      // نكمّل بالرد النصي لو التوليد فشل.
+      // ممنوع «دي الصورة اللي طلبتها» من غير صورة: الحقيقة أهم من الرد الحلو.
+      try { console.warn('[image] failed:', error && (error.message || error)); } catch (_) {}
+      return finish({
+        done: true,
+        reply: 'حاولت أولّد الصورة، بس المزوّد المجاني مردّش دلوقتي (فيه حد على نفس الشبكة استهلك الحد). جرّب تاني بعد دقيقة تقريبًا وأنا أعملهالك.',
+        reaction: split.reaction,
+        imageError: true,
+        provider: outcome.provider,
+        provider_name: outcome.providerName,
+        model: outcome.model,
+        attempts: outcome.attempts,
+      });
     }
   }
 
