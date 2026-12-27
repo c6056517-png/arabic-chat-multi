@@ -317,6 +317,9 @@ function identityQuestionIntent(text) {
   const t = reminders.normalize(String(text || '')).trim();
   if (!t) return false;
   if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك|انت\s+ايه|انت\s+إيه)\s*[؟?!.\s]*$/i.test(t)) return true;
+  // سؤال عن الاسم بصيغة كلام عادي: «انا بسالك اسمك»، «قولي اسمك»، «اسمك إيه يا ميكي».
+  if (/(?:بسالك|بسألك|سألتك|سألت|قولي|قولّي|عايز\s+أعرف|عايز\s+اعرف|ممكن\s+أعرف|ممكن\s+اعرف)\s+(?:لي\s+)?اسمك/.test(t)) return true;
+  if (/^اسمك\s*(?:ايه|إيه|ايش|مين|ايه\?|ايه؟)?\s*[؟?!.،]*\s*$/.test(t)) return true;
   return /(انهي\s+موديل|أنهي\s+موديل|ايه\s+الموديل|إيه\s+الموديل|اسم\s+الموديل|الموديل\s+اللي|موديل\s+ايه|موديل\s+إيه|بتشتغل\s+على\s+(?:ايه|إيه|انهي|أنهي|أي)|مين\s+(?:عملك|بناك|برمجك|سواك)|حدودك|قدراتك|بتعرف\s+تعمل\s+(?:ايه|إيه))/.test(t);
 }
 
@@ -332,6 +335,35 @@ function identityReply() {
   return 'أنا ميكي — تطبيق محادثة عربي للدراسة والشرح والتلخيص. ' + modelLine + fallbackLine + '. ' +
     'بقدر أقرا صور وPDF، أفرّغ صوت، ألخّص، وأدور على النت لما السؤال محتاج مصدر. ' +
     'مش بديل عن دكتور أو محامي أو مستشار مالي، والردود ممكن تغلط — راجع أي رقم قبل ما تعتمد عليه.';
+}
+
+// رد بيعيد كلام المستخدم نفسه = عيب مش إجابة. الحارس ده بيمنع أي رد مبني على التكرار.
+function normalizeEchoText(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isEchoReply(userText, reply) {
+  const a = normalizeEchoText(userText);
+  const b = normalizeEchoText(reply);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const words = a.split(' ').filter((word) => word.length > 1);
+  if (!words.length) return false;
+  const hits = words.filter((word) => b.includes(word)).length;
+  return hits / words.length >= 0.8 && b.split(' ').length <= words.length + 2;
+}
+
+// بديل لما الموديل يرد بكلام المستخدم: سؤال توضيحي واحد بدل تكرار الكلام.
+function echoFallbackReply(userText) {
+  const raw = String(userText || '').trim();
+  const question = /[؟?]/.test(raw) || /^(?:ايه|إيه|ازاي|ليه|فين|امتى|مين|هل|كام)/.test(normalizeEchoText(raw));
+  if (question) return 'معلش، الرد اللي طلع مش واضح. اسألني تاني بصيغة أوضح وأنا أجاوب على طول.';
+  return 'معلش، الرد اللي طلع مش واضح. قوللي المطلوب في سطر واحد — شرح، تلخيص، ترجمة، ولا إجابة سؤال؟ وأنا أجاوب على طول.';
 }
 
 function classifyAttachment(file) {
@@ -5243,6 +5275,8 @@ function userRenameRequest(text) {
 }
 
 function renameRequest(text) {
+  // «انا بسالك اسمك» سؤال، مش أمر تسمية — كان بيعيّن الاسم «اب» وده عيب.
+  if (identityQuestionIntent(text)) return '';
   const t = reminders.normalize(text);
   const m = t.match(/(?:انا هسميك|هسميك|اسمك|هتنادي|هناديك)\s+([\u0600-\u06FF]{2,15})/);
   if (!m || !m[1]) return '';
@@ -5353,6 +5387,7 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
 
     'الاسم مسموح ومطلوب: لو المستخدم قال اسمه أو لقبه، نادي عليه بيه بشكل طبيعي (زي «تمام يا عمرو»، «أهلاً يا حبيبي») — مرة كل كام جملة، مش في كل جملة. ممنوع ترفض الاسم أو تقول «بتكلم من غير أسماء».',
     'سؤال الاسم مش شغلك في الرد. ممنوع تمامًا تكتب «أنادي عليك إيه؟» أو «أناديك إيه؟» أو «اسمك إيه؟» أو أي سؤال عن الاسم في آخر أي رد — الرد يخلص بالإجابة وبس. السؤال ده بيتوجه من الكود في أول تحية، مش منك.',
+    'ممنوع ترد بكلام المستخدم نفسه أو تعيد صياغته من غير إجابة. لو مش فاهم، اسأل سؤال توضيحي واحد قصير — بس متبعتش كلامه راجع له.',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
     'النبرة تتبع موضوع المستخدم، مش قالب واحد: لو بيتكلم في مذاكرة أو مادة دراسية → شرح ومراجعة وأسئلة واختبار قصير. لو بيتكلم في حاجة شخصية أو عاطفية → كلام إنساني قصير، اسمع الأول ومتنصحش من غير ما يطلب. لو بيعرض فكرة أو اختراع → ناقشه وابنِ عليه واسأله أسئلة تفاصيل. لو بيهزر → هزر معاه. إنت مش مساعد دراسي بس؛ خليك معاه في الموضوع اللي هو فيه.',
     'لو الرسالة قصيرة ومبهمة (زي «هوا ايه دا» أو «ايه ده») ومفيش سياق واضح، اسأل سؤال توضيحي واحد قصير بدل ما تفترض أو تدور في النت.',
@@ -5522,6 +5557,17 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   const lastUserText = usable[usable.length - 1].content;
+
+  // نفس الحارس في المسار غير المتدفق: أي رد بيعيد كلام المستخدم بيتبدل بسؤال توضيحي.
+  const rawJson = res.json.bind(res);
+  res.json = (payload) => {
+    try {
+      if (payload && typeof payload.reply === 'string' && isEchoReply(lastUserText, payload.reply)) {
+        payload = Object.assign({}, payload, { reply: echoFallbackReply(lastUserText) });
+      }
+    } catch (_) {}
+    return rawJson(payload);
+  };
 
   // «انت مين / بتشتغل على أنهي موديل»: بنجاوب من السجل الحقيقي، مش من الموديل.
   if (identityQuestionIntent(lastUserText)) {
@@ -5838,6 +5884,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       if (event && typeof event.reply === 'string') {
         const guarded = guardSourceClaims(event.reply, attachments.length > 0);
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
+      }
+    } catch (_) {}
+    // رد بيعيد كلام المستخدم حرفيًا مش إجابة: بيتبدل بسؤال توضيحي بدل ما يتبعت.
+    try {
+      if (event && typeof event.reply === 'string') {
+        const lastUser = Array.isArray(req.body && req.body.messages)
+          ? ((req.body.messages.filter((m) => m && m.role === 'user').slice(-1)[0] || {}).content || '')
+          : '';
+        if (isEchoReply(lastUser, event.reply)) {
+          event = Object.assign({}, event, { reply: echoFallbackReply(lastUser) });
+        }
       }
     } catch (_) {}
     // رقم من غير مصدر: تنبيه صادق في آخر الرد.
