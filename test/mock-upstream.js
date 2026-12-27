@@ -10,6 +10,7 @@ const PORT = Number(process.env.MOCK_PORT || 4599);
 const state = {
   fail: {},      // { gemini: 500 }
   garbage: [],   // ['gemini'] بيرجّع نص مش JSON
+  replies: {},   // { gemini: 'نص الرد' } رد مفروض للاختبار
   last: {},      // آخر طلب لكل مزوّد
 };
 
@@ -56,10 +57,12 @@ const server = http.createServer(async (req, res) => {
     if (parsed.reset) {
       state.fail = {};
       state.garbage = [];
+      state.replies = {};
       state.last = {};
     }
     if (parsed.fail) Object.assign(state.fail, parsed.fail);
     if (Array.isArray(parsed.garbage)) state.garbage = parsed.garbage;
+    if (parsed.replies && typeof parsed.replies === 'object') Object.assign(state.replies, parsed.replies);
     return json(res, 200, { ok: true, state });
   }
 
@@ -115,6 +118,9 @@ const server = http.createServer(async (req, res) => {
   });
 
   if (provider === 'gemini') {
+    if (state.replies.gemini) {
+      return json(res, 200, { candidates: [{ content: { parts: [{ text: state.replies.gemini }] } }] });
+    }
     if (/مصحح امتحان/.test(raw)) {
       return json(res, 200, { candidates: [{ content: { parts: [{ text: examGradeReply }] } }] });
     }

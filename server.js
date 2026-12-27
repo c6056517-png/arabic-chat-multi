@@ -25,6 +25,7 @@ const reminders = require('./lib/reminders');
 const files = require('./lib/files');
 const store = require('./lib/store');
 const sourceCheck = require('./lib/source-check');
+const { normalizeSources } = require('./lib/sources');
 
 // آخر ملف/صورة اتبعتت من كل مستخدم — عشان «اسأل الملف» يشتغل على أسئلة المتابعة.
 // الخرايط اللي في الذاكرة بتكبر مع كل مستخدم للأبد لحد ما النسخة تموت.
@@ -310,6 +311,28 @@ const progressPending = new Map();
 let edgeTtsReady = false;
 
 // ---------- مساعدات ----------
+
+// سؤال عن الهوية أو الموديل أو الحدود: بيتجاوب من السجل الحقيقي، مش من الموديل.
+function identityQuestionIntent(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t) return false;
+  if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك|انت\s+ايه|انت\s+إيه)\s*[؟?!.\s]*$/i.test(t)) return true;
+  return /(انهي\s+موديل|أنهي\s+موديل|ايه\s+الموديل|إيه\s+الموديل|اسم\s+الموديل|الموديل\s+اللي|موديل\s+ايه|موديل\s+إيه|بتشتغل\s+على\s+(?:ايه|إيه|انهي|أنهي|أي)|مين\s+(?:عملك|بناك|برمجك|سواك)|حدودك|قدراتك|بتعرف\s+تعمل\s+(?:ايه|إيه))/.test(t);
+}
+
+// الجواب الحقيقي: من registry (المزوّد والموديل اللي شغالين فعلًا)، ومن غير أي مبالغة.
+function identityReply() {
+  let chat = [];
+  try { chat = candidatesFor(registry, 'chat'); } catch (_) { chat = []; }
+  const first = chat[0];
+  const modelLine = first
+    ? 'بشتغل على موديل ' + (first.name || first.id) + ' (' + first.model + ')'
+    : 'بشتغل على موديلات شات متعددة';
+  const fallbackLine = chat.length > 1 ? '، ولو موديل اتأخر أو وقع ببدّل تلقائيًا لموديل تاني' : '';
+  return 'أنا ميكي — تطبيق محادثة عربي للدراسة والشرح والتلخيص. ' + modelLine + fallbackLine + '. ' +
+    'بقدر أقرا صور وPDF، أفرّغ صوت، ألخّص، وأدور على النت لما السؤال محتاج مصدر. ' +
+    'مش بديل عن دكتور أو محامي أو مستشار مالي، والردود ممكن تغلط — راجع أي رقم قبل ما تعتمد عليه.';
+}
 
 function classifyAttachment(file) {
   const mimeType = String((file && file.mimeType) || '').toLowerCase();
@@ -3403,8 +3426,13 @@ function buildTimelineSvg(events) {
 function missingRequirements(text) {
   const raw = String(text || '').trim();
   const t = reminders.normalize(raw);
-  const isBuildRequest = /(اعمل|اعملي|اعمللي|صمم|جهز|ابني|برمج|اكتبلي|اكتب لي)/.test(t);
+  // طلب تنفيذ حقيقي: لازم فعل موجّه ليّ («اعمل لي / اكتب لي») — مش أي «اعمل» في الكلام.
+  const isBuildRequest = /(اعمل\s*لي|اعمللي|اعملي|اكتب\s*لي|اكتبلي|صمم\s*لي|صممي|جهز\s*لي|جهزي|ابني\s*لي|برمج\s*لي)/.test(t);
   if (!isBuildRequest) return null;
+  // «أعمل إيه؟» سؤال نصيحة، مش طلب تنفيذ.
+  if (/(اعمل|أعمل|اعملوا)\s+(ايه|إيه|أيه)/.test(t)) return null;
+  // طلب كود أو كتابة: الإجابة نفسها هي المطلوب، مش بريف تسويقي.
+  if (/(كود|كودينج|داله|دالة|فانكشن|function|سكريبت|برمجه|برمجة|برنامج|رساله|رسالة|ايميل|إيميل|ايميلات|خطاب|مقال|بوست|كابشن|تغريده|تغريدة|بايثون|python|javascript|sql|html|css)/i.test(t)) return null;
   // «اقترح عليا حاجة أعملها» طلب اقتراح، مش طلب تنفيذ ناقص المتطلبات.
   if (/(اقترح|اقتراح|رشح|رشحلي|فاجئني|فاجىني|عندك ايه|ايه الجديد)/.test(t)) return null;
   // لو الطلب فيه بيانات جاهزة أو نوع طلب معروف، مش ناقص — منسألش.
@@ -3423,7 +3451,7 @@ function missingRequirements(text) {
   else if (/(ملف|تقرير|مستند|pdf|مذكره|مذكرة)/.test(t)) asks.push('الملف لصالح مين، وكام صفحة تقريبًا؟');
   else if (/(خطه|خطة|جدول)/.test(t)) asks.push('الخطة لمدة قد إيه وتبدأ امتى؟');
   else if (/(سؤال|اسئله|أسئلة|امتحان|كويز)/.test(t)) asks.push('الأسئلة لمستوى إيه وكام سؤال؟');
-  else asks.push('الطلب لصالح مين وكام حجمه التقريبي؟');
+  else asks.push('الطلب لمين وكام حجمه تقريبًا؟');
   asks.push('فيه أي حاجة ممنوعة أو لازم تتضمنها؟');
   return { questions: asks.slice(0, 2) };
 }
@@ -5495,9 +5523,9 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   const lastUserText = usable[usable.length - 1].content;
 
-  // «انت مين»: نص ثابت في كل المسارات، مش من إعدادات المستخدم ومش من الموديل.
-  if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك)\s*[؟?!.\s]*$/i.test(reminders.normalize(lastUserText).trim())) {
-    return res.json({ reply: 'أنا ميكي — مساعد عربي للدراسة والشرح والتلخيص. اسألني أي حاجة.', provider: 'ميكي', provider_name: 'ميكي' });
+  // «انت مين / بتشتغل على أنهي موديل»: بنجاوب من السجل الحقيقي، مش من الموديل.
+  if (identityQuestionIntent(lastUserText)) {
+    return res.json({ reply: identityReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   // إعدادات المستخدم وذاكرته: لازم يتعرفوا هنا كمان، مش في مسار الستريم بس.
@@ -5797,6 +5825,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return null;
     });
   };
+  // سؤال المتطلبات (بند ٤٨) بقى سطر قصير في آخر الرد، مش رد بيمنع الإجابة.
+  let briefTrail = '';
+
   const finish = async (event) => {
     try { if (watchdog) clearTimeout(watchdog); } catch (_) {}
     try { if (heartbeat) clearInterval(heartbeat); } catch (_) {}
@@ -5818,10 +5849,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     } catch (_) {}
 
-    // أي رد فيه «مساعد شخصي» أو بيتكلم عن نفسه كمساعد: بنشيله، لأنه بيزعّل المستخدم.
+    // «مساعد شخصي / مساعد ذكي» عبارة كانت بتزعّل المستخدم: بنشيل العبارة نفسها،
+    // مش الرد كله — الرد فيه إجابة حقيقية (زي الموديل والحدود) ومش صح نضيّعها.
     try {
       if (event && typeof event.reply === 'string' && /مساعد\s*شخصي|مساعد\s*ذكي/.test(event.reply)) {
-        event = Object.assign({}, event, { reply: 'أنا ميكي. اسأل براحتك.' });
+        const cleaned = event.reply
+          .replace(/مساعد\s*شخصي|مساعد\s*ذكي/g, 'تطبيق محادثة')
+          .replace(/[ \t]{2,}/g, ' ')
+          .trim();
+        event = Object.assign({}, event, {
+          reply: cleaned.length >= 12 ? cleaned : 'أنا ميكي — تطبيق محادثة عربي. اسأل براحتك.',
+        });
       }
     } catch (_) {}
     // الرد بيخرج الأول، والتخزين بيكمل بعده. قاعدة البيانات بتاخد ثواني في النداء
@@ -5850,6 +5888,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         });
         try { withStoreTimeout(store.markNameAsked(store.ownerOf(req)), 3000, 'markNameAsked'); } catch (_) {}
       }
+    }
+    // سؤال المتطلبات (بند ٤٨) بيتحط في آخر الرد بعد ما الإجابة اتولدت.
+    if (briefTrail && event && typeof event.reply === 'string' && !event.error) {
+      event = Object.assign({}, event, { reply: event.reply.trimEnd() + '\n\n' + briefTrail });
+      briefTrail = '';
+    }
+    // شكل المصادر: السيرفر بيرجّع أحيانًا نص وأحيانًا { title, url } — بنوحّده هنا.
+    if (event && Array.isArray(event.sources)) {
+      try { event = Object.assign({}, event, { sources: normalizeSources(event.sources) }); } catch (_) {}
     }
     // لو الرد جه بعد ما حرس الوقت ضرب أو المستخدم قفل: ميتشحتش وميتحفظش.
     // قبل كده كان بيتحفظ في السجل من غير ما حد يشوفه، والحصة كانت بتتصرف عليه.
@@ -6713,12 +6760,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // سؤال «انت مين / اسمك ايه»: بنجاوب من الاسم المحفوظ، مش بنسيب الموديل
-  // يقول «مساعد شخصي» أو يعدّد قدراته.
-  if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك)\s*[؟?!.\s]*$/i.test(reminders.normalize(lastUserText).trim())) {
+  // سؤال «انت مين / بتشتغل على أنهي موديل»: بنجاوب من السجل الحقيقي، مش من الموديل،
+  // ومش بنسيب الموديل يقول «مساعد شخصي» أو يعدّد قدرات مش موجودة.
+  if (identityQuestionIntent(lastUserText)) {
     return finish({
       done: true,
-      reply: 'أنا ميكي — مساعد عربي للدراسة والشرح والتلخيص. اسألني أي حاجة.',
+      reply: identityReply(),
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
@@ -8116,15 +8163,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // اكتشاف المتطلبات الناقصة (بند ٤٨): سؤال قبل التنفيذ.
+  // اكتشاف المتطلبات الناقصة (بند ٤٨): القاعدة الجديدة إن مفيش رد بيتوقف عشان أسئلة.
+  // بنجاوب الأول، وبعدها السؤال بيضاف كسطر قصير في آخر الرد لو ليه لازمة.
   const missing = missingRequirements(lastUserText);
   if (missing && !attachments.length) {
-    return finish({
-      done: true,
-      reply: 'قبل ما أبدأ، محتاج أعرف:\n- ' + missing.questions.join('\n- '),
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
+    briefTrail = 'لو تحب أظبطه على مقاسك: ' + missing.questions.join(' ');
   }
 
   // وضع مقارنة آراء (بند ٣٨).
@@ -8389,7 +8432,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         send({ delta: piece });
         await new Promise((resolve) => setTimeout(resolve, 8));
       }
-      return finish({ done: true, reply: sourced.reply, sources: sourced.source ? [sourced.source] : [], provider: 'web', provider_name: 'ميكي' });
+      return finish({ done: true, reply: sourced.reply, sources: normalizeSources([sourced.source]), provider: 'web', provider_name: 'ميكي' });
     }
     send({ status: 'بدور وبفتح الصفحات وبقراها…' });
     const web = await answerFromWebSafe(lastUserText);

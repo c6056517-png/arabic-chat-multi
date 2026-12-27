@@ -261,6 +261,67 @@ async function main() {
     assert.ok(!/قبل ما أبدأ، محتاج أعرف/.test(reply), 'اتحسب طلب تنفيذ: ' + reply.slice(0, 60));
   });
 
+  // بند ٤٨ بعد الإصلاح: مفيش رد بيتوقف عشان أسئلة متطلبات. الإجابة بتطلع الأول،
+  // والسؤال (لو ليه لازمة) بيبقى سطر قصير في آخر الرد.
+  await check('انحدار: «اكتب لي دالة بايثون» بيوصل للموديل ومش بيتحول لاستجواب', async () => {
+    for (const text of [
+      'اكتب لي دالة بايثون بسيطة بتحسب مجموع الأرقام من 1 لـ n',
+      'اكتب لي رسالة اعتذار قصيرة لمديري إني اتأخرت النهاردة',
+    ]) {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!/الطلب لمين|قبل ما أبدأ/.test(reply), '«' + text + '» اتحسب استجواب: ' + reply.slice(0, 80));
+      assert.ok(reply.trim().length > 0, 'مفيش رد خالص: ' + text);
+    }
+  });
+
+  await check('انحدار: «أعمل إيه؟» سؤال نصيحة مش طلب تنفيذ ناقص', async () => {
+    const last = await stream(full, 'أنا مش قادر أذاكر خالص وزهقان، أعمل إيه؟');
+    const reply = String(last.reply || '');
+    assert.ok(!/الطلب لمين|قبل ما أبدأ/.test(reply), 'اتحسب استجواب: ' + reply.slice(0, 80));
+    assert.ok(reply.trim().length > 0, 'مفيش رد خالص');
+  });
+
+  await check('بند ٤٨: طلب تنفيذ حقيقي = إجابة + سطر متطلبات قصير في الآخر', async () => {
+    const last = await stream(full, 'اعمل لي دعوة عشاء');
+    const reply = String(last.reply || '');
+    assert.ok(reply.includes('رد تجريبي'), 'الإجابة مش موجودة: ' + reply.slice(0, 80));
+    assert.ok(/لو تحب أظبطه على مقاسك/.test(reply), 'سطر المتطلبات مش موجود: ' + reply.slice(0, 120));
+    assert.ok(reply.trim().split('\n').filter(Boolean).length >= 2, 'السطر مش في الآخر');
+    assert.strictEqual((reply.match(/لو تحب أظبطه على مقاسك/g) || []).length, 1, 'السطر اتكرر');
+  });
+
+  await check('المصادر: الرابط كنص بيتحول لـ {title, url} ومش بيطبع undefined', async () => {
+    const { normalizeSources } = require(path.join(ROOT, 'lib', 'sources'));
+    const out = normalizeSources(['https://open.er-api.com/v6/latest/USD', { title: 'خبر', url: 'https://example.com/a' }, '', null]);
+    assert.strictEqual(out.length, 2, JSON.stringify(out));
+    assert.strictEqual(out[0].url, 'https://open.er-api.com/v6/latest/USD');
+    assert.strictEqual(out[0].title, 'open.er-api.com');
+    assert.strictEqual(out[1].title, 'خبر');
+    assert.ok(!JSON.stringify(out).includes('undefined'), 'فيه undefined في الشكل');
+  });
+
+  await check('الهوية: «انت مين وبتشتغل على أنهي موديل» بيرد رد حقيقي فيه الموديل', async () => {
+    const last = await stream(full, 'انت مين وبتشتغل على أنهي موديل؟');
+    const reply = String(last.reply || '');
+    assert.ok(!/^أنا ميكي\. اسأل براحتك\.$/.test(reply.trim()), 'رد جاهز مفيهوش معلومة');
+    assert.ok(/Gemini/i.test(reply), 'اسم الموديل مش في الرد: ' + reply.slice(0, 120));
+    assert.ok(/مش بديل عن/.test(reply), 'الحدود مش مذكورة: ' + reply.slice(0, 160));
+  });
+
+  await check('فلتر «مساعد شخصي» بيشيل العبارة بس، مش الرد كله', async () => {
+    await control({ reset: true, replies: { gemini: 'أنا مساعد شخصي بجاوبك بموديل Gemini 3.1 Flash Lite، ومش بديل عن دكتور.' } });
+    try {
+      const last = await stream(full, 'اشرحلي الخلية ببساطة');
+      const reply = String(last.reply || '');
+      assert.ok(!/مساعد شخصي/.test(reply), 'العبارة لسه موجودة: ' + reply);
+      assert.ok(/Gemini 3\.1 Flash Lite/.test(reply), 'الإجابة ضاعت: ' + reply);
+      assert.ok(!/^أنا ميكي\. اسأل براحتك\.$/.test(reply.trim()), 'الرد اتستبدل برد جاهز');
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
   await check('انحدار: «فكرني إيه الفرق بين…» سؤال مش تذكير', async () => {
     const last = await stream(full, 'فكرني إيه الفرق بين الكتلة والوزن');
     const reply = String(last.reply || '');
