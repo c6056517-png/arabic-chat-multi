@@ -6023,7 +6023,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) {}
     // رقم من غير مصدر: تنبيه صادق في آخر الرد.
     try {
-      if (event && typeof event.reply === 'string' && needsSourceCaveat(event.reply, (Array.isArray(req.body && req.body.messages) ? (req.body.messages.filter((m) => m && m.role === 'user').slice(-1)[0] || {}).content : ''))) {
+      // لو الرقم جاي من ملف مرفق ومذكور معاه رقم الصفحة، مش محتاج تنبيه «مش من مصدر».
+      const citedFromFile = /[(\[]\s*صفحة\s*\d+\s*[)\]]/.test(String((event && event.reply) || '')) && attachments.length > 0;
+      if (!citedFromFile && event && typeof event.reply === 'string' && needsSourceCaveat(event.reply, (Array.isArray(req.body && req.body.messages) ? (req.body.messages.filter((m) => m && m.role === 'user').slice(-1)[0] || {}).content : ''))) {
         event = Object.assign({}, event, {
           reply: event.reply.trimEnd() + '\n\n(الرقم ده من معرفتي العامة مش من مصدر متحقق — لو محتاج رقم موثوق قوللي وأنا أدور عليه.)',
         });
