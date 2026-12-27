@@ -125,6 +125,8 @@ const PROVIDERS = [
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     baseUrlEnv: 'GEMINI_BASE_URL',
     kind: 'gemini-image',
+    // مفيش دفع غير لما الفلاج ده يتفتح صريح: المفتاح لوحده مش كفاية.
+    enabledEnv: 'ENABLE_PAID_IMAGES',
   },
   {
     id: 'pollinations',
@@ -210,10 +212,12 @@ function buildRegistry(env = process.env) {
   return PROVIDERS.map((provider) => {
     const needsKey = Boolean(provider.keyEnv);
     const key = needsKey ? readEnv(env, provider.keyEnv, '') : '';
+    // مزوّد عليه فلوس لازم فلاج صريح + مفتاح. المفتاح لوحده مش بيفتحه.
+    const flagOn = provider.enabledEnv ? readEnv(env, provider.enabledEnv, '') === '1' : true;
     return {
       ...provider,
       key,
-      configured: needsKey ? Boolean(key) : true,
+      configured: (needsKey ? Boolean(key) : true) && flagOn,
       model: readEnv(env, provider.modelEnv, provider.defaultModel),
       imageModel: provider.imageModel
         ? readEnv(env, provider.imageModelEnv, provider.imageModel)
