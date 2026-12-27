@@ -129,6 +129,19 @@ const PROVIDERS = [
     enabledEnv: 'ENABLE_PAID_IMAGES',
   },
   {
+    // مجاني: ١٠٠٠٠ نيورون في اليوم على خطة Workers Free، والصورة بتكلف حوالي ٥٨ نيورون
+    // يعني أكتر من ١٥٠ صورة يوميًا، ومن غير علامة مائية. محتاج حساب + توكن، مش محتاج كارت.
+    id: 'cloudflare-image',
+    name: 'Cloudflare Workers AI (مجاني)',
+    keyEnv: 'CLOUDFLARE_API_TOKEN',
+    accountIdEnv: 'CLOUDFLARE_ACCOUNT_ID',
+    capabilities: ['image'],
+    defaultModel: '@cf/black-forest-labs/flux-1-schnell',
+    modelEnv: 'CLOUDFLARE_IMAGE_MODEL',
+    baseUrl: 'https://api.cloudflare.com/client/v4/accounts',
+    kind: 'cloudflare-image',
+  },
+  {
     id: 'pollinations',
     name: 'Pollinations (مجاني)',
     keyEnv: null,
@@ -214,10 +227,12 @@ function buildRegistry(env = process.env) {
     const key = needsKey ? readEnv(env, provider.keyEnv, '') : '';
     // مزوّد عليه فلوس لازم فلاج صريح + مفتاح. المفتاح لوحده مش بيفتحه.
     const flagOn = provider.enabledEnv ? readEnv(env, provider.enabledEnv, '') === '1' : true;
+    const accountId = provider.accountIdEnv ? readEnv(env, provider.accountIdEnv, '') : '';
     return {
       ...provider,
       key,
-      configured: (needsKey ? Boolean(key) : true) && flagOn,
+      accountId,
+      configured: (needsKey ? Boolean(key) : true) && flagOn && (!provider.accountIdEnv || Boolean(accountId)),
       model: readEnv(env, provider.modelEnv, provider.defaultModel),
       imageModel: provider.imageModel
         ? readEnv(env, provider.imageModelEnv, provider.imageModel)
