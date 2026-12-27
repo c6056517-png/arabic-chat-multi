@@ -114,6 +114,19 @@ const PROVIDERS = [
     kind: 'elevenlabs',
   },
   {
+    // صور مدفوعة: 3.4 سنت للصورة (1K) على gemini-3.1-flash-lite-image.
+    // مفيش نسخة مجانية من موديلات صور جوجل، فالسقف اليومي في server.js هو الحارس.
+    id: 'gemini-image',
+    name: 'Gemini 3.1 Flash Lite Image (مدفوع)',
+    keyEnv: 'GEMINI_API_KEY',
+    capabilities: ['image'],
+    defaultModel: 'gemini-3.1-flash-lite-image',
+    modelEnv: 'GEMINI_IMAGE_MODEL',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    baseUrlEnv: 'GEMINI_BASE_URL',
+    kind: 'gemini-image',
+  },
+  {
     id: 'pollinations',
     name: 'Pollinations (مجاني)',
     keyEnv: null,

@@ -395,6 +395,38 @@ const DAILY_MESSAGE_LIMIT = Number(process.env.DAILY_MESSAGE_LIMIT || 80);
 // الزائر مش حساب: حصته اليومية أكبر شوية لأن مذاكرة مادة واحدة بتاكل رسايل كتير.
 const GUEST_MESSAGE_LIMIT = Number(process.env.GUEST_MESSAGE_LIMIT || 150);
 const DAILY_IMAGE_LIMIT = Number(process.env.DAILY_IMAGE_LIMIT || 12);
+
+// صور جوجل مدفوعة (٣.٤ سنت للصورة): عدّاد يومي ظاهر في اللوجز وفي /api/image/usage،
+// وسقف يومي بيوقف المدفوع ويرجع لبوليناشنز المجاني بدل ما الفاتورة تكبر من غير ما حد يشوف.
+const PAID_IMAGE_COST_USD = 0.0336;
+const IMAGE_DAILY_CAP = Math.max(0, Number(process.env.IMAGE_DAILY_CAP || 30));
+const paidImageUsage = { date: '', count: 0 };
+
+function paidImageToday() {
+  const today = cairoToday();
+  if (paidImageUsage.date !== today) {
+    paidImageUsage.date = today;
+    paidImageUsage.count = 0;
+  }
+  return paidImageUsage;
+}
+
+function paidImageCapReached() {
+  const usage = paidImageToday();
+  return IMAGE_DAILY_CAP > 0 && usage.count >= IMAGE_DAILY_CAP;
+}
+
+function notePaidImage() {
+  const usage = paidImageToday();
+  usage.count += 1;
+  try {
+    console.log(
+      '[image] paid=' + usage.count + '/' + IMAGE_DAILY_CAP +
+      ' date=' + usage.date +
+      ' est_usd=' + (usage.count * PAID_IMAGE_COST_USD).toFixed(3)
+    );
+  } catch (_) {}
+}
 // سقف منفصل للقراية التقيلة (ملفات PDF وروابط): ملف امتحان واحد مش ياكل يوم الزائر.
 const HEAVY_DAILY_LIMIT = Number(process.env.HEAVY_DAILY_LIMIT || 10);
 
@@ -4415,13 +4447,19 @@ async function generateImage(prompt) {
     }
   }
 
+  // لو السقف اليومي اتملى، المدفوع بيخرج من القائمة وبنكمل على المجاني.
+  const imageRegistry = paidImageCapReached()
+    ? registry.filter((provider) => !(provider.capabilities.includes('image') && provider.id === 'gemini-image'))
+    : registry;
+
   const outcome = await runWithFallback({
-    registry,
+    registry: imageRegistry,
     capability: 'image',
     run: (provider) => adapters.image(provider, { prompt: englishPrompt }),
     emptyMessage: 'مفيش مزوّد صور متاح دلوقتي.',
     allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
   });
+  if (outcome.provider === 'gemini-image') notePaidImage();
 
   return {
     image: outcome.result.url || outcome.result.dataUrl,
@@ -5437,6 +5475,18 @@ function ttsEngineReady(engine) {
   const provider = registry.find((item) => item.id === engine);
   return Boolean(provider && provider.configured);
 }
+
+// كم صورة مدفوعة اتولدت النهاردة وكم السقف — عشان التكلفة تفضل مرئية.
+app.get('/api/image/usage', (_req, res) => {
+  const usage = paidImageToday();
+  res.json({
+    date: usage.date,
+    count: usage.count,
+    cap: IMAGE_DAILY_CAP,
+    price_per_image_usd: PAID_IMAGE_COST_USD,
+    cost_usd: Number((usage.count * PAID_IMAGE_COST_USD).toFixed(4)),
+  });
+});
 
 app.get('/api/voices', (_req, res) => {
   const all = EDGE_VOICES.concat(GEMINI_VOICES).map((voice) => {
