@@ -281,13 +281,21 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
-  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); max-height: 45vh; overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
-  #settingsPanel { flex: 1 1 auto; }
-
+  .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
   .convpanel .convlist { flex: 1 1 auto; min-height: 160px; overflow: auto; }
   .convpanel .convfoot { position: static; margin-top: 4px; padding-top: 6px; }
-  #settingsPanel { max-height: 72vh; }
   .convpanel[hidden] { display: none; }
+  /* اللوحات (المحادثات والإعدادات) بتفتح على قد الشاشة عند أي عرض.
+     قبل كده كانت max-height:45vh مع overflow:hidden، فكان معظم الإعدادات مقصوص ومش بيتشاف. */
+  #convPanel, #settingsPanel {
+    position: fixed; inset: 0; z-index: 60; border-radius: 0;
+    height: 100vh; height: 100dvh; max-height: none; width: 100%;
+    max-width: min(100%, 760px); margin-inline: auto;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    box-shadow: 0 0 0 100vmax rgba(3, 8, 18, .55);
+  }
+  #convPanel .convlist, #settingsPanel #settingsList { flex: 1 1 auto; min-height: 0; overflow: auto; }
   .convhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   .convtitle { font-size: 14px; color: var(--muted); }
   .convlist { display: flex; flex-direction: column; gap: 8px; }
@@ -1809,11 +1817,20 @@
     var box = el('div', 'sources');
     box.appendChild(el('div', 'src-label', 'المصادر:'));
     sources.forEach(function (item, index) {
-      var link = document.createElement('a');
-      link.href = item.url;
-      link.target = '_blank';
-      link.rel = 'noreferrer';
-      link.textContent = (index + 1) + ') ' + (item.title || item.url);
+      // المصدر ممكن يوصل كنص (رابط) أو كـ {title, url} — بنقبل الشكلين.
+      var src = (typeof item === 'string') ? { url: item, title: item } : (item || {});
+      var href = String(src.url || '');
+      var label = String(src.title || href || 'مصدر');
+      var link;
+      if (href) {
+        link = document.createElement('a');
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noreferrer';
+      } else {
+        link = el('span');
+      }
+      link.textContent = (index + 1) + ') ' + label;
       box.appendChild(link);
     });
     row.appendChild(box);
