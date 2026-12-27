@@ -322,6 +322,59 @@ async function main() {
     }
   });
 
+  // === ممنوع رد متكرر (طلب صريح من صاحب التطبيق): أي رد بيعيد كلام المستخدم أو بيرجع رد جاهز = عيب. ===
+  // الرسايل دي اتقالت فعلًا في التطبيق الحقيقي ليلة ٢٧ ديسمبر ورجعت كلام المستخدم نفسه.
+  const normalizeAr = (value) => String(value == null ? '' : value)
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const isEcho = (user, reply) => {
+    const a = normalizeAr(user);
+    const b = normalizeAr(reply);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const words = a.split(' ').filter((w) => w.length > 1);
+    if (!words.length) return false;
+    const hits = words.filter((w) => b.includes(w)).length;
+    return hits / words.length >= 0.8 && b.split(' ').length <= words.length + 2;
+  };
+
+  await check('مفيش رد بيعيد كلام المستخدم: «اسمع اي و تقدر تفيدني ب اي»', async () => {
+    const text = 'اسمع اي و تقدر تفيدني ب اي';
+    await control({ reset: true, replies: { gemini: text } });
+    try {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!isEcho(text, reply), 'الرد ردّد كلام المستخدم: ' + reply.slice(0, 120));
+      assert.ok(normalizeAr(reply).length > 15, 'الرد فاضي أو قريب من الفاضي: ' + reply.slice(0, 80));
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
+  await check('سؤال الاسم بيرد بالاسم مش بكلام المستخدم: «انا بسالك اسمك اب»', async () => {
+    const text = 'انا بسالك اسمك اب';
+    await control({ reset: true, replies: { gemini: text } });
+    try {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!isEcho(text, reply), 'الرد ردّد السؤال: ' + reply.slice(0, 120));
+      assert.ok(/ميكي/.test(reply), 'الاسم مش في الرد: ' + reply.slice(0, 120));
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
+  await check('رسالة قصيرة مبهمة «اب» مش بترجع بلوك الترحيب ولا نفس الكلمة', async () => {
+    const last = await stream(full, 'اب');
+    const reply = String(last.reply || '');
+    assert.ok(!/^أهلاً!/.test(reply.trim()), 'رد بلوك الترحيب: ' + reply.slice(0, 120));
+    assert.ok(!/^اب$/.test(reply.trim()), 'ردّد نفس الكلمة');
+    assert.ok(reply.trim().length > 5, 'رد قصير جدًا: ' + reply);
+  });
+
   await check('انحدار: «فكرني إيه الفرق بين…» سؤال مش تذكير', async () => {
     const last = await stream(full, 'فكرني إيه الفرق بين الكتلة والوزن');
     const reply = String(last.reply || '');
