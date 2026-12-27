@@ -4460,6 +4460,10 @@ async function generateImage(prompt) {
     allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
   });
   if (outcome.provider === 'gemini-image') notePaidImage();
+  try {
+    // أي محاولة صور بتتسجل: مين نجح ومين فشل وليه — التكلفة والسبب لازم يبانوا في اللوجز.
+    console.log('[image] provider=' + outcome.provider + ' attempts=' + JSON.stringify(outcome.attempts || []).slice(0, 600));
+  } catch (_) {}
 
   return {
     image: outcome.result.url || outcome.result.dataUrl,
