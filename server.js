@@ -971,6 +971,62 @@ function capabilitiesAnswer() {
   return lines.join('\n');
 }
 
+// كارت القدرات: بند واحد لكل حاجة اتجربت فعليًا واشتغلت على الموقع الحقيقي.
+// أي حاجة مش متأكدين منها مبتتحطش هنا — الكارت مش وعد، ده اللي بيحصل فعلًا.
+const CAPABILITY_CARD = [
+  {
+    title: 'الكلام والأسئلة',
+    icon: '💬',
+    items: [
+      { label: 'محادثة بالعامية المصرية', note: 'أي موضوع، شرح أو نقاش أو تلخيص' },
+      { label: 'إجابات من غير لف ودوران', note: 'بيسأل سؤال توضيحي واحد لو الطلب ناقص' },
+    ],
+  },
+  {
+    title: 'الملفات والصور',
+    icon: '📄',
+    items: [
+      { label: 'قراءة صور وملفات PDF', note: 'شرح أو تلخيص أو إجابة من جوه الملف' },
+      { label: 'مصدر كل معلومة', note: 'بيقول الصفحة اللي جاب منها، ولو مش في الملف بيقول' },
+    ],
+  },
+  {
+    title: 'الصور والصوت',
+    icon: '🎨',
+    items: [
+      { label: 'توليد صور من وصف بالكلام' },
+      { label: 'تحويل الرد لصوت تسمعه' },
+    ],
+  },
+  {
+    title: 'المحادثات',
+    icon: '🗂️',
+    items: [
+      { label: 'سجل محادثات بيفتح ويكمّل', note: 'تسمية وحذف وبحث' },
+    ],
+  },
+];
+
+function capabilitiesCard() {
+  const caps = capabilityStatus(registry, { edgeTts: edgeTtsReady });
+  const on = new Set(caps.filter((cap) => cap.available).map((cap) => cap.id));
+  // البنود اللي محتاجة قدرة مقفولة بتتشال، عشان الكارت ما يوعدش بحاجة مش شغالة.
+  const groups = CAPABILITY_CARD.map((group) => {
+    const items = group.items.filter((item) => {
+      if (/صور من وصف/.test(item.label)) return on.has('image');
+      if (/صوت تسمعه/.test(item.label)) return on.has('tts');
+      if (/PDF/.test(item.label)) return on.has('vision') || on.has('chat');
+      return true;
+    });
+    return { title: group.title, icon: group.icon, items };
+  }).filter((group) => group.items.length);
+
+  return {
+    reply: 'دي الحاجات اللي بعرف أعملها دلوقتي:',
+    card: { type: 'capabilities', title: 'ميكي بيعمل إيه', groups },
+  };
+}
+
 function parseJsonObject(raw) {
   const text = String(raw || '').replace(/```json|```/g, '').trim();
   const start = text.indexOf('{');
@@ -5429,6 +5485,8 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
 
     'الاسم مسموح ومطلوب: لو المستخدم قال اسمه أو لقبه، نادي عليه بيه بشكل طبيعي (زي «تمام يا عمرو»، «أهلاً يا حبيبي») — مرة كل كام جملة، مش في كل جملة. ممنوع ترفض الاسم أو تقول «بتكلم من غير أسماء».',
     'سؤال الاسم مش شغلك في الرد. ممنوع تمامًا تكتب «أنادي عليك إيه؟» أو «أناديك إيه؟» أو «اسمك إيه؟» أو أي سؤال عن الاسم في آخر أي رد — الرد يخلص بالإجابة وبس. السؤال ده بيتوجه من الكود في أول تحية، مش منك.',
+    'لو فيه ملف أو صورة مرفقة وانت بتجاوب منها: اذكر مكان المعلومة في آخر الجملة بالشكل «(صفحة N)» للـ PDF، ولو المعلومة مش موجودة في الملف قول صراحة «المعلومة دي مش موجودة في الملف» ومتكملهاش من معرفتك العامة.',
+    'ممنوع تقول إن حاجة موجودة في الملف وانت مش شايفها فيه. الشك معناه: قول إنك مش لاقيها.',
     'ممنوع ترد بكلام المستخدم نفسه أو تعيد صياغته من غير إجابة. لو مش فاهم، اسأل سؤال توضيحي واحد قصير — بس متبعتش كلامه راجع له.',
     'قبل ما ترد، افهم المقصود الحقيقي من الرسالة (حتى لو فيها غلطات أو صياغة مختلفة أو كلمة واحدة) ورد على النية، مش على الفهم الحرفي للكلمة.',
     'النبرة تتبع موضوع المستخدم، مش قالب واحد: لو بيتكلم في مذاكرة أو مادة دراسية → شرح ومراجعة وأسئلة واختبار قصير. لو بيتكلم في حاجة شخصية أو عاطفية → كلام إنساني قصير، اسمع الأول ومتنصحش من غير ما يطلب. لو بيعرض فكرة أو اختراع → ناقشه وابنِ عليه واسأله أسئلة تفاصيل. لو بيهزر → هزر معاه. إنت مش مساعد دراسي بس؛ خليك معاه في الموضوع اللي هو فيه.',
@@ -5706,7 +5764,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
       done: true,
-      reply: capabilitiesAnswer(),
+      reply: capabilitiesCard().reply,
+      card: capabilitiesCard().card,
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
@@ -5715,7 +5774,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
       done: true,
-      reply: capabilitiesAnswer(),
+      reply: capabilitiesCard().reply,
+      card: capabilitiesCard().card,
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
@@ -6386,7 +6446,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
       done: true,
-      reply: capabilitiesAnswer(),
+      reply: capabilitiesCard().reply,
+      card: capabilitiesCard().card,
       provider: 'ميكي',
       provider_name: 'ميكي',
     });

@@ -309,6 +309,16 @@ async function main() {
     assert.ok(/مش بديل عن/.test(reply), 'الحدود مش مذكورة: ' + reply.slice(0, 160));
   });
 
+  await check('سؤال «انت تقدر تعمل ايه» بيرجع كارت قدرات منظم', async () => {
+    const last = await stream(full, 'انت تقدر تعمل ايه');
+    const card = last.card;
+    assert.ok(card && card.type === 'capabilities', 'مفيش كارت قدرات في الرد: ' + JSON.stringify(Object.keys(last)));
+    assert.ok(Array.isArray(card.groups) && card.groups.length >= 2, 'الكارت مفيهوش مجموعات');
+    const items = card.groups.reduce((total, group) => total + (group.items || []).length, 0);
+    assert.ok(items >= 3, 'بنود الكارت قليلة: ' + items);
+    assert.ok(!/مساعدك الشخصي|مساعد شخصي/.test(String(last.reply || '')), 'رد الكارت فيه العبارة القديمة');
+  });
+
   await check('فلتر «مساعدك الشخصي» بصيغة الملكية كمان', async () => {
     await control({ reset: true, replies: { gemini: 'أنا ميكي، مساعدك الشخصي. أقدر أقرا ملفاتك وأجاوبك على أسئلتك.' } });
     try {

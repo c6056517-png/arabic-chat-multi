@@ -281,6 +281,16 @@
     z-index: 10;
   }
   .bubble img { cursor: zoom-in; }
+  /* كارت القدرات: بلوك منظم بدل كوم الكلام. */
+  .capcard { margin-top: 8px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); }
+  .capcard-head { padding: 10px 12px; font-weight: 700; font-size: 14px; background: linear-gradient(180deg, rgba(255,255,255,.06), transparent); border-bottom: 1px solid var(--line); }
+  .capgroup { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .capgroup:last-child { border-bottom: 0; }
+  .capgroup-title { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .capitem { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 14px; line-height: 1.5; }
+  .capitem .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent, #4f8cff); margin-top: 8px; flex: 0 0 auto; }
+  .capitem .note { color: var(--muted); font-size: 12px; display: block; }
+  @media (max-width: 640px) { .capcard { border-radius: 12px; } .capgroup { padding: 9px 10px; } .capitem { font-size: 13px; } }
   .convpanel { border-bottom: 1px solid var(--line); background: var(--panel); overflow: hidden; padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
   .convpanel .convlist { flex: 1 1 auto; min-height: 160px; overflow: auto; }
   .convpanel .convfoot { position: static; margin-top: 4px; padding-top: 6px; }
@@ -2126,6 +2136,9 @@
       var finalReply = data.askName ? String(data.reply || '') : stripNameAsk(data.reply);
       if (!node) { node = addStreaming(); node.text = finalReply; node.bubble.textContent = finalReply; }
       else if (node.text !== finalReply) { node.text = finalReply; node.bubble.textContent = finalReply; }
+      if (data.card && data.card.type === 'capabilities') {
+        node.bubble.appendChild(capabilitiesCardEl(data.card));
+      }
       if (data.image) {
         var pic = el('img');
         pic.src = data.image;
@@ -2384,6 +2397,30 @@
   }
 
   // المحادثة بتتحفظ على السيرفر كمان، فبتفضل موجودة على أي جهاز.
+  // كارت القدرات: بلوك مرتب بيتعرض جوه فقاعة ميكي.
+  function capabilitiesCardEl(card) {
+    var box = el('div', 'capcard');
+    box.appendChild(el('div', 'capcard-head', card.title || 'ميكي بيعمل إيه'));
+    (card.groups || []).forEach(function (group) {
+      var section = el('div', 'capgroup');
+      var title = el('div', 'capgroup-title');
+      if (group.icon) title.appendChild(el('span', null, group.icon));
+      title.appendChild(el('span', null, group.title || ''));
+      section.appendChild(title);
+      (group.items || []).forEach(function (item) {
+        var row = el('div', 'capitem');
+        row.appendChild(el('span', 'dot'));
+        var text = el('span');
+        text.appendChild(document.createTextNode(item.label || ''));
+        if (item.note) text.appendChild(el('span', 'note', item.note));
+        row.appendChild(text);
+        section.appendChild(row);
+      });
+      box.appendChild(section);
+    });
+    return box;
+  }
+
   // ---------- سجل المحادثات ----------
 
   var convPanel = document.getElementById('convPanel');
