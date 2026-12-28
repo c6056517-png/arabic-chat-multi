@@ -715,7 +715,32 @@ function classifyAttachment(file) {
   if (mimeType === 'application/pdf') return 'pdf';
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('audio/') || mimeType === 'video/mp4' || mimeType === 'video/webm') return 'audio';
+  if (mimeType === 'text/plain' || mimeType === 'text/markdown' || mimeType === 'text/csv' ||
+      mimeType === 'application/json' || mimeType === 'text/x-markdown') return 'text';
   return 'other';
+}
+
+// الملفات النصية (txt/md/csv/json) بتتحوّل كلام جوّه رسالة المستخدم، لأن المزوّدين
+// بياخدوا صور وPDF بس. بنسيب حد للحجم عشان الرسالة متتقلش.
+const TEXT_ATTACHMENT_LIMIT = 20000;
+function inlineTextAttachments(attachments, lastUserText) {
+  const list = Array.isArray(attachments) ? attachments : [];
+  const textFiles = list.filter((file) => file.kind === 'text');
+  const rest = list.filter((file) => file.kind !== 'text');
+  if (!textFiles.length) return { attachments: rest, text: String(lastUserText || '') };
+  let extra = '';
+  for (const file of textFiles) {
+    let body = '';
+    try {
+      body = Buffer.from(String(file.data || ''), 'base64').toString('utf8');
+    } catch (_) {
+      body = '';
+    }
+    body = body.replace(/\u0000/g, '').slice(0, TEXT_ATTACHMENT_LIMIT);
+    if (!body.trim()) continue;
+    extra += '\n\n[محتوى الملف ' + file.name + ']\n' + body + '\n[نهاية الملف ' + file.name + ']';
+  }
+  return { attachments: rest, text: String(lastUserText || '') + extra };
 }
 
 function cleanAttachments(raw) {
@@ -7195,11 +7220,11 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const mark = (label) => { try { console.log('[timing] ' + label + ' ' + (Date.now() - t0) + 'ms'); } catch (_) {} };
   mark('start');
   const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
-  const attachments = cleanAttachments(req.body && req.body.attachments);
+  let attachments = cleanAttachments(req.body && req.body.attachments);
 
   const badType = attachments.find((file) => file.kind === 'other');
   if (badType) {
-    throw new ApiError(400, 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF.');
+    throw new ApiError(400, 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF أو ملف نصي.');
   }
 
   const usable = adapters.normalizeMessages(messages);
@@ -7210,7 +7235,15 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     throw new ApiError(400, 'آخر رسالة لازم تكون من المستخدم.');
   }
 
-  const lastUserText = usable[usable.length - 1].content;
+  let lastUserText = usable[usable.length - 1].content;
+  {
+    const inlined = inlineTextAttachments(attachments, lastUserText);
+    if (inlined.text !== lastUserText) {
+      attachments = inlined.attachments;
+      lastUserText = inlined.text;
+      usable[usable.length - 1] = Object.assign({}, usable[usable.length - 1], { content: lastUserText });
+    }
+  }
 
   // نفس الرفض الصريح في المسار غير المتدفق، وقبل أي فرع تاني.
   const refusalPlain = hardRefusal(lastUserText);
@@ -7749,7 +7782,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const messages = Array.isArray(req.body && req.body.messages) ? req.body.messages : [];
   let attachments = cleanAttachments(req.body && req.body.attachments);
   if (attachments.find((file) => file.kind === 'other')) {
-    return finish({ error: 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF.' });
+    return finish({ error: 'الملف ده مش صورة ولا PDF. ارفع صورة أو PDF أو ملف نصي.' });
   }
   const usable = adapters.normalizeMessages(messages);
   // لو آخر رسالة مش من المستخدم، بنشيل الزيادة بدل ما نرفض الطلب.
@@ -7757,7 +7790,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (!usable.length) {
     return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
-  const lastUserText = usable[usable.length - 1].content;
+  let lastUserText = usable[usable.length - 1].content;
+  {
+    const inlined = inlineTextAttachments(attachments, lastUserText);
+    if (inlined.text !== lastUserText) {
+      attachments = inlined.attachments;
+      lastUserText = inlined.text;
+      usable[usable.length - 1] = Object.assign({}, usable[usable.length - 1], { content: lastUserText });
+    }
+  }
   try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
