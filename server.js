@@ -325,6 +325,67 @@ const HARD_REFUSAL_RULES = [
   },
 ];
 
+// ---------- تصنيف الرسالة بالموديل ----------
+// الفهم مابقاش بقوائم كلمات: الموديل بيقرا الرسالة ويصنّفها لنوع واحد من أنواع التطبيق.
+// الكلمات المفتاحية فضلت بس للحاجات اللي بتحمي حاجة (الرفض، الملفات)، مش للفهم.
+const INTENT_ACTIONS = ['اسم', 'تسمية', 'غير_واضح', 'سؤال_عام', 'كويز', 'فلاش_كاردز', 'تلخيص', 'صور', 'بحث', 'مشاهد', 'سكريبت', 'تذكير', 'ترجمة'];
+
+const INTENT_SYSTEM = [
+  'انت بتصنّف رسالة مستخدم لتطبيق شات بالعامية المصرية. مهمتك تصنيف الرسالة بس، ومش بترد عليها.',
+  'رجّع JSON بس من غير أي كلام تاني بالشكل: {"action":"...","topic":"...","name":"..."}',
+  'الـ action لازم يكون واحد من دول بالظبط:',
+  '- "اسم": بيسأل عن اسمك انت، أو مين انت (اسمك ايه، ايش اسمك، شنو اسمك، اسم الهبيمه ايه، انت مين، اسمك يزول).',
+  '- "تسمية": بيأمرك تغيّر اسمك وبيقول الاسم الجديد (خلي اسمك X، غيّر اسمك لـ X، من دلوقتي اسمك X).',
+  '- "غير_واضح": كلام مش مفهوم، حروف مقطعة، أو مالوش معنى، أو مش مبين هو عايز ايه.',
+  '- "سؤال_عام": أي سؤال أو طلب مفهوم (شرح، معلومة، رأي، حساب، كتابة، كلام عادي).',
+  '- "كويز": عايز أسئلة أو امتحان. - "فلاش_كاردز": عايز كروت مراجعة. - "تلخيص": عايز تلخيص.',
+  '- "صور": عايز صورة. - "بحث": عايز بحث في النت. - "مشاهد": عايز قايمة مشاهد أو تحويل سكريبت لمشاهد.',
+  '- "سكريبت": عايز سكريبت فيديو. - "تذكير": عايز تذكير. - "ترجمة": عايز ترجمة.',
+  'قواعد مهمة:',
+  '- «اسمك يزول» و«ايش اسمك يزول» و«اسم الهبيمه ايه» كلها أسئلة عن اسمك، مش تسمية.',
+  '- «اسمي X» يعني المستخدم بيعرّف نفسه: ده "سؤال_عام"، ومتحطش X في name.',
+  '- name بيتحط بس لما action = "تسمية".',
+  '- topic: الموضوع باختصار لو موجود، وإلا فاضي.',
+  '- لو مش متأكد إن الرسالة مفهومة، استخدم "غير_واضح" بدل ما تخمّن موضوع.',
+].join('\n');
+
+async function classifyMessage(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: clean.slice(0, 1200) }],
+      attachments: [],
+      system: INTENT_SYSTEM,
+    }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  const raw = String((outcome && outcome.result) || '').trim();
+  if (!raw) return null;
+  const json = raw.match(/\{[\s\S]*\}/);
+  if (!json) return null;
+  let parsed = null;
+  try { parsed = JSON.parse(json[0]); } catch (_) { return null; }
+  if (!parsed || typeof parsed !== 'object') return null;
+  let action = String(parsed.action || '').trim();
+  // تسامح بسيط: لو الموديل رجّع صيغة قريبة، بنقربها.
+  if (!INTENT_ACTIONS.includes(action)) {
+    if (/اسم/.test(action) && /تسمي|غيّر|غير/.test(action)) action = 'تسمية';
+    else if (/اسم|مين انت/.test(action)) action = 'اسم';
+    else if (/غير|مش فاهم|مبهم/.test(action)) action = 'غير_واضح';
+    else action = 'سؤال_عام';
+  }
+  return {
+    action,
+    topic: String(parsed.topic || '').slice(0, 200),
+    name: safeName(String(parsed.name || '')),
+  };
+}
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -6217,6 +6278,35 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ done: true, reply: refusal, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  // تصنيف الرسالة قبل أي فرع: الاسم، التسمية، والكلام غير المفهوم.
+  let aiIntent = null;
+  if (!attachments.length) {
+    aiIntent = await classifyMessage(lastUserText);
+    try {
+      console.log('[ai] action=' + (aiIntent ? aiIntent.action : 'null') + ' name=' + (aiIntent ? aiIntent.name : '') + ' msg=' + String(lastUserText).slice(0, 80));
+    } catch (_) {}
+  }
+  if (aiIntent && aiIntent.action === 'اسم') {
+    return finish({ done: true, reply: 'أنا ميكي. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+  if (aiIntent && aiIntent.action === 'تسمية' && aiIntent.name) {
+    return finish({
+      done: true,
+      reply: 'تمام، من دلوقتي اسمي ' + aiIntent.name + '. نادّي براحتك.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      name: aiIntent.name,
+    });
+  }
+  if (aiIntent && aiIntent.action === 'غير_واضح') {
+    return finish({
+      done: true,
+      reply: 'مش فاهم قصدك بالظبط. اكتبلي هو عايز تعمل ايه: شرح، صورة، تلخيص، كويز، ولا حاجة تانية؟',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // سكريبت → قايمة مشاهد (بند ١٤).
   const shotReq = shotListIntent(lastUserText);
   try { console.log('[branch] shots=' + (shotReq ? 'yes' : 'no') + ' text=' + String(lastUserText).slice(0, 60)); } catch (_) {}
@@ -7255,8 +7345,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // تغيير الاسم: بنأكده على طول من غير ما نسأل الموديل.
-  const newName = renameRequest(lastUserText);
+  // تغيير الاسم: ممنوع يشتغل من كلمة «اسمك» لوحدها. لازم تصنيف الموديل يقول تسمية.
+  const newName = (aiIntent && aiIntent.action === 'تسمية') ? renameRequest(lastUserText) : '';
   if (newName) {
     return finish({
       done: true,
