@@ -2,7 +2,7 @@
 
 // ميكي بيشتغل من غير نت (بند ١١/٦٩): بنخزّن هيكل الصفحة، والرسايل المحفوظة
 // على الجهاز بتفضل تظهر. أي حاجة محتاجة السيرفر بتقول «مفيش نت» بدل ما تعلّق.
-const CACHE = 'miki-shell-v4';
+const CACHE = 'miki-shell-v6';
 const SHELL = ['/', '/index.html', '/privacy.html', '/terms.html'];
 
 self.addEventListener('install', (event) => {
