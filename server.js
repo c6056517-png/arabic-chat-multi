@@ -1074,6 +1074,30 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- أوامر قايمة المهام المحفوظة (بند ٤١) ----------
+// «ضيف مهمة …» / «مهامي» / «خلصت ٢» — بتتحفظ على السيرفر فتفضل بعد ما يقفل.
+function taskCommandIntent(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const toLatin = (value) => String(value || '')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  const listOnly = /^(مهامي|قايمه مهامي|قائمة مهامي|المهام بتاعتي|شوف مهامي|عرض المهام|قايمة المهام|قائمة المهام)$/;
+  if (listOnly.test(t.trim())) return { action: 'list' };
+  const doneMatch = /(?:خلصت|شطبت|شطب|خلصت مهمه|خلصت مهمة)\s*(\d{1,2})/.exec(toLatin(t));
+  if (doneMatch) return { action: 'done', numbers: [Number(doneMatch[1])] };
+  const addMatch = /^(?:ضيف مهمه|ضيف مهمة|ضيفلي مهمه|ضيفلي مهمة|احفظ مهمه|احفظ مهمة|احفظ القايمه دي|احفظ القايمة دي|احفظ القائمة دي|احفظ المهام دي)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (addMatch) {
+    const items = String(addMatch[1] || '')
+      .split(/[\n،,؛;]+|\s+و\s+/)
+      .map((part) => part.replace(/^[-•*\d.\s]+/, '').trim())
+      .filter((part) => part.length >= 2)
+      .slice(0, 20);
+    if (items.length) return { action: 'add', items: items };
+  }
+  return null;
+}
+
 // ---------- قايمة مهام من الكلام العادي (بند ١٥) ----------
 // «لازم أذاكر الفصل التالت، وأخلص الواجب، وأراجع الرياضيات» → قايمة مهام.
 const TASK_MARKERS = /(لازم|ضروري|ضرورى|عندي|محتاج|ورايا|مطلوب\s+مني|المفروض|ناوي|نفسي\s+أ|نفسي\s+ا)/;
@@ -10332,6 +10356,70 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'التذكيرات',
       reminder: item,
     });
+  }
+
+  // قايمة المهام المحفوظة (بند ٤١): حفظ وعرض وشطب، والكلام ده كله على السيرفر.
+  const tasksCmd = store.enabled() ? taskCommandIntent(lastUserText) : null;
+  if (tasksCmd) {
+    const owner = store.ownerOf(req);
+    if (tasksCmd.action === 'add') {
+      const saved = [];
+      for (const text of tasksCmd.items) {
+        const item = {
+          id: 'tsk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          text: text,
+          done: false,
+        };
+        await store.saveTask(owner, item).catch(() => {});
+        saved.push(item);
+      }
+      return finish({
+        done: true,
+        reply: 'حفظت ' + saved.length + ' مهمة:\n' + saved.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
+          '\n\nلما تخلص واحدة اكتب «خلصت ٢»، واكتب «مهامي» تشوف الباقي.',
+        provider: 'مهام',
+        provider_name: 'قائمة المهام',
+      });
+    }
+    if (tasksCmd.action === 'list') {
+      const open = await store.listTasks(owner, false).catch(() => []);
+      if (!open.length) {
+        return finish({
+          done: true,
+          reply: 'مفيش مهام محفوظة دلوقتي. اكتب «ضيف مهمة …» أو «احفظ القايمة دي: …» وأنا أحفظها.',
+          provider: 'مهام',
+          provider_name: 'قائمة المهام',
+        });
+      }
+      return finish({
+        done: true,
+        reply: 'مهامك (' + open.length + '):\n' + open.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
+          '\n\n«خلصت رقم» تشطب المهمة.',
+        provider: 'مهام',
+        provider_name: 'قائمة المهام',
+      });
+    }
+    if (tasksCmd.action === 'done') {
+      const open = await store.listTasks(owner, false).catch(() => []);
+      const picked = tasksCmd.numbers.map((n) => open[n - 1]).filter(Boolean);
+      if (!picked.length) {
+        return finish({
+          done: true,
+          reply: 'مفيش مهمة بالرقم ده. اكتب «مهامي» تشوف الأرقام الحالية.',
+          provider: 'مهام',
+          provider_name: 'قائمة المهام',
+        });
+      }
+      for (const item of picked) await store.saveTask(owner, { id: item.id, text: item.text, done: true }).catch(() => {});
+      const left = await store.listTasks(owner, false).catch(() => []);
+      return finish({
+        done: true,
+        reply: 'شطبت: ' + picked.map((item) => '«' + item.text + '»').join('، ') +
+          (left.length ? '\nالباقي ' + left.length + ' مهمة. اكتب «مهامي» تشوفهم.' : '\nخلصت كل المهام.'),
+        provider: 'مهام',
+        provider_name: 'قائمة المهام',
+      });
+    }
   }
 
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
