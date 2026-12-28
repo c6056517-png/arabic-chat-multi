@@ -7090,6 +7090,47 @@ function branchQuestionsInstruction(text) {
     'ممنوع تجيب معلومة من برّه الفرع.';
 }
 
+
+// ---------- رسم بياني بسيط من أرقام في الكلام (SVG، من غير أي مكتبة) ----------
+function chartPairsFromText(text) {
+  const raw = String(text || '');
+  const parts = raw.split(/[،,\n;]+/);
+  const pairs = [];
+  for (const part of parts) {
+    const match = part.match(/(\d+(?:\.\d+)?)\s*$/);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (!isFinite(value)) continue;
+    let label = part.slice(0, match.index).replace(/[^\u0600-\u06FFa-zA-Z\s\-]/g, ' ').trim();
+    label = label.split(/\s+/).slice(-2).join(' ');
+    if (!label) label = '#' + (pairs.length + 1);
+    if (label.length > 18) label = label.slice(0, 18);
+    pairs.push({ label: label, value: value });
+  }
+  return pairs.slice(0, 12);
+}
+
+function buildBarChartSvg(pairs) {
+  const width = 720;
+  const height = 420;
+  const pad = 48;
+  const max = Math.max.apply(null, pairs.map((item) => item.value)) || 1;
+  const slot = (width - pad * 2) / pairs.length;
+  const barWidth = Math.min(64, slot * 0.6);
+  const bars = pairs.map((item, index) => {
+    const barHeight = Math.round(((height - pad * 2) * item.value) / max);
+    const x = Math.round(pad + slot * index + (slot - barWidth) / 2);
+    const y = height - pad - barHeight;
+    return '<rect x="' + x + '" y="' + y + '" width="' + Math.round(barWidth) + '" height="' + barHeight + '" rx="6" fill="#4f8cff"/>' +
+      '<text x="' + (x + barWidth / 2) + '" y="' + (y - 8) + '" text-anchor="middle" font-size="16" fill="#e8eefc">' + item.value + '</text>' +
+      '<text x="' + (x + barWidth / 2) + '" y="' + (height - pad + 24) + '" text-anchor="middle" font-size="15" fill="#b9c6de">' + item.label.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</text>';
+  }).join('');
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" direction="rtl">' +
+    '<rect width="100%" height="100%" fill="#0f1a2b"/>' +
+    '<line x1="' + pad + '" y1="' + (height - pad) + '" x2="' + (width - pad) + '" y2="' + (height - pad) + '" stroke="#33456b" stroke-width="2"/>' +
+    bars + '</svg>';
+}
+
 function systemPromptFor(prefs, memory, country, lastUserText) {
   // لهجة الرسالة الحالية أقوى من إعداد الواجهة، وإعداد الواجهة أقوى من لهجة البلد.
   const detected = detectDialectFromText(lastUserText);
@@ -7325,6 +7366,20 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   let lastUserText = usable[usable.length - 1].content;
   {
+    // «اعمل رسم بياني» بأرقام في الكلام: بنرسمه فعلًا بدل ما نوعد بيه.
+    if (/رسم بياني|رسمة بيانية|شكل بياني|شارت|جراف/i.test(lastUserText)) {
+      const chartPairs = chartPairsFromText(lastUserText);
+      if (chartPairs.length >= 2) {
+        const svg = buildBarChartSvg(chartPairs);
+        const top = chartPairs.slice().sort((a, b) => b.value - a.value)[0];
+        return res.json({
+          reply: 'الرسم جاهز: ' + chartPairs.length + ' قيم، وأعلى قيمة ' + top.label + ' بـ ' + top.value + '.',
+          image: 'data:image/svg+xml;base64,' + Buffer.from(svg, 'utf8').toString('base64'),
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+    }
     const inlined = inlineTextAttachments(attachments, lastUserText);
     if (inlined.text !== lastUserText) {
       attachments = inlined.attachments;
