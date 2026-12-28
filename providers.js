@@ -4,6 +4,8 @@
 // كل مزوّد ليه: معرّف، اسم، متغير المفتاح، القدرات اللي بيشغّلها، والموديل الافتراضي.
 // المفاتيح بتتقرأ من process.env بس. أي مفتاح ناقص = القدرة بتاعته مقفولة، والباقي شغال عادي.
 
+const keypool = require('./lib/keypool');
+
 const PROVIDERS = [
   {
     id: 'gemini',
@@ -224,7 +226,9 @@ function readEnv(env, name, fallback) {
 function buildRegistry(env = process.env) {
   return PROVIDERS.map((provider) => {
     const needsKey = Boolean(provider.keyEnv);
-    const key = needsKey ? readEnv(env, provider.keyEnv, '') : '';
+    // القايمة (KEY_ENV + 'S') أو المفتاح المفرد — أي واحد فيهم يكفي.
+    const keys = needsKey ? keypool.keysFor(provider, env) : [];
+    const key = keys[0] || '';
     // مزوّد عليه فلوس لازم فلاج صريح + مفتاح. المفتاح لوحده مش بيفتحه.
     const flagOn = provider.enabledEnv ? readEnv(env, provider.enabledEnv, '') === '1' : true;
     const accountId = provider.accountIdEnv ? readEnv(env, provider.accountIdEnv, '') : '';
@@ -266,7 +270,7 @@ function capabilityStatus(registry, { edgeTts = false } = {}) {
 // المزوّدين المناسبين لمهمة معيّنة، بالترتيب اللي هيتم التجربة بيه.
 function candidatesFor(registry, capability, { attachments = [] } = {}) {
   const needsVision = attachments.length > 0;
-  return registry.filter((provider) => {
+  const usable = registry.filter((provider) => {
     if (!provider.configured) return false;
     if (!provider.capabilities.includes(capability)) return false;
     if (needsVision) {
@@ -277,6 +281,24 @@ function candidatesFor(registry, capability, { attachments = [] } = {}) {
     }
     return true;
   });
+
+  // كل مفتاح في القايمة بيبقى محاولة لوحده: لما واحد يخلص حده، اللي بعده بياخد الطلب
+  // على طول. المفتاح اللي في كولداون بيتشال من القايمة لحد ما يرجع.
+  const expanded = [];
+  for (const provider of usable) {
+    const keys = keypool.keysWithState(provider);
+    if (!keys.length) {
+      // مزوّد من غير مفتاح (زي المزوّدين المحليين): بيفضل زي ما هو.
+      expanded.push(provider);
+      continue;
+    }
+    const ready = keys.filter((item) => !item.cooling);
+    if (!ready.length) continue;
+    for (const item of ready) {
+      expanded.push({ ...provider, key: item.key, keyIndex: item.index });
+    }
+  }
+  return expanded;
 }
 
 module.exports = {
