@@ -465,8 +465,8 @@
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <div class="auth" id="authArea"></div>
-    <button class="clear" id="projectsBtn" type="button" title="المشاريع">📁</button>
-    <button class="clear" id="settingsBtn" type="button" title="الإعدادات">⚙</button>
+    <button class="clear" id="projectsBtn" type="button" title="المشاريع" aria-label="المشاريع">📁</button>
+    <button class="clear" id="settingsBtn" type="button" title="الإعدادات" aria-label="الإعدادات">⚙</button>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
     <button class="clear" id="historyBtn" type="button">☰ المحادثات</button>
   </header>
@@ -476,7 +476,7 @@
     <div class="convhead">
       <span class="convtitle">المحادثات</span>
       <button class="clear" id="newChat" type="button">＋ محادثة جديدة</button>
-      <button class="clear" id="convClose" type="button">✕</button>
+      <button class="clear" id="convClose" type="button" aria-label="إغلاق المحادثات">✕</button>
     </div>
     <input class="convsearch" id="convSearch" type="search" placeholder="ابحث في المحادثات" />
     <div class="convlist" id="convList"></div>
@@ -491,14 +491,14 @@
   <section class="convpanel" id="settingsPanel" hidden>
     <div class="convhead">
       <span class="convtitle">الإعدادات</span>
-      <button class="clear" id="settingsClose" type="button">✕</button>
+      <button class="clear" id="settingsClose" type="button" aria-label="إغلاق الإعدادات">✕</button>
     </div>
     <div id="settingsList"></div>
   </section>
   <section class="convpanel" id="projectsPanel" hidden>
     <div class="convhead">
       <span class="convtitle">المشاريع</span>
-      <button class="clear" id="projectsClose" type="button">✕</button>
+      <button class="clear" id="projectsClose" type="button" aria-label="إغلاق المشاريع">✕</button>
     </div>
     <div id="projectsList" style="padding:8px 14px 20px"></div>
   </section>
@@ -1435,6 +1435,7 @@
             video.playsInline = true;
             video.preload = 'metadata';
             video.style.cssText = 'width:100%;border-radius:12px;margin-top:8px';
+    video.setAttribute('aria-label', 'فيديو جاهز: ' + (topic || 'مشاهد'));
             node.bubble.appendChild(video);
             if (state.warning) node.bubble.appendChild(el('div', null, state.warning));
             var link = document.createElement('a');
