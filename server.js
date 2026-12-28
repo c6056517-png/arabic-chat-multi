@@ -8081,6 +8081,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
   try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
 
+  // قايمة المهام المحفوظة: بدري قبل أي فرع تاني عشان أوامر «مهامي / ضيف مهمة / خلصت ٢» توصل.
+  const tasksReplyEarly = await tasksCommandReply(store.ownerOf(req), lastUserText);
+  if (tasksReplyEarly) return finish(tasksReplyEarly);
+
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
   try {
