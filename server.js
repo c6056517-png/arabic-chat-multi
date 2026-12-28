@@ -1417,13 +1417,14 @@ async function buildExams(attachments) {
 }
 
 // خريطة المفاهيم كصورة SVG: العقدة الأساسية على اليمين، والفروع طالعة منها بخطوط،
-// وكل صندوق على قد الكلام اللي جواه (بنقيس عرض النص قبل ما نرسم).
+// وكل صندوق على قد الكلام اللي جواه. بنحسب ارتفاع المحتوى كله الأول وبعدين نحدد
+// مقاس الصورة، عشان مفيش صندوق يتقص من حد الإطار.
 function conceptMapSvg(map) {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const textW = (value, size) => {
     let total = 0;
     for (const ch of String(value || '')) {
-      if (/[\u0600-\u06FF]/.test(ch)) total += size * 0.52;
+      if (/[\u0600-\u06FF]/.test(ch)) total += size * 0.57;
       else if (/[A-Za-z0-9]/.test(ch)) total += size * 0.56;
       else total += size * 0.3;
     }
@@ -1432,12 +1433,14 @@ function conceptMapSvg(map) {
   const FS_T = 20;
   const FS_B = 17;
   const FS_C = 14;
-  const padX = 14;
+  const padX = 16;
   const padY = 9;
   const gap1 = 48;
   const gap2 = 40;
   const childGap = 8;
   const branchGap = 26;
+  const marginY = 36;
+  const marginX = 24;
 
   const title = String((map && map.title) || 'خريطة مفاهيم').slice(0, 60);
   const branches = (Array.isArray(map && map.branches) ? map.branches : []).slice(0, 5).map((branch) => ({
@@ -1458,11 +1461,11 @@ function conceptMapSvg(map) {
     branch.children.length ? branch.children.length * childH + (branch.children.length - 1) * childGap : branchBoxH
   ));
   const bandsTotal = bandHeights.reduce((sum, value) => sum + value, 0) + branchGap * (branches.length - 1);
-  const width = 24 + centerW + gap1 + branchW + gap2 + childW + 24;
-  const height = Math.max(bandsTotal + 60, centerH + 80);
+  const width = marginX * 2 + centerW + gap1 + branchW + gap2 + childW;
+  const height = bandsTotal + marginY * 2;
 
-  const centerX = width - 24 - centerW;
-  const centerY = height / 2;
+  const centerX = width - marginX - centerW;
+  const centerY = marginY + bandsTotal / 2;
   const branchX = centerX - gap1 - branchW;
   const childX = branchX - gap2 - childW;
 
@@ -1471,12 +1474,11 @@ function conceptMapSvg(map) {
     '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
   ];
 
-  let y = (height - bandsTotal) / 2;
+  let y = marginY;
   branches.forEach((branch, index) => {
     const bandH = bandHeights[index];
     const branchY = y + bandH / 2 - branchBoxH / 2;
     const branchMidY = y + bandH / 2;
-    // خط من العقدة الأساسية للفرع (منحنى، مش مستقيم نازل)
     const startX = centerX;
     const endX = branchX + branchW;
     const midX = (startX + endX) / 2;
@@ -1501,7 +1503,6 @@ function conceptMapSvg(map) {
     y += bandH + branchGap;
   });
 
-  // العقدة الأساسية: آخر حاجة عشان تبقى فوق الخطوط
   parts.push('<rect x="' + centerX + '" y="' + (centerY - centerH / 2) + '" width="' + centerW + '" height="' + centerH + '" rx="' + (centerH / 2) + '" fill="#1f2937"/>');
   parts.push('<text x="' + (centerX + centerW / 2) + '" y="' + (centerY + FS_T * 0.36) + '" font-size="' + FS_T + '" font-weight="bold" fill="#ffffff" text-anchor="middle">' + esc(title) + '</text>');
   parts.push('</svg>');
@@ -4271,6 +4272,79 @@ async function askFileQuestions(registry, source, signal) {
     }
   });
   return { confirmed: confirmed, rejected: rejected, total: list.length };
+}
+
+// سؤال المستخدم نفسه عن الملف: بنجيب أقرب جمل من الملف لسؤاله، والجواب من الجمل دي بس.
+function fileQuestionIntent(text, hasAttachments) {
+  if (!hasAttachments) return null;
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!t || t.length > 300) return null;
+  if (fileQuestionsIntent(raw)) return null;
+  const asksAboutFile = /(في الملف|فى الملف|من الملف|الملف ده|الملف دا|حسب الملف|من المستند|في المستند|المستند ده|الورقه دي|الورقة دي)/.test(t)
+    || /^(?:اسال|اسئل|اسأل)\s*(?:لي|لى)?\s*(?:الملف|المستند)/.test(t);
+  if (!asksAboutFile) return null;
+  const question = raw
+    .replace(/^(?:\s*(?:اسال|اسئل|اسأل)\s*(?:لي|لى)?\s*(?:في|فى|عن|من)?\s*(?:الملف|المستند)\s*[:：\-]?\s*)/i, '')
+    .replace(/^(?:\s*(?:قولي|قوللى|جاوبني|جاوبنى)\s*(?:في|فى|من)?\s*)/i, '')
+    .trim();
+  if (!hasLetters(question) || question.length < 4) return null;
+  return { question: question, raw: raw };
+}
+
+function topPassages(pages, question, limit) {
+  const questionWords = sourceCheck.words(question);
+  if (!questionWords.length) return [];
+  const scored = [];
+  (pages || []).forEach((page) => {
+    sourceCheck.splitSentences(page.text || '').forEach((sentence) => {
+      const words = sourceCheck.words(sentence);
+      if (words.length < 3) return;
+      const score = sourceCheck.scoreOverlap(questionWords, words);
+      if (score > 0.18) scored.push({ page: page.page, sentence: sentence, score: score });
+    });
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, Math.max(1, limit || 4));
+}
+
+function fileAnswerReply(name, question, passages, answer) {
+  const best = passages[0];
+  const lines = ['سؤالك: ' + question];
+  lines.push('');
+  lines.push(answer);
+  lines.push('');
+  lines.push('الدليل من «' + name + '» — صفحة ' + best.page + ': «' + best.sentence + '»');
+  if (passages.length > 1) {
+    lines.push('وفيه كمان — صفحة ' + passages[1].page + ': «' + passages[1].sentence + '»');
+  }
+  return lines.join('\n');
+}
+
+async function answerFromFile(registry, source, question, signal) {
+  const passages = topPassages(source.pages, question, 4);
+  if (!passages.length) return { passages: [], answer: '' };
+  const context = passages.map((item, index) => '[' + (index + 1) + '] صفحة ' + item.page + ': ' + item.sentence).join('\n');
+  let outcome = null;
+  try {
+    outcome = await withTimeout(runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'المقاطع من الملف:\n' + context + '\n\nالسؤال: ' + question }],
+        attachments: [],
+        system: 'انت بتجاوب على سؤال المستخدم من المقاطع اللي في الملف بس. جاوب في ٣ سطور كتير، بالعامية المصرية، من غير أي معلومة مش موجودة في المقاطع. لو المقاطع مش كفاية قول بالحرف: «الملف مش بيجاوب على السؤال ده». ممنوع تخترع أرقام أو أسماء.',
+        signal: signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null), 22000);
+  } catch (_) {
+    outcome = null;
+  }
+  const answer = String((outcome && outcome.result) || '').trim();
+  return { passages: passages, answer: answer, timedOut: !outcome };
 }
 
 function fileQuestionsReply(name, result) {
@@ -7588,6 +7662,40 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     }
   } catch (_) {}
+  // سؤال المستخدم عن الملف: جواب من الملف نفسه بدليل صفحة.
+  const fileQuestionReq = fileQuestionIntent(lastUserText, attachments.length > 0);
+  if (fileQuestionReq) {
+    const questionSource = await extractSource(attachments);
+    if (questionSource && questionSource.pages && questionSource.pages.length) {
+      send({ status: 'بدور في الملف على إجابة سؤالك…' });
+      const result = await answerFromFile(registry, questionSource, fileQuestionReq.question, workController.signal);
+      if (!result.passages.length) {
+        return finish({
+          done: true,
+          reply: 'دورت في «' + (questionSource.name || 'الملف') + '» على «' + fileQuestionReq.question + '» مالقيتش حاجة تخصه. مش هأجاوب من برّه الملف عشان ما أخترعش.',
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+      if (!result.answer) {
+        return finish({
+          done: true,
+          reply: result.timedOut
+            ? 'الملف كبير والقراية أخدت وقت أطول من اللي عندي دلوقتي. جرّب تسألني تاني بعد لحظة.'
+            : 'لقيت مقاطع في الملف تخص سؤالك بس مقدرتش أصيغ منها جواب دلوقتي. جرّب تسألني بصيغة أوضح.',
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+      return finish({
+        done: true,
+        reply: fileAnswerReply(questionSource.name || 'الملف', fileQuestionReq.question, result.passages, result.answer),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+  }
+
   // «اقرا خط الإيد»: نص + تعليم الكلمات المش واضحة (بند ١٢).
   const handwritingImage = attachments.find((file) => file && file.kind === 'image');
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
