@@ -4116,6 +4116,170 @@ function translateIntent(text) {
   return { text: body, target: target };
 }
 
+// ---------- ترجمة الملفات مع قفل التنسيق ----------
+// الفكرة: بنقسّم النص لسطور، وكل سطر بياخد رقمه وبادئته (عنوان/نقطة/جدول).
+// الموديل بيترجم نص السطر بس، وإحنا بنركّب السطور بنفس الترتيب — فالتنسيق مايضيعش.
+const TRANSLATE_UNIT_CAP = 180;
+
+function structureSplit(text) {
+  return String(text || '').split(/\r?\n/).map((raw) => {
+    const match = raw.match(/^(\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+|>\s+))([\s\S]*)$/);
+    const prefix = match ? match[1] : '';
+    const body = match ? match[2] : raw;
+    return { prefix: prefix, body: String(body), raw: raw, table: /^\s*\|/.test(String(body)) };
+  });
+}
+
+function structureStats(lines) {
+  const stats = { headings: 0, bullets: 0, numbered: 0, tableRows: 0 };
+  lines.forEach((line) => {
+    if (/^\s*#{1,6}\s+/.test(line.raw)) stats.headings += 1;
+    else if (/^\s*[-*•]\s+/.test(line.raw)) stats.bullets += 1;
+    else if (/^\s*\d+[.)]\s+/.test(line.raw)) stats.numbered += 1;
+    else if (line.table) stats.tableRows += 1;
+  });
+  return stats;
+}
+
+// نصوص الـ PDF بتيجي أحيانًا بأشكال الحروف العربية للعرض (ﻛﺘﺎﺑﺔ) أو رموز اتجاه خفية.
+// NFKC بيرجّعها حروف عادية، وبعدها بنشيل رموز الاتجاه الزايدة.
+// بعض ملفات الـ PDF بتحط كل حرف في عنصر لوحده، فالسطر بيطلع «ا ل م ش ر و ع».
+// لو أغلب الكلمات حروف مفردة، بنلزق حروف كل كلمة تاني (الكلمات بينها مسافتين).
+function repairGlyphSplit(line) {
+  const words = String(line).split(/\s{2,}/).map((word) => word.trim()).filter(Boolean);
+  const pieces = words.join(' ').split(' ').filter(Boolean);
+  if (!pieces.length) return '';
+  const singles = pieces.filter((piece) => piece.length === 1).length;
+  if (singles / pieces.length < 0.6) return String(line).replace(/\s+/g, ' ').trim();
+  return words.map((word) => word.replace(/\s+/g, '')).join(' ');
+}
+
+function cleanExtractedText(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c]/g, '')
+    .replace(/\u00a0/g, ' ')
+    .split('\n')
+    .map((line) => repairGlyphSplit(line))
+    .join('\n');
+}
+
+function hasLetters(text) {
+  return /[\u0600-\u06FFA-Za-z]/.test(String(text || ''));
+}
+
+function parseNumberedLines(output) {
+  const map = new Map();
+  String(output || '').split(/\r?\n/).forEach((line) => {
+    const match = line.match(/^\s*(\d{1,4})\s*[|\uFF5C:.]\s*(.*)$/);
+    if (!match) return;
+    const index = Number(match[1]);
+    const text = match[2].trim();
+    if (Number.isFinite(index) && text && !map.has(index)) map.set(index, text);
+  });
+  return map;
+}
+
+async function translateUnits(registry, units, target, signal) {
+  if (!units.length) return new Map();
+  const payload = units.map((unit, index) => (index + 1) + '|' + unit).join('\n');
+  const done = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: payload }],
+      attachments: [],
+      system: 'انت مترجم. هتوصلك سطور مرقمة بصيغة «رقم|نص». ترجم نص كل سطر لل' + target + ' بس، وحافظ على نفس الرقم ونفس الترتيب، وكل سطر في سطر لوحده بصيغة «رقم|الترجمة». ممنوع تدمج سطرين، وممنوع تزوّد سطر مش موجود، وممنوع أي مقدمة أو شرح أو تعليق.',
+      signal: signal,
+    }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  return parseNumberedLines(done && done.result);
+}
+
+// بترجم نص فيه تنسيق (عناوين/نقط/جداول) وبترجع نفس الهيكل بالظبط.
+async function translateStructured(registry, text, target, signal) {
+  const lines = structureSplit(text);
+  const stats = structureStats(lines);
+  // وحدات الترجمة: كل سطر نص، وكل خانة في الجدول لوحدها عشان عدد الأعمدة مايتغيرش.
+  const plan = [];
+  lines.forEach((line, lineIndex) => {
+    if (line.table) {
+      const cells = line.body.split('|');
+      const cellUnits = [];
+      cells.forEach((cell, cellIndex) => {
+        if (!hasLetters(cell)) return;
+        plan.push({ text: cell.trim() });
+        cellUnits.push({ unit: plan.length - 1, cellIndex: cellIndex });
+      });
+      line.cells = cellUnits;
+      line.cellCount = cells.length;
+      return;
+    }
+    if (!hasLetters(line.body)) return;
+    plan.push({ text: line.body.trim() });
+    line.unit = plan.length - 1;
+  });
+
+  const total = plan.length;
+  const used = plan.slice(0, TRANSLATE_UNIT_CAP);
+  const translated = new Map();
+  for (let start = 0; start < used.length; start += 60) {
+    const batch = used.slice(start, start + 60).map((unit) => unit.text);
+    const got = await translateUnits(registry, batch, target, signal);
+    got.forEach((value, index) => translated.set(start + index - 1, value));
+  }
+  // محاولة تانية للسطور اللي رجعت ناقصة.
+  const missing = [];
+  used.forEach((unit, index) => { if (!translated.has(index)) missing.push(index); });
+  if (missing.length) {
+    const retry = await translateUnits(registry, missing.map((index) => used[index].text), target, signal);
+    retry.forEach((value, position) => translated.set(missing[position - 1], value));
+  }
+
+  const keptOriginal = [];
+  const out = lines.map((line) => {
+    if (line.table) {
+      const cells = line.body.split('|');
+      (line.cells || []).forEach((entry) => {
+        const value = translated.get(entry.unit);
+        if (value) cells[entry.cellIndex] = ' ' + value.replace(/\|/g, '/') + ' ';
+        else if (hasLetters(cells[entry.cellIndex])) keptOriginal.push(cells[entry.cellIndex].trim());
+      });
+      return cells.join('|');
+    }
+    if (typeof line.unit !== 'number') return line.raw;
+    const value = translated.get(line.unit);
+    if (!value) { keptOriginal.push(line.body.trim()); return line.raw; }
+    return line.prefix + value;
+  });
+
+  return {
+    text: out.join('\n'),
+    stats: stats,
+    total: total,
+    capped: total > TRANSLATE_UNIT_CAP,
+    capUsed: Math.min(total, TRANSLATE_UNIT_CAP),
+    keptOriginal: keptOriginal,
+  };
+}
+
+function translateSummary(name, result, target) {
+  const stats = result.stats;
+  const bits = [];
+  if (stats.headings) bits.push(stats.headings + ' عنوان');
+  if (stats.bullets) bits.push(stats.bullets + ' نقطة');
+  if (stats.numbered) bits.push(stats.numbered + ' سطر مرقّم');
+  if (stats.tableRows) bits.push(stats.tableRows + ' صف جدول');
+  const head = 'ترجمة «' + name + '» لل' + target + ' — التنسيق زي الأصل' + (bits.length ? ' (' + bits.join('، ') + ').' : '.');
+  const lines = [head];
+  if (result.keptOriginal.length) lines.push('في ' + result.keptOriginal.length + ' جزء ماقدرتش أترجمه وسيبته زي ما هو — أقلّ من كده ما ينفعش أسلّمه كإني مترجمه.');
+  if (result.capped) lines.push('الملف أطول من كده (' + result.total + ' جزء) — ترجمت أول ' + result.capUsed + ' جزء، وقوللي وأنا أكمل الباقي.');
+  return lines.join('\n');
+}
+
 // ---------- مدقق الأرقام (بند ٢٩) ----------
 // بيجمع الأرقام اللي في الرسالة، ويقارنها بالإجمالي لو المستخدم كتبه.
 function numbersAudit(text) {
@@ -9402,10 +9566,59 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
-  // ترجمة مع الحفاظ على التنسيق (بند ٤).
+  // ترجمة مع الحفاظ على التنسيق (بند ٤): ملف مرفق أو نص منسّق.
   const translateReq = translateIntent(lastUserText);
+  if (translateReq && attachments.length) {
+    const pdfFile = attachments.find((file) => file && file.kind === 'pdf');
+    let doc = null;
+    if (pdfFile) {
+      // السطور الحقيقية من الـ PDF، عشان العناوين والجداول تفضل في مكانها.
+      doc = await sourceCheck.extractPdfLines(pdfFile.data)
+        .then((result) => ({
+          pages: result.pages,
+          pageCount: result.pageCount,
+          name: pdfFile.name || 'الملف',
+          kind: 'pdf',
+        }))
+        .catch(() => null);
+    }
+    if (!doc) doc = await extractSource(attachments);
+    if (doc && doc.pages && doc.pages.length) {
+      const sourceText = doc.pages
+        .map((page) => '[صفحة ' + page.page + ']\n' + cleanExtractedText(page.text || ''))
+        .join('\n');
+      if (hasLetters(sourceText)) {
+        send({ status: 'بترجم الملف مع الحفاظ على التنسيق…' });
+        const result = await translateStructured(registry, sourceText, translateReq.target, workController.signal);
+        if (result.total > 0) {
+          return finish({
+            done: true,
+            reply: translateSummary(doc.name, result, translateReq.target) + '\n\n' + result.text,
+            provider: 'ميكي',
+            provider_name: 'ميكي',
+          });
+        }
+      }
+    }
+  }
   if (translateReq && !attachments.length) {
     send({ status: 'بترجم…' });
+    // نص منسّق (عناوين/نقط/جداول) بيتترجم سطر بسطر عشان التنسيق يفضل زي ما هو.
+    const pastedLines = structureSplit(translateReq.text);
+    const pastedStats = structureStats(pastedLines);
+    const structured = pastedLines.length > 2
+      && (pastedStats.headings + pastedStats.bullets + pastedStats.numbered + pastedStats.tableRows) > 0;
+    if (structured) {
+      const result = await translateStructured(registry, translateReq.text, translateReq.target, workController.signal);
+      if (result.total > 0) {
+        return finish({
+          done: true,
+          reply: translateSummary('النص', result, translateReq.target) + '\n\n' + result.text,
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+    }
     const done = await runWithFallback({
       registry,
       capability: 'chat',
