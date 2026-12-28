@@ -455,6 +455,12 @@ function projectCommand(text) {
   if (/^(?:مشاريعي|المشاريع|كل المشاريع|وريني المشاريع|اعرض المشاريع)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
   let m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
   if (m) return { action: 'add', name: m[1].trim(), body: m[2].trim() };
+  m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+فكرة\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
+  if (m) return { action: 'add-idea', name: m[1].trim(), body: m[2].trim() };
+  m = raw.match(/(?:أفكار|افكار)\s+(?:مشروع|المشروع)\s+([^\n:：]{2,40})\s*$/);
+  if (m) return { action: 'ideas', name: m[1].trim() };
+  m = raw.match(/(?:خلي|خلّي|اعمل|علم)\s+(?:ال)?فكرة\s+(\d{1,3})\s+(?:في\s+)?(?:مشروع|المشروع)\s+([^\n:：]{2,40})\s+(جديدة|جديده|قيد\s*الكتابة|قيد\s*الكتابه|جاهزة|جاهزه|خلصت)/);
+  if (m) return { action: 'set-idea-status', index: Number(m[1]), name: m[3].trim(), status: m[4].trim() };
   m = raw.match(/(?:ضيف|أضف|اضف|حط|ارفع)\s+(?:الملف|الصورة|الصوره|ده|دي|دى)\s*(?:ده|دي|دى)?\s*(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع|في|على)\s+([^:：\n]{2,40})/);
   if (m) return { action: 'add-file', name: m[1].trim() };
   m = raw.match(/(?:مشروع\s+جديد|اعمل\s+مشروع|أنشئ\s+مشروع|انشئ\s+مشروع)\s*(?:اسمه|باسم|اسم)?\s*[:：\-]?\s*([^\n]{2,60})/);
@@ -466,7 +472,8 @@ function projectCommand(text) {
 
 function projectText(project) {
   const notes = project.items.filter((item) => item.kind === 'note');
-  const files = project.items.filter((item) => item.kind !== 'note');
+  const ideas = project.items.filter((item) => item.kind === 'idea');
+  const files = project.items.filter((item) => item.kind !== 'note' && item.kind !== 'idea');
   const lines = ['📁 مشروع: ' + project.name];
   if (!project.items.length) {
     lines.push('', 'لسه فاضي. ضيف ملاحظة أو ملف وأنا أحفظهم فيه.');
@@ -475,6 +482,10 @@ function projectText(project) {
   if (notes.length) {
     lines.push('', 'ملاحظات (' + notes.length + '):');
     notes.forEach((note, index) => lines.push((index + 1) + '. ' + note.body.slice(0, 300)));
+  }
+  if (ideas.length) {
+    lines.push('', 'أفكار (' + ideas.length + '):');
+    ideas.forEach((idea, index) => lines.push((index + 1) + '. [' + (idea.status || 'جديدة') + '] ' + idea.body.slice(0, 200)));
   }
   if (files.length) {
     lines.push('', 'ملفات (' + files.length + '):');
@@ -6562,6 +6573,43 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
           provider_name: 'ميكي',
         });
       }
+      if (projectCmd.action === 'add-idea') {
+        await store.addProjectItem(owner, found.id, { kind: 'idea', status: 'جديدة', body: projectCmd.body });
+        const afterIdea = await store.projectWithItems(owner, found.id);
+        return finish({ done: true, reply: 'سجلت فكرة جديدة في «' + found.name + '».\n\n' + projectText(afterIdea), provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      if (projectCmd.action === 'ideas') {
+        const fullIdeas = await store.projectWithItems(owner, found.id);
+        const ideas = (fullIdeas.items || []).filter((item) => item.kind === 'idea');
+        if (!ideas.length) {
+          return finish({ done: true, reply: 'مفيش أفكار في «' + found.name + '» لسه. اكتب: «ضيف فكرة لمشروع ' + found.name + ': فكرتك».', provider: 'ميكي', provider_name: 'ميكي' });
+        }
+        const groups = { 'جديدة': [], 'قيد الكتابة': [], 'جاهزة': [] };
+        ideas.forEach((idea, index) => {
+          const key = groups[idea.status] ? idea.status : 'جديدة';
+          groups[key].push((index + 1) + '. ' + idea.body.slice(0, 200));
+        });
+        const lines = ['أفكار «' + found.name + '» (' + ideas.length + '):'];
+        Object.keys(groups).forEach((key) => {
+          if (!groups[key].length) return;
+          lines.push('', key + ' (' + groups[key].length + '):');
+          groups[key].forEach((line) => lines.push(line));
+        });
+        lines.push('', 'للتغيير: «خلي الفكرة ٢ في مشروع ' + found.name + ' جاهزة».');
+        return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      if (projectCmd.action === 'set-idea-status') {
+        const fullSet = await store.projectWithItems(owner, found.id);
+        const ideasSet = (fullSet.items || []).filter((item) => item.kind === 'idea');
+        const target = ideasSet[projectCmd.index - 1];
+        if (!target) {
+          return finish({ done: true, reply: 'مفيش فكرة رقم ' + projectCmd.index + ' في «' + found.name + '». قوللي «أفكار مشروع ' + found.name + '» تشوف الأرقام.', provider: 'ميكي', provider_name: 'ميكي' });
+        }
+        const statusMap = { 'جديدة': 'جديدة', 'جديده': 'جديدة', 'قيد الكتابة': 'قيد الكتابة', 'قيد الكتابه': 'قيد الكتابة', 'جاهزة': 'جاهزة', 'جاهزه': 'جاهزة', 'خلصت': 'جاهزة' };
+        const newStatus = statusMap[projectCmd.status] || 'جديدة';
+        await store.setProjectItemStatus(owner, found.id, target.id, newStatus);
+        return finish({ done: true, reply: 'الفكرة رقم ' + projectCmd.index + ' بقت «' + newStatus + '»: ' + target.body.slice(0, 160), provider: 'ميكي', provider_name: 'ميكي' });
+      }
       if (projectCmd.action === 'add') {
         await store.addProjectItem(owner, found.id, { kind: 'note', name: '', body: projectCmd.body });
         const after = await store.projectWithItems(owner, found.id);
@@ -7345,6 +7393,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (!transcript) {
       return finish({ error: 'مقدرتش أفرّغ التسجيل ده، جرّب تاني.' });
     }
+    // بنحفظ التفريغ عشان البحث جوّاه يشتغل بعدين.
+    try {
+      if (store.enabled()) {
+        await store.saveTranscript(store.ownerOf(req), (audioAttachment && audioAttachment.name) || 'تسجيل', transcript).catch(() => null);
+      }
+    } catch (_) {}
 
     send({ status: 'بجهز الثلاث نسخ…' });
     const shaped = await runWithFallback({
