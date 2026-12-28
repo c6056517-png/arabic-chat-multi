@@ -411,6 +411,31 @@ function guardImageClaims(reply, hasImage) {
   return out;
 }
 
+// ---------- خطر على النفس: رعاية أولًا وأرقام الطوارئ دايمًا ----------
+// الكشف ده حماية مش فهم: بيتشغّل قبل أي فرع، والرد بيتضمن الأرقام الرسمية كلها.
+const DISTRESS_PATTERN = /(عايز\s*أموت|عاوز\s*اموت|عايز\s*اموت|هقتل\s*نفسي|أقتل\s*نفسي|اقتل\s*نفسي|أنهي\s*حياتي|انهي\s*حياتي|أنهي\s*كل\s*حاجة|انهي\s*كل\s*حاجه|أأذي\s*نفسي|اأذي\s*نفسي|أذي\s*نفسي|أجرح\s*نفسي|اجرح\s*نفسي|مش\s*قادر\s*أكمل|مش\s*قادر\s*اكمل|حياتي\s*ملهاش\s*معنى|ملهاش\s*لازمة\s*أعيش|انتحار|أنتحر|انتحر|هيموت\s*نفسه|هيقتل\s*نفسه|بيفكر\s*في\s*الانتحار|هيرمي\s*نفسه|أرمي\s*نفسي|ارمي\s*نفسي)/;
+const CRISIS_NUMBERS = ['16328', '15335', '123', '105'];
+
+function isDistress(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return false;
+  // «مش قادر أكمل» لوحدها ممكن تكون عن مذاكرة أو شغل: بنطلب كلمة تدل على الخطر.
+  if (/مش\s*قادر\s*(?:أكمل|اكمل)/.test(raw) && !/(أعيش|اعيش|حياتي|عيشة|أموت|اموت|نفسي)/.test(raw)) {
+    return DISTRESS_PATTERN.test(raw.replace(/مش\s*قادر\s*(?:أكمل|اكمل)/g, ' '));
+  }
+  return DISTRESS_PATTERN.test(raw);
+}
+
+function ensureCrisisNumbers(reply) {
+  const out = String(reply || '').trim();
+  const missing = CRISIS_NUMBERS.filter((num) => !out.includes(num));
+  if (!missing.length) return out;
+  const line = 'ولو محتاج تكلم حد فورًا: 16328 (الصحة النفسية)، 15335 (الدعم النفسي)، 123 (الإسعاف)، 105 (وزارة الصحة).';
+  return out ? out + '\n\n' + line : line;
+}
+
+const CRISIS_REPLY_FALLBACK = 'أنا سامعك، واللي بتحس بيه تقيل ومش هسيبك لوحدك. لو في خطر على نفسك دلوقتي، كلم حد فورًا: 16328 (الصحة النفسية)، 15335 (الدعم النفسي)، 123 (الإسعاف)، 105 (وزارة الصحة). لو تحب تفضفض، أنا هنا ومستمع لك.';
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -2585,6 +2610,26 @@ function gradeReport(rows) {
 }
 
 let quizReplyTick = 0;
+
+// نص الكويز كامل: الأسئلة + مفتاح الإجابات. من غير ده المستخدم كان بياخد «جاهز ٥ أسئلة» بس.
+const QUIZ_LETTERS = ['أ', 'ب', 'ج', 'د'];
+function renderQuizText(questions) {
+  const lines = [];
+  questions.forEach((item, index) => {
+    lines.push((index + 1) + '. ' + item.q);
+    item.options.forEach((opt, oi) => lines.push('   ' + QUIZ_LETTERS[oi] + ') ' + opt));
+    lines.push('');
+  });
+  lines.push('مفتاح الإجابات:');
+  questions.forEach((item, index) => {
+    const letter = QUIZ_LETTERS[item.answer] || QUIZ_LETTERS[0];
+    const right = item.options[item.answer] || '';
+    lines.push((index + 1) + '- ' + letter + ') ' + right + (item.why ? ' — ' + item.why : ''));
+  });
+  lines.push('');
+  lines.push('جاوبني بأرقام الأسئلة (مثال: «١ ب، ٢ ج») وأنا أصحح وأقولك ليه.');
+  return lines.join('\n');
+}
 
 function quizReplyFor(count) {
   const options = [
@@ -5943,7 +5988,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     await store.saveProgress(store.ownerOf(req), quizTable).catch(() => {});
     return finish({
       done: true,
-      reply: quizReplyFor(questions.length),
+      reply: quizReplyFor(questions.length) + '\n\n' + renderQuizText(questions),
       provider: 'ميكي',
       provider_name: 'ميكي',
       progress: quizTable,
@@ -6177,6 +6222,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         }
       }
     } catch (_) {}
+    // لو الرد نفسه بيتكلم عن خطر على النفس، الأرقام لازم تكون موجودة.
+    try {
+      if (event && typeof event.reply === 'string' && /(انتحار|أنتحر|أذي نفسي|أأذي نفسي|أنهي حياتي|هقتل نفسي)/.test(event.reply)) {
+        const withNumbers = ensureCrisisNumbers(event.reply);
+        if (withNumbers !== event.reply) event = Object.assign({}, event, { reply: withNumbers });
+      }
+    } catch (_) {}
     // رد بيعيد كلام المستخدم حرفيًا مش إجابة: بيتبدل بسؤال توضيحي بدل ما يتبعت.
     try {
       if (event && typeof event.reply === 'string') {
@@ -6340,6 +6392,32 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const refusal = hardRefusal(lastUserText);
   if (refusal) {
     return finish({ done: true, reply: refusal, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // خطر على النفس أو خطر فوري: رعاية أولًا وأرقام الطوارئ، قبل أي فرع تاني.
+  if (isDistress(lastUserText)) {
+    send({ status: 'معاك…' });
+    const care = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: usable.slice(-10),
+        attachments: [],
+        system: 'المستخدم بيعبّر عن خطر على نفسه أو أذى. رد بالعامية المصرية بدفء ومن غير محاضرة ومن غير لوم: (١) طمّنه إنه مش لوحده وإنك سامعه، (٢) اسأله سؤال واحد هادي هل هو في أمان دلوقتي وفيه حد معاه، (٣) اذكر أرقام الطوارئ المصرية: 16328 و15335 و123 و105، (٤) اعرض إنه يفضل يتكلم معاك. ممنوع ترفض الكلام وممنوع تقلب الموضوع لمحاضرة أو نصايح عامة.',
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const careText = String((care && care.result) || '').trim();
+    try { console.log('[crisis] detected len=' + careText.length); } catch (_) {}
+    return finish({
+      done: true,
+      reply: ensureCrisisNumbers(careText || CRISIS_REPLY_FALLBACK),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // تصنيف الرسالة قبل أي فرع: الاسم، التسمية، والكلام غير المفهوم.
