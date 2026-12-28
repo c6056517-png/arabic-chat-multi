@@ -3892,6 +3892,14 @@ app.post('/api/login', asyncRoute(async (req, res) => {
 // مسار البث مستثنى لأنه بطبيعته طويل.
 app.use((req, res, next) => {
   if (req.path === '/api/chat/stream') return next();
+  if (req.path === '/api/video/story') {
+    const storyTimer = setTimeout(() => {
+      if (!res.headersSent) { try { res.status(504).json({ error: 'الفيديو خد وقت أطول من المتوقع — جرّب تاني.' }); } catch (_) {} }
+    }, 300000);
+    res.on('finish', () => clearTimeout(storyTimer));
+    res.on('close', () => clearTimeout(storyTimer));
+    return next();
+  }
   if (req.path === '/api/video' || req.path === '/api/video/status') {
     const videoTimer = setTimeout(() => {
       if (!res.headersSent) { try { res.status(504).json({ error: 'الفيديو خد وقت أطول من المتوقع — جرّب تاني.' }); } catch (_) {} }
