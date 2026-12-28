@@ -7807,7 +7807,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const pendingAlive = pendingProgress && Date.now() - pendingProgress.at < 10 * 60 * 1000;
   if (pendingProgress && !pendingAlive) progressPending.delete(pendingKey);
 
-  let progressReq = progressIntent(lastUserText);
+  // لو الطلب ترجمة، الجدول جزء من النص اللي بيتترجم — مش جدول متابعة.
+  const translateRequested = !!translateIntent(lastUserText);
+  let progressReq = translateRequested ? null : progressIntent(lastUserText);
   let progressFromPending = false;
   let pendingRows = null;
   if (pendingAlive && pendingProgress.rows && pendingProgress.rows.length) {
