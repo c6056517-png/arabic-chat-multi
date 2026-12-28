@@ -398,6 +398,13 @@ function guardImageClaims(reply, hasImage) {
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   const CLARIFY_BLOCK = /(الطلب\s+لصالح\s+مين|كام\s+حجمه|حاجة\s+ممنوعة|لازم\s+تخصمها|أظبطه\s+على\s+مقاسك|اقدر\s+اظبطه)/;
   if (hasImage && CLARIFY_BLOCK.test(out)) return 'دي الصورة اللي طلبتها.';
+  if (!hasImage && CLARIFY_BLOCK.test(out)) {
+    // بلوك بريف اتلسق في آخر رد عادي: بيتشال، والإجابة الحقيقية تفضل.
+    const cut = out.search(CLARIFY_BLOCK);
+    const head = out.slice(0, cut).replace(/[\s\-—]+$/, '').trim();
+    out = head.length >= 15 ? head : 'قوللي هو عايز تعمل ايه بالظبط وأنا أعمله على طول.';
+  }
+  if (!out.trim()) return 'معلش، مقدرتش أجاوب دلوقتي. جرّب تسألني تاني أو صيغ السؤال بشكل تاني.';
   if (!hasImage && IMAGE_CLAIM.test(out)) {
     return 'مفيش صورة اتبعتت في الرسالة دي، فمش هقولك إن فيه. اكتب «اعملي صورة …» وأنا أعملها وأبعتهالك على طول.';
   }
@@ -6244,7 +6251,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }, 4000);
 
   const watchdogMsRaw = Number(process.env.REPLY_WATCHDOG_MS);
-  const defaultWatchdogMs = Number.isFinite(watchdogMsRaw) && watchdogMsRaw >= 8000 && watchdogMsRaw <= 120000 ? watchdogMsRaw : 25000;
+  const defaultWatchdogMs = Number.isFinite(watchdogMsRaw) && watchdogMsRaw >= 8000 && watchdogMsRaw <= 120000 ? watchdogMsRaw : 45000;
   // طلب صورة صريح: توليد الصورة نفسه بياخد وقت، فالمهلة بتتوسّع له.
   const earlyUserText = String((((req.body && Array.isArray(req.body.messages) ? req.body.messages : []).slice(-1)[0]) || {}).content || '');
   const earlyAttachments = Array.isArray(req.body && req.body.attachments) ? req.body.attachments : [];
@@ -6314,6 +6321,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     try {
       console.log('[ai] action=' + (aiIntent ? aiIntent.action : 'null') + ' name=' + (aiIntent ? aiIntent.name : '') + ' msg=' + String(lastUserText).slice(0, 80));
     } catch (_) {}
+  }
+  // «بحث» مش كلمة سحرية: لازم المستخدم يطلب بحث فعلي، وإلا دي إجابة عادية.
+  if (aiIntent && aiIntent.action === 'بحث' && !/(ابحث|دور\s+لي|دور\s+على|دورلي|دور\s+في\s+الويب|دور\s+في\s+النت|اعمل\s+بحث|هات\s+لينك|لينكات|شوف\s+في\s+النت)/i.test(reminders.normalize(lastUserText))) {
+    aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
   if (aiIntent && aiIntent.action === 'اسم') {
     return finish({ done: true, reply: 'أنا ميكي. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.', provider: 'ميكي', provider_name: 'ميكي' });
