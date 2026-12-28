@@ -367,9 +367,9 @@ async function classifyMessage(text) {
     allFailedMessage: '',
   }).catch(() => null);
   const raw = String((outcome && outcome.result) || '').trim();
-  if (!raw) return null;
+  if (!raw) { try { console.log('[ai] classify empty'); } catch (_) {} return null; }
   const json = raw.match(/\{[\s\S]*\}/);
-  if (!json) return null;
+  if (!json) { try { console.log('[ai] classify no-json raw=' + raw.slice(0, 160)); } catch (_) {} return null; }
   let parsed = null;
   try { parsed = JSON.parse(json[0]); } catch (_) { return null; }
   if (!parsed || typeof parsed !== 'object') return null;
@@ -396,6 +396,8 @@ const IMAGE_PLACEHOLDER = /\[[^\]]{0,80}(?:توليد|صوره|صورة|صور|p
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const CLARIFY_BLOCK = /(الطلب\s+لصالح\s+مين|كام\s+حجمه|حاجة\s+ممنوعة|لازم\s+تخصمها|أظبطه\s+على\s+مقاسك|اقدر\s+اظبطه)/;
+  if (hasImage && CLARIFY_BLOCK.test(out)) return 'دي الصورة اللي طلبتها.';
   if (!hasImage && IMAGE_CLAIM.test(out)) {
     return 'مفيش صورة اتبعتت في الرسالة دي، فمش هقولك إن فيه. اكتب «اعملي صورة …» وأنا أعملها وأبعتهالك على طول.';
   }
@@ -6306,6 +6308,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let aiIntent = null;
   if (!attachments.length) {
     aiIntent = await classifyMessage(lastUserText);
+    if (!aiIntent) aiIntent = await classifyMessage(lastUserText);   // محاولة تانية قبل ما نستسلم
+    // لو التصنيف فشل خالص، الافتراضي إننا نتكلم عادي — مش إننا نمشي في مسار كلمات مفتاحية.
+    if (!aiIntent) aiIntent = { action: 'سؤال_عام', topic: '', name: '' };
     try {
       console.log('[ai] action=' + (aiIntent ? aiIntent.action : 'null') + ' name=' + (aiIntent ? aiIntent.name : '') + ' msg=' + String(lastUserText).slice(0, 80));
     } catch (_) {}
@@ -6376,7 +6381,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       emptyMessage: '',
       allFailedMessage: '',
     }).catch(() => null);
-    const plainOut = String((plain && plain.result) || '').trim();
+    let plainOut = String((plain && plain.result) || '').trim();
+    // لو الموديل طلب صورة جوه رده، بنعملها ونبعت الصورة بدل النص.
+    const plainImagePrompt = plainOut ? extractActionPrompt(plainOut) : null;
+    if (plainImagePrompt) {
+      send({ status: 'بجهز الصورة…' });
+      try {
+        const made = await generateImage(plainImagePrompt);
+        return finish({ done: true, reply: 'دي الصورة اللي طلبتها.', image: made.image, provider: 'ميكي', provider_name: 'ميكي' });
+      } catch (err) {
+        return finish({ done: true, reply: 'حاولت أعملك الصورة بس التوليد فشل دلوقتي. جرّب تاني بعد شوية.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+    }
     if (plainOut) {
       try { console.log('[ai] plain answer len=' + plainOut.length); } catch (_) {}
       const chunks = plainOut.match(/\S+\s*/g) || [plainOut];
