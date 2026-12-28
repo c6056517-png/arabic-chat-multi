@@ -9,6 +9,7 @@ const keypool = require('./lib/keypool');
 const PROVIDERS = [
   {
     id: 'gemini',
+    priority: 10,
     name: 'Google Gemini',
     keyEnv: 'GEMINI_API_KEY',
     capabilities: ['chat', 'vision', 'transcribe'],
@@ -31,6 +32,21 @@ const PROVIDERS = [
     kind: 'openai-audio',
   },
   {
+    // Cloudflare Workers AI للنص: نفس المفتاح الموجود للصور. مجاني (١٠٠٠٠ neuron يوميًا).
+    id: 'cloudflare-chat',
+    name: 'Cloudflare Workers AI (نص)',
+    keyEnv: 'CLOUDFLARE_API_TOKEN',
+    accountIdEnv: 'CLOUDFLARE_ACCOUNT_ID',
+    capabilities: ['chat'],
+    defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    modelFallbacks: ['@cf/meta/llama-3.1-8b-instruct'],
+    modelEnv: 'CLOUDFLARE_CHAT_MODEL',
+    baseUrl: 'https://api.cloudflare.com/client/v4/accounts',
+    baseUrlEnv: 'CLOUDFLARE_BASE_URL',
+    kind: 'cloudflare-ai-chat',
+    priority: 20,
+  },
+  {
     id: 'groq-chat',
     name: 'Groq',
     keyEnv: 'GROQ_API_KEY',
@@ -47,6 +63,7 @@ const PROVIDERS = [
   },
   {
     id: 'openrouter',
+    priority: 90,
     name: 'OpenRouter',
     keyEnv: 'OPENROUTER_API_KEY',
     capabilities: ['chat'],
@@ -109,6 +126,7 @@ const PROVIDERS = [
     // Z.ai: موديلات Flash مكتوب جنبها «Free» في صفحة أسعارهم (GLM-4.7-Flash نص،
     // GLM-4.6V-Flash رؤية). بيتفعّل بس لما المفتاح يتحط.
     id: 'zai',
+    priority: 30,
     name: 'Z.ai (Flash مجاني)',
     keyEnv: 'ZAI_API_KEY',
     capabilities: ['chat', 'vision'],
@@ -322,7 +340,9 @@ function readEnv(env, name, fallback) {
 }
 
 function buildRegistry(env = process.env) {
-  return PROVIDERS.map((provider) => {
+  // الأولوية بتحدد ترتيب المحاولة: الأقل رقم بيتجرب الأول.
+  const ordered = PROVIDERS.slice().sort((a, b) => (a.priority || 50) - (b.priority || 50));
+  return ordered.map((provider) => {
     const needsKey = Boolean(provider.keyEnv);
     // القايمة (KEY_ENV + 'S') أو المفتاح المفرد — أي واحد فيهم يكفي.
     const keys = needsKey ? keypool.keysFor(provider, env) : [];
