@@ -512,6 +512,43 @@ function chatQuotaMessage(registryList) {
   return 'الشات مش جاهز دلوقتي. جرّب بعد شوية.';
 }
 
+// ---------- أوامر دفتر القرارات ----------
+function decisionCommand(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const t = reminders.normalize(raw);
+  if (/^(?:قراراتي|دفتر القرارات|كل القرارات|وريني القرارات)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
+  let m = raw.match(/(?:قرار|قرار\s+رقم)\s*(\d{1,4})\s*[؟?]?\s*$/);
+  if (m && /(?:وريني|اعرض|هات|فتح|افتح|تفاصيل)/.test(t)) return { action: 'show', id: Number(m[1]) };
+  m = raw.match(/(?:سجل|سجّل|احفظ)\s+قرار\s*[:：]?\s*([\s\S]+)/);
+  if (m) {
+    let body = m[1].trim();
+    let reason = '';
+    let alternatives = '';
+    const reasonMatch = body.match(/(?:السبب|لأن|بسبب)\s*[:：]?\s*([\s\S]*?)(?=(?:البدائل|بدائل)\s*[:：]|$)/);
+    if (reasonMatch) {
+      reason = reasonMatch[1].trim();
+      body = body.replace(reasonMatch[0], ' ').trim();
+    }
+    const altMatch = body.match(/(?:البدائل|بدائل)\s*[:：]?\s*([\s\S]+)/);
+    if (altMatch) {
+      alternatives = altMatch[1].trim();
+      body = body.replace(altMatch[0], ' ').trim();
+    }
+    body = body.replace(/[\s،,]+$/, '').trim();
+    if (body.length < 3) return null;
+    return { action: 'add', decision: body, reason, alternatives };
+  }
+  return null;
+}
+
+function decisionText(row, index) {
+  const lines = [(index ? index + '. ' : '') + row.decision];
+  if (row.reason) lines.push('   السبب: ' + row.reason);
+  if (row.alternatives) lines.push('   البدائل: ' + row.alternatives);
+  return lines.join('\n');
+}
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -6533,6 +6570,41 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     const lines = hits.map((hit, index) => (index + 1) + '. [' + hit.title + '] …' + hit.snippet + '…');
     return finish({ done: true, reply: 'لقيت «' + term + '» في ' + hits.length + ' موضع:\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // دفتر القرارات: تسجيل قرار بسببه وبدائله، وعرضه بعدين.
+  const decisionCmd = store.enabled() ? decisionCommand(lastUserText) : null;
+  if (decisionCmd) {
+    const decOwner = store.ownerOf(req);
+    try {
+      if (decisionCmd.action === 'list') {
+        const rows = await store.listDecisions(decOwner, 15);
+        if (!rows.length) {
+          return finish({ done: true, reply: 'دفتر القرارات فاضي. اكتب: «سجل قرار: … السبب: … البدائل: …» وأنا أحفظه.', provider: 'ميكي', provider_name: 'ميكي' });
+        }
+        return finish({
+          done: true,
+          reply: 'قراراتك (' + rows.length + '):\n' + rows.map((row, index) => decisionText(row, index + 1)).join('\n\n'),
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+      if (decisionCmd.action === 'show') {
+        const row = await store.getDecision(decOwner, decisionCmd.id);
+        if (!row) return finish({ done: true, reply: 'مفيش قرار بالرقم ده. قوللي «قراراتي» تشوف الأرقام.', provider: 'ميكي', provider_name: 'ميكي' });
+        return finish({ done: true, reply: decisionText(row, 0), provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const saved = await store.addDecision(decOwner, decisionCmd);
+      if (!saved) return finish({ done: true, reply: 'اكتب القرار نفسه بعد كلمة «سجل قرار:».', provider: 'ميكي', provider_name: 'ميكي' });
+      return finish({
+        done: true,
+        reply: 'سجلت القرار (رقم ' + saved.id + '):\n' + decisionText({ decision: decisionCmd.decision, reason: decisionCmd.reason, alternatives: decisionCmd.alternatives }, 0),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    } catch (error) {
+      try { console.log('[decision] failed: ' + (error && error.message)); } catch (_) {}
+    }
   }
 
   // مساحة المشاريع: أوامر واضحة بتتنفذ فورًا وبتتحفظ في قاعدة البيانات.
