@@ -5595,7 +5595,7 @@ function newStoryJob(topic) {
 
 // مشاهد الفيديو: محاولة أولى بـJSON من الموديل، ولو فشلت محاولة أبسط
 // (٣ جمل سطر كل واحدة). ممنوع الشغل يموت من غير سبب مكتوب.
-async function planStoryScenes(topic, problems) {
+async function planStoryScenes(topic, problems, mode) {
   const ask = async (system, userText) => {
     const outcome = await runWithFallback({
       registry,
@@ -5614,7 +5614,13 @@ async function planStoryScenes(topic, problems) {
   };
 
   let firstRaw = '';
+  // وضع اختبار مخفي (scenes=lines / scenes=static): بيخلّي محاولة تفشل بالقصد عشان نتأكد
+  // إن الخطة البديلة شغالة فعلًا. مفيش حاجة في الواجهة بتبعته.
+  if (mode === 'lines' || mode === 'static') {
+    problems.push('وضع اختبار: تخطي محاولة JSON بالقصد');
+  }
   try {
+    if (mode === 'lines' || mode === 'static') throw new Error('وضع اختبار');
     firstRaw = await ask(
       'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
         '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
@@ -5631,6 +5637,7 @@ async function planStoryScenes(topic, problems) {
 
   // محاولة بين الاتنين: ٣ سطور بصيغة بسيطة بدل JSON — الموديلات بتفشل في الـJSON أكتر من السطور.
   try {
+    if (mode === 'static') throw new Error('وضع اختبار');
     const piped = await ask(
       'اكتب ٣ سطور بالعربي عن الموضوع، كل سطر بالشكل ده بالظبط: كابشن قصير | جملة تعليق صوتي | english image prompt. ' +
         'من غير ترقيم ولا شرح ولا أي كلام تاني.',
@@ -5752,8 +5759,8 @@ function storyIsBusy() {
   return storyBusy || storyQueue.length > 0;
 }
 
-function startStoryJob(jobId, topic) {
-  storyQueue.push({ jobId: jobId, topic: topic });
+function startStoryJob(jobId, topic, mode) {
+  storyQueue.push({ jobId: jobId, topic: topic, mode: mode || '' });
   pumpStoryQueue();
 }
 
@@ -5770,7 +5777,7 @@ function pumpStoryQueue() {
       job.error = 'الفيديو خد أكتر من ٥ دقايق — اتقفل بدل ما يفضل معلّق. جرّب تاني.';
     }
   }, 300000).unref();
-  runStoryJob(next.jobId, next.topic)
+  runStoryJob(next.jobId, next.topic, next.mode)
     .catch(() => {})
     .finally(() => {
       storyBusy = false;
@@ -5778,7 +5785,7 @@ function pumpStoryQueue() {
     });
 }
 
-async function runStoryJob(jobId, topic) {
+async function runStoryJob(jobId, topic, mode) {
   const job = storyJobs.get(jobId);
   if (!job) return;
   job.status = 'running';
@@ -5786,7 +5793,7 @@ async function runStoryJob(jobId, topic) {
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
-    let scenes = await planStoryScenes(topic, problems);
+    let scenes = await planStoryScenes(topic, problems, mode);
     if (scenes.length) scenes = await polishCaptions(scenes, problems);
     if (!scenes.length) {
       const noScenes = new Error('مقدرتش أجهّز مشاهد الفيديو');
@@ -5956,9 +5963,11 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
   if (storyIsBusy()) throw new ApiError(429, 'فيه فيديو بيتجهّز دلوقتي، استنى شوية.');
+  const mode = String((req.body && req.body.scenes) || '').trim();
+  const testMode = (mode === 'lines' || mode === 'static') ? mode : '';
   const jobId = newStoryJob(topic);
-  startStoryJob(jobId, topic);
-  res.json({ ok: true, job: jobId, status: 'queued' });
+  startStoryJob(jobId, topic, testMode);
+  res.json({ ok: true, job: jobId, status: 'queued', scenes: testMode || 'normal' });
 }));
 
 // حالة شغل فيديو المشاهد.
