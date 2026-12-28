@@ -396,7 +396,7 @@ const IMAGE_PLACEHOLDER = /\[[^\]]{0,80}(?:توليد|صوره|صورة|صور|p
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
-  const CLARIFY_BLOCK = /(الطلب\s+لصالح\s+مين|كام\s+حجمه|حاجة\s+ممنوعة|لازم\s+تخصمها|أظبطه\s+على\s+مقاسك|اقدر\s+اظبطه)/;
+  const CLARIFY_BLOCK = /(الطلب\s+(?:لصالح\s+)?لمين|كام\s+حجمه|حاجة\s+ممنوعة|لازم\s+تخصمها|أظبطه\s+على\s+مقاسك|اقدر\s+اظبطه|فيه\s+أي\s+حاجة\s+ممنوعة)/;
   if (hasImage && CLARIFY_BLOCK.test(out)) return 'دي الصورة اللي طلبتها.';
   if (!hasImage && CLARIFY_BLOCK.test(out)) {
     // بلوك بريف اتلسق في آخر رد عادي: بيتشال، والإجابة الحقيقية تفضل.
@@ -6153,6 +6153,21 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         const hasImage = Boolean(event.image || (Array.isArray(event.images) && event.images.length));
         const guardedImage = guardImageClaims(event.reply, hasImage);
         if (guardedImage !== event.reply) event = Object.assign({}, event, { reply: guardedImage });
+      }
+    } catch (_) {}
+    // مصدر مش مقروء فعلاً: السطر بيتشال. ممنوع لينك كدليل واحنا مفتحناهوش.
+    try {
+      if (event && typeof event.reply === 'string') {
+        const hasRealSources = Array.isArray(event.sources) && event.sources.length;
+        if (!hasRealSources && /(المصدر|المصادر|source)\s*[:：]/i.test(event.reply)) {
+          const stripped = event.reply
+            .split('\n')
+            .filter((line) => !/^\s*(?:[-•*]\s*)?(?:المصدر|المصادر|source)\s*[:：]/i.test(line))
+            .join('\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+          if (stripped.length >= 10) event = Object.assign({}, event, { reply: stripped });
+        }
       }
     } catch (_) {}
     // رد بيعيد كلام المستخدم حرفيًا مش إجابة: بيتبدل بسؤال توضيحي بدل ما يتبعت.
