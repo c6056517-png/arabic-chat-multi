@@ -4168,9 +4168,12 @@ async function wikiAnswer(text) {
   const t = reminders.normalize(raw);
   const askWho = /(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة|تعريف)/.test(t);
   if (!askWho) return null;
+  // مش كل سؤال «مين/ايه» بيتجاوب من ملخص ويكيبيديا: العواصم، الفايز في حدث، والأسئلة اللي فيها سنة
+  // كانت بتجيب مقال مالوش علاقة بالسؤال (عاصمة استراليا رجّعت مقال عن ممثلة). دي تروح للموديل.
+  if (/(عاصمه|عاصمة|فاز|كسب|بطل|كام|امتى|إمتى|سنة|سنه|\d{4})/.test(t)) return null;
   const term = raw
     .replace(/[؟?]/g, ' ')
-    .replace(/(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة|دلوقتي|النهاردة|الان|الآن|هو|هي|بتاع|بتاعة|تعريف)/g, ' ')
+    .replace(/(مين|من هو|من هي|ايه هو|ايه هي|ما هو|ما هي|عاصمه|عاصمة|دلوقتي|النهاردة|الان|الآن|هو|هي|بتاع|بتاعة|تعريف|ايه|إيه|ايه\؟|كام|فين|ازاي)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (term.length < 3) return null;
@@ -4179,6 +4182,10 @@ async function wikiAnswer(text) {
     const found = await (await fetch(searchUrl, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } })).json();
     const hit = found && found.query && found.query.search && found.query.search[0];
     if (!hit || !hit.title) return null;
+    // لازم عنوان المقال يخص كلمة من السؤال، وإلا مش هنستخدمه كإجابة.
+    const keyWords = term.split(/\s+/).filter((word) => word.length >= 3 && !/^(ايه|إيه|كام|فين|يعني|تعريف|اللي|على|عن|في)$/.test(word));
+    const titleHasKey = keyWords.some((word) => hit.title.indexOf(word) > -1);
+    if (keyWords.length && !titleHasKey) { try { console.log('[wiki] irrelevant hit title=' + hit.title + ' term=' + term); } catch (_) {} return null; }
     const sumUrl = 'https://ar.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(hit.title.replace(/ /g, '_'));
     const sum = await (await fetch(sumUrl, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'MickyBot/1.0' } })).json();
     const extract = String((sum && sum.extract) || '').trim();
