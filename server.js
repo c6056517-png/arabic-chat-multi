@@ -5543,6 +5543,63 @@ function newStoryJob() {
   return id;
 }
 
+// مشاهد الفيديو: محاولة أولى بـJSON من الموديل، ولو فشلت محاولة أبسط
+// (٣ جمل سطر كل واحدة). ممنوع الشغل يموت من غير سبب مكتوب.
+async function planStoryScenes(topic, problems) {
+  const ask = async (system, userText) => {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: userText }],
+        attachments: [],
+        system: system,
+        signal: new AbortController().signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    });
+    return String((outcome && outcome.result) || '').trim();
+  };
+
+  let firstRaw = '';
+  try {
+    firstRaw = await ask(
+      'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
+        '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
+        '٣ مشاهد بالظبط، كل مشهد ٥-٧ ثواني، والكلام متسلسل زي حكاية. من غير أي كلام تاني.',
+      'الموضوع: ' + topic
+    );
+  } catch (error) {
+    problems.push('تخطيط المشاهد: ' + String((error && error.message) || error).slice(0, 140));
+  }
+  const parsed = parseJsonObject(firstRaw);
+  const fromJson = parsed && Array.isArray(parsed.scenes) ? parsed.scenes.filter((scene) => scene && (scene.caption || scene.narration)) : [];
+  if (fromJson.length) return fromJson.slice(0, 3);
+  if (firstRaw) problems.push('رد الموديل مش JSON: ' + firstRaw.slice(0, 120));
+
+  // المحاولة التانية: ٣ جمل بسيطة، والصور بتترجم لوحدها جوه generateImage.
+  try {
+    const plain = await ask(
+      'اكتب ٣ جمل قصيرة بالعامية المصرية عن الموضوع، كل جملة في سطر لوحدها، من غير ترقيم ولا شرح.',
+      'الموضوع: ' + topic
+    );
+    const lines = plain
+      .split(/\n+/)
+      .map((line) => line.replace(/^[\s\d.\-)\)\u0660-\u0669]+/, '').trim())
+      .filter((line) => line.length > 3)
+      .slice(0, 3);
+    if (lines.length) {
+      return lines.map((line) => ({ caption: line.slice(0, 40), narration: line.slice(0, 140), imagePrompt: line.slice(0, 140) }));
+    }
+    problems.push('محاولة الجمل رجعت فاضية');
+  } catch (error) {
+    problems.push('محاولة الجمل: ' + String((error && error.message) || error).slice(0, 140));
+  }
+  return [];
+}
+
 async function runStoryJob(jobId, topic) {
   const job = storyJobs.get(jobId);
   if (!job) return;
@@ -5551,24 +5608,12 @@ async function runStoryJob(jobId, topic) {
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
-    const plan = await runWithFallback({
-      registry,
-      capability: 'chat',
-      attachments: [],
-      run: (provider) => adapters.chat(provider, {
-        messages: [{ role: 'user', content: 'الموضوع: ' + topic }],
-        attachments: [],
-        system: 'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
-          '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
-          '٣ مشاهد بالظبط، كل مشهد ٥-٧ ثواني، والكلام متسلسل زي حكاية. من غير أي كلام تاني.',
-        signal: new AbortController().signal,
-      }),
-      emptyMessage: '',
-      allFailedMessage: '',
-    }).catch(() => null);
-    const parsed = parseJsonObject(String((plan && plan.result) || ''));
-    const scenes = parsed && Array.isArray(parsed.scenes) ? parsed.scenes.slice(0, 3) : [];
-    if (!scenes.length) throw new Error('مقدرتش أجهّز مشاهد الفيديو');
+    const scenes = await planStoryScenes(topic, problems);
+    if (!scenes.length) {
+      const noScenes = new Error('مقدرتش أجهّز مشاهد الفيديو');
+      noScenes.problems = problems.slice(0, 6);
+      throw noScenes;
+    }
 
     const built = [];
     for (const scene of scenes) {
