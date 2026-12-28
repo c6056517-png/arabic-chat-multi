@@ -6401,12 +6401,20 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length) {
+    // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
+    let plainPrefs = {};
+    try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
+    let plainMemory = { name: '', notes: [] };
+    try {
+      const loadedMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 2500, 'getMemory(plain)');
+      if (loadedMemory && typeof loadedMemory === 'object') plainMemory = loadedMemory;
+    } catch (_) {}
     let plain = null;
     // محاولتين: مزوّد مجاني بيرجّع فاضي أحيانًا (حد المعدل)، ومش صح نسيب الكلام العادي يسقط على مسار البحث.
     for (let attempt = 0; attempt < 3 && !plain; attempt += 1) {
       // المحاولة الأخيرة بنظام مصغّر: النظام الطويل أحيانًا بيرجع فاضي من المزوّد المجاني.
       const attemptSystem = attempt < 2
-        ? systemPromptFor(userPrefs, memory, userCountry, lastUserText)
+        ? systemPromptFor(plainPrefs, plainMemory, userCountry, lastUserText)
         : 'انت ميكي، مساعد مصري بيرد بالعامية المصرية بإجابة مباشرة وقصيرة عن السؤال. لو السؤال عن معلومة عامة معروفة، جاوبها على طول.';
       plain = await runWithFallback({
         registry,
