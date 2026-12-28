@@ -26,6 +26,7 @@ const reminders = require('./lib/reminders');
 const files = require('./lib/files');
 const store = require('./lib/store');
 const sourceCheck = require('./lib/source-check');
+const mapPdf = require('./lib/map-pdf');
 const { normalizeSources } = require('./lib/sources');
 
 // آخر ملف/صورة اتبعتت من كل مستخدم — عشان «اسأل الملف» يشتغل على أسئلة المتابعة.
@@ -10712,6 +10713,26 @@ app.post('/api/file', asyncRoute(async (req, res) => {
 }));
 
 // إعادة رسم الخريطة لما المستخدم يفتح/يقفل فرع (الرسم نفسه على السيرفر).
+// حفظ الخريطة PDF: بنستقبل صورة JPEG للخريطة ونلفّها في PDF بحجم الصفحة.
+// مفيش مكتبة هنا عن قصد: pdfkit كان بيوقع العملية على صور مش سليمة (uncaught exception).
+app.post('/api/map/pdf', asyncRoute(async (req, res) => {
+  try {
+    const raw = String((req.body && req.body.image) || '');
+    const match = raw.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return res.status(400).json({ error: 'محتاج صورة JPEG' });
+    const buffer = Buffer.from(match[1], 'base64');
+    if (!buffer.length || buffer.length > 8 * 1024 * 1024) return res.status(413).json({ error: 'حجم الصورة غير مناسب' });
+    const pdf = mapPdf.jpegPdf(buffer, String((req.body && req.body.title) || 'خريطة مفاهيم'));
+    if (!pdf) return res.status(400).json({ error: 'الصورة مش سليمة' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="map.pdf"');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(pdf);
+  } catch (error) {
+    return res.status(500).json({ error: 'مقدرتش أعمل الـPDF' });
+  }
+}));
+
 // قاموس الخريطة: معنى نقطة واحدة، من غير ما يخرج عن موضوع الخريطة.
 const mapDefineCache = new Map();
 app.post('/api/map/define', asyncRoute(async (req, res) => {
