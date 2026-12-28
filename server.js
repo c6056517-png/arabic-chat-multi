@@ -5629,6 +5629,29 @@ async function planStoryScenes(topic, problems) {
   if (fromJson.length) return fromJson.slice(0, 3);
   if (firstRaw) problems.push('رد الموديل مش JSON: ' + firstRaw.slice(0, 120));
 
+  // محاولة بين الاتنين: ٣ سطور بصيغة بسيطة بدل JSON — الموديلات بتفشل في الـJSON أكتر من السطور.
+  try {
+    const piped = await ask(
+      'اكتب ٣ سطور بالعربي عن الموضوع، كل سطر بالشكل ده بالظبط: كابشن قصير | جملة تعليق صوتي | english image prompt. ' +
+        'من غير ترقيم ولا شرح ولا أي كلام تاني.',
+      'الموضوع: ' + topic
+    );
+    const rows = piped
+      .split(/\n+/)
+      .map((line) => line.split('|').map((cell) => cell.trim()))
+      .filter((cells) => cells.length >= 2 && cells[0].length > 2);
+    if (rows.length) {
+      return rows.slice(0, 3).map((cells) => ({
+        caption: cells[0].slice(0, 60),
+        narration: (cells[1] || cells[0]).slice(0, 140),
+        imagePrompt: (cells[2] || cells[1] || cells[0]).slice(0, 160),
+      }));
+    }
+    problems.push('محاولة السطور رجعت فاضية');
+  } catch (error) {
+    problems.push('محاولة السطور: ' + String((error && error.message) || error).slice(0, 140));
+  }
+
   // المحاولة التانية: ٣ جمل بسيطة، والصور بتترجم لوحدها جوه generateImage.
   try {
     const plain = await ask(
@@ -5647,7 +5670,14 @@ async function planStoryScenes(topic, problems) {
   } catch (error) {
     problems.push('محاولة الجمل: ' + String((error && error.message) || error).slice(0, 140));
   }
-  return [];
+  // آخر حل: مشاهد جاهزة من غير موديل. الفيديو بيطلع بسيط، بس عمره ما يفشل
+  // عشان الموديل رجّع كلام مش مفهوم.
+  problems.push('استخدمت مشاهد جاهزة بدون موديل');
+  return [
+    { caption: topic.slice(0, 40), narration: 'الكلام النهاردة عن ' + topic + '.', imagePrompt: 'cinematic photo about ' + topic },
+    { caption: 'خطوة كل يوم', narration: 'كل يوم خطوة صغيرة بتقرّب من اللي بنحبه.', imagePrompt: 'cinematic photo of a small steady step forward, dawn light' },
+    { caption: 'الوقت بيعمل شغله', narration: 'ومع الوقت بتبان النتيجة.', imagePrompt: 'cinematic photo of calm achievement, warm evening light' },
+  ];
 }
 
 // الكابشن أول حاجة العين بتقراها، فما ينفعش يتنشر بغلطة. بنراجع التلاتة في نداء واحد
