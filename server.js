@@ -1513,17 +1513,23 @@ function conceptMapSvg(map) {
 const MAP_WORDS = /(خريطة مفاهيم|خريطه مفاهيم|خريطة ذهنية|خريطه ذهنيه|خرايط مفاهيم|خرايط ذهنيه|mind\s*map|concept\s*map|ماب مفاهيم)/;
 
 function conceptMapIntent(text) {
-  const t = reminders.normalize(String(text || ''));
-  if (!t || t.length > 160) return null;
-  if (!MAP_WORDS.test(t)) return null;
-  return { text: String(text || '') };
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!t || t.length > 1200) return null;
+  if (MAP_WORDS.test(t)) return { text: raw };
+  // ملاحظات مبعثرة + طلب خريطة: بنقبل كلمة «خريطة» لوحدها لما يكون معاها كلام كتير
+  // (يعني المستخدم بعت ملاحظاته وعايزها خريطة)، مش لما بيسأل عن معنى الخريطة.
+  const bareMap = /(خريطه|خريطة)/.test(t);
+  const organizeWords = /(حول|حوّل|نظم|رتب|لملم|جمع|خلى|خلي|اعمل|طلع|حوّلها|حولها|حوّلهم)/.test(t);
+  if (bareMap && organizeWords && raw.length > 80) return { text: raw };
+  return null;
 }
 
 async function buildConceptMap(text, attachments) {
   const system =
     'انت بتبني خريطة مفاهيم بالعربي. رد بـ JSON بس بالشكل ده: ' +
     '{"title":"عنوان الخريطة","branches":[{"name":"اسم الفرع","children":["نقطة قصيرة","نقطة قصيرة"]}]}. ' +
-    'بين 3 و6 فروع، وكل فرع من 2 لـ4 نقط قصيرة جدًا. من غير أي كلام تاني.';
+    'بين 3 و6 فروع، وكل فرع من 2 لـ4 نقط قصيرة جدًا. لو المستخدم بعت ملاحظات، نظّمها في الخريطة زي ما هي بالمعنى — ممنوع تضيف معلومة مش موجودة في ملاحظاته. من غير أي كلام تاني.';
   const user = 'اعمل خريطة مفاهيم عن: ' + text;
   for (let attempt = 0; attempt < 2; attempt++) {
     const outcome = await runWithFallback({
