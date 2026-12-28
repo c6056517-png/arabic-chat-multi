@@ -5794,7 +5794,9 @@ async function runStoryJob(jobId, topic, mode) {
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
+    const planStart = Date.now();
     let scenes = await planStoryScenes(topic, problems, mode);
+    job.timings.planMs = since(planStart);
     if (scenes.length) scenes = await polishCaptions(scenes, problems);
     if (!scenes.length) {
       const noScenes = new Error('مقدرتش أجهّز مشاهد الفيديو');
@@ -5805,6 +5807,9 @@ async function runStoryJob(jobId, topic, mode) {
     const built = [];
     const voiceUsed = [];
     const usedImages = new Set();
+    // قياس الوقت لكل مرحلة: بيخلّي التقرير أرقام مش إحساس.
+    job.timings = { startedAt: Date.now(), planMs: 0, imageMs: 0, audioMs: 0, assembleMs: 0 };
+    const since = (from) => Date.now() - from;
     // الفيديو العمودي بياخد صورة عمودية من الأول: تكبير ١٫٩× بدون قص أوضح بكتير من مربع مقصوص.
     const storyImageSize = (job.size || 'vertical') === 'horizontal' ? 'landscape' : 'portrait';
     const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
@@ -5822,6 +5827,7 @@ async function runStoryJob(jobId, topic, mode) {
       // آخر صورة اتولدت بنجاح — حتى لو فيها كتابة. بتتحفظ عشان لو المحاولات اللي بعدها
       // فشلت ما نخرجش بمشهد من غير صورة خالص.
       let lastGeneratedImage = '';
+      const imageStart = Date.now();
       try {
         for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
           if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -5855,6 +5861,7 @@ async function runStoryJob(jobId, topic, mode) {
         } catch (_) {}
       }
       if (imageUrl) usedImages.add(imageUrl);
+      job.timings.imageMs += since(imageStart);
       if (!imageUrl && lastGeneratedImage) {
         imageUrl = lastGeneratedImage;
         problems.push('صورة ' + (built.length + 1) + ': استخدمت آخر صورة اتولدت بعد فشل المحاولات');
@@ -5862,6 +5869,7 @@ async function runStoryJob(jobId, topic, mode) {
       let audioUrl = '';
       let audioMime = '';
       try {
+        const audioStart = Date.now();
         const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
         if (narration) {
           // حصة الصوت اليومية ممكن تخلص: ٣ محاولات، ولو فشلت الحالة بتقول مشهد من غير صوت.
@@ -5893,6 +5901,7 @@ async function runStoryJob(jobId, topic, mode) {
       } catch (error) {
         problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
+      job.timings.audioMs += since(audioStart);
       if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
       const builtScene = { imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) };
       built.push(builtScene);
@@ -5913,7 +5922,9 @@ async function runStoryJob(jobId, topic, mode) {
     try {
       job.status = 'rendering';
       job.stage = 'بجمع المشاهد';
+      const assembleStart = Date.now();
       const assembled = await workspace.finish();
+      job.timings.assembleMs = since(assembleStart);
       const outFile = path.join(os.tmpdir(), 'miki-story-' + jobId + '.mp4');
       await fs.promises.writeFile(outFile, assembled.buffer);
       job.file = outFile;
@@ -6000,6 +6011,7 @@ app.get('/api/video/story/status', asyncRoute(async (req, res) => {
   if (Array.isArray(job.problems)) payload.problems = job.problems;
   if (job.warning) payload.warning = job.warning;
   if (job.error) payload.error = job.error;
+  if (job.timings) payload.timings = job.timings;
   // لو التركيب خلص، بنجيب حالة الفيديو النهائي من JSON2Video.
   if (job.status === 'rendering' && job.project) {
     const videoProvider = candidatesFor(registry, 'video')[0];
