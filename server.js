@@ -5631,6 +5631,7 @@ async function runStoryJob(jobId, topic) {
     }
 
     const built = [];
+    const voiceUsed = [];
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, plain empty surfaces';
     for (const scene of scenes) {
@@ -5658,16 +5659,26 @@ async function runStoryJob(jobId, topic) {
         if (narration) {
           // حصة الصوت اليومية ممكن تخلص: ٣ محاولات، ولو فشلت الحالة بتقول مشهد من غير صوت.
           let lastAudioError = null;
-          for (let attempt = 0; attempt < 3 && !audioUrl; attempt++) {
+          for (let attempt = 0; attempt < 2 && !audioUrl; attempt++) {
             try {
-              const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
-              const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
-              const mime = String((audio && audio.mimeType) || 'audio/wav');
-              if (!base64) throw new Error('مفيش صوت راجع من TTS');
-              audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
+              // سلسلة النطق كلها: جيميناي الأول، وبعده الاحتياطي المجاني لو الحصة خلصت.
+              for (const voiceProvider of candidatesFor(registry, 'tts')) {
+                try {
+                  const audio = await adapters.tts(voiceProvider, { text: narration });
+                  const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
+                  const mime = String((audio && audio.mimeType) || 'audio/wav');
+                  if (!base64) throw new Error('مفيش صوت راجع من ' + voiceProvider.id);
+                  const ext = mime.indexOf('mpeg') >= 0 || mime.indexOf('mp3') >= 0 ? '.mp3' : '.wav';
+                  audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + ext, mime);
+                  voiceUsed.push(voiceProvider.id);
+                  break;
+                } catch (error) {
+                  lastAudioError = error;
+                }
+              }
             } catch (error) {
               lastAudioError = error;
-              await new Promise((resolve) => setTimeout(resolve, 2000));
+              await new Promise((resolve) => setTimeout(resolve, 1500));
             }
           }
           if (!audioUrl && lastAudioError) throw lastAudioError;
@@ -5687,7 +5698,7 @@ async function runStoryJob(jobId, topic) {
     job.withImage = built.filter((scene) => scene.imageUrl).length;
     job.problems = problems.slice(0, 6);
     if (job.withAudio < built.length) {
-      job.warning = 'مشهد من غير تعليق صوتي (' + job.withAudio + ' من ' + built.length + ') — حصة الصوت اليومية خلصت.';
+      job.warning = 'مشهد من غير تعليق صوتي (' + job.withAudio + ' من ' + built.length + ') — مفيش مزوّد صوت رد.';
     }
   } catch (error) {
     job.status = 'failed';

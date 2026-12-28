@@ -288,6 +288,20 @@ const PROVIDERS = [
     voiceEnv: 'GEMINI_TTS_VOICE',
   },
   {
+    // احتياطي مجاني للنطق: بيشتغل على أي نص عربي من غير مفتاح ولا حصة.
+    // مش بديل عن صوت Gemini في الجودة، لكنه أحسن من فيديو صامت.
+    id: 'gtts',
+    name: 'Google Translate TTS (مجاني، من غير مفتاح)',
+    keyEnv: null,
+    capabilities: ['tts'],
+    kind: 'gtts',
+    defaultModel: 'ar',
+    modelEnv: 'GTTS_LANG',
+    baseUrl: 'https://translate.google.com',
+    baseUrlEnv: 'GTTS_BASE_URL',
+    priority: 55,
+  },
+  {
     id: 'edge-tts',
     name: 'edge-tts (مجاني، من غير مفتاح)',
     keyEnv: null,
