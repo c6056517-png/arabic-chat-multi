@@ -5615,6 +5615,41 @@ async function planStoryScenes(topic, problems) {
   return [];
 }
 
+// الكابشن أول حاجة العين بتقراها، فما ينفعش يتنشر بغلطة. بنراجع التلاتة في نداء واحد
+// ونطلب الجملة الصح بس، ولو المراجعة نفسها فشلت بنسيب الأصل ونقول إنها ما اتراجعتش.
+async function polishCaptions(scenes, problems) {
+  const list = scenes.map((scene) => String(scene.caption || '').trim()).filter(Boolean);
+  if (!list.length) return scenes;
+  try {
+    const outcome = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الكابشنات:\n' + list.map((line, index) => (index + 1) + '. ' + line).join('\n') }],
+        attachments: [],
+        system: 'دي كابشنات فيديو بالعربي. صحّح أي غلطة إملائية أو كلمة مش عربية أو جملة مكسورة، وخلي كل كابشن قصير (٦ كلمات كحد أقصى). ' +
+          'رد بـJSON بس: {"captions":["...","...","..."]} بنفس الترتيب والعدد. لو كله سليم رجّعه زي ما هو.',
+        signal: new AbortController().signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    });
+    const parsed = parseJsonObject(String((outcome && outcome.result) || ''));
+    const fixed = parsed && Array.isArray(parsed.captions) ? parsed.captions : [];
+    if (!fixed.length) { problems.push('مراجعة الكابشن: الرد مش JSON'); return scenes; }
+    return scenes.map((scene, index) => {
+      const clean = String(fixed[index] || '').trim();
+      if (!clean) return scene;
+      if (clean !== String(scene.caption || '').trim()) problems.push('كابشن اتصلح: «' + String(scene.caption || '').slice(0, 30) + '» → «' + clean.slice(0, 30) + '»');
+      return Object.assign({}, scene, { caption: clean });
+    });
+  } catch (error) {
+    problems.push('مراجعة الكابشن فشلت: ' + String((error && error.message) || error).slice(0, 100));
+    return scenes;
+  }
+}
+
 async function runStoryJob(jobId, topic) {
   const job = storyJobs.get(jobId);
   if (!job) return;
@@ -5623,7 +5658,8 @@ async function runStoryJob(jobId, topic) {
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
-    const scenes = await planStoryScenes(topic, problems);
+    let scenes = await planStoryScenes(topic, problems);
+    if (scenes.length) scenes = await polishCaptions(scenes, problems);
     if (!scenes.length) {
       const noScenes = new Error('مقدرتش أجهّز مشاهد الفيديو');
       noScenes.problems = problems.slice(0, 6);
@@ -5633,7 +5669,7 @@ async function runStoryJob(jobId, topic) {
     const built = [];
     const voiceUsed = [];
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
-    const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, plain empty surfaces';
+    const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, no lettering on objects, no letters on blocks or toys, plain empty surfaces';
     for (const scene of scenes) {
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
