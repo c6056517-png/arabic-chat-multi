@@ -260,7 +260,7 @@ const PROVIDERS = [
     // زي رسمات الكتب بالليل، لما الوقت مش مهم.
     id: 'stable-horde',
     name: 'Stable Horde (مجاني، للدُفعة بس)',
-    keyEnv: 'STABLE_HORDE_KEY',
+    keyEnv: 'STABLE_HORDE_API_KEY',
     capabilities: ['image-batch'],
     kind: 'stable-horde',
     baseUrl: 'https://stablehorde.net/api/v2',
@@ -268,10 +268,11 @@ const PROVIDERS = [
   {
     id: 'pollinations',
     name: 'Pollinations (مجاني)',
-    keyEnv: null,
+    // المفتاح بقى إلزامي على العنوان الجديد، وبيه الصورة بتطلع من غير علامة مائية.
+    keyEnv: 'POLLINATIONS_API_KEY',
     capabilities: ['image'],
     kind: 'pollinations',
-    baseUrl: 'https://image.pollinations.ai',
+    baseUrl: 'https://gen.pollinations.ai',
     baseUrlEnv: 'POLLINATIONS_BASE_URL',
   },
   {
