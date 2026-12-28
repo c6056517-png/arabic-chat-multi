@@ -4103,7 +4103,7 @@ function shotListIntent(text) {
 function translateIntent(text) {
   const raw = String(text || '');
   const t = reminders.normalize(raw);
-  if (!/(ترجم|ترجمه|ترجمة|translate)/.test(t)) return null;
+  if (!/(ترجم|ترجمه|ترجمة|translate)/i.test(t)) return null;
   let target = 'الإنجليزي';
   if (/(للعربي|للعربيه|بالعربي|بالعربيه|إلى العربية|الى العربية)/.test(t)) target = 'العربي';
   else if (/(للافرنسي|بالفرنسي|french)/.test(t)) target = 'الفرنسي';
@@ -4112,8 +4112,19 @@ function translateIntent(text) {
   const body = raw
     .replace(/^[\s\S]*?(?:ترجم|ترجمه|ترجمة|translate)\s*(?:لي|لى|ه|ها)?\s*(?:للعربي|للعربيه|بالعربي|بالعربيه|للافرنسي|بالفرنسي|للتركي|بالتركي|للالماني|بالالماني|إلى العربية|الى العربية|للانجليزي|للإنجليزي|بالانجليزي|بالإنكليزي)?\s*[:\-]?\s*/i, '')
     .trim();
-  if (body.length < 2) return null;
-  return { text: body, target: target };
+  // سطر الطلب ممكن يفضل منه كلام زي «ده للإنجليزي» — بنشيله بدل ما يتحسب جزء من النص.
+  const fillerWord = /^(?:ده|دي|كده|كدا|لي|لى|ها|النص|الملف|الكلام|دلوقتي|من|فضلك|لو|سمحت|please|كله|to|into|ترجم|ترجمه|ترجمة|translate)$/;
+  const targetWord = /^(?:للعربي|للعربيه|بالعربي|بالعربيه|للافرنسي|بالفرنسي|للتركي|بالتركي|للالماني|بالالماني|للانجليزي|بالانجليزي|بالانكليزي|عربي|انجليزي|english|arabic|french|turkish|german)$/;
+  const instructionOnly = (line) => {
+    const words = reminders.normalize(line).replace(/[^\u0600-\u06FFA-Za-z\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    return words.every((word) => fillerWord.test(word) || targetWord.test(word));
+  };
+  const bodyLines = body.split(/\n/);
+  while (bodyLines.length && instructionOnly(bodyLines[0])) bodyLines.shift();
+  const cleanBody = bodyLines.join('\n').trim();
+  // ممكن الطلب كله يكون «ترجملي الملف ده» — ساعتها مفيش نص، والمرفق هو اللي بيتترجم.
+  return { text: cleanBody, target: target };
 }
 
 // ---------- ترجمة الملفات مع قفل التنسيق ----------
@@ -9603,7 +9614,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     }
   }
-  if (translateReq && !attachments.length) {
+  if (translateReq && !attachments.length && translateReq.text.length >= 2) {
     send({ status: 'بترجم…' });
     // نص منسّق (عناوين/نقط/جداول) بيتترجم سطر بسطر عشان التنسيق يفضل زي ما هو.
     const pastedLines = structureSplit(translateReq.text);
