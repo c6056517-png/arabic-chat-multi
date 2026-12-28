@@ -6596,9 +6596,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
       const saved = await store.addDecision(decOwner, decisionCmd);
       if (!saved) return finish({ done: true, reply: 'اكتب القرار نفسه بعد كلمة «سجل قرار:».', provider: 'ميكي', provider_name: 'ميكي' });
+      const parts = ['سجلت القرار برقم ' + saved.id + '.'];
+      if (decisionCmd.reason) parts.push('السبب اتحفظ.');
+      if (decisionCmd.alternatives) parts.push('البدائل اتحفظت.');
+      parts.push('قوللي «قراراتي» تشوفه، أو «وريني قرار ' + saved.id + '» لتفاصيله.');
       return finish({
         done: true,
-        reply: 'سجلت القرار (رقم ' + saved.id + '):\n' + decisionText({ decision: decisionCmd.decision, reason: decisionCmd.reason, alternatives: decisionCmd.alternatives }, 0),
+        reply: parts.join(' '),
         provider: 'ميكي',
         provider_name: 'ميكي',
       });
