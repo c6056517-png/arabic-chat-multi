@@ -3439,6 +3439,34 @@ async function searchAndAnswer(question, options) {
   if (pages.length && topicWords.length) {
     const matched = pages.filter((page) => topicWords.some((word) => (String(page.title || '') + ' ' + String(page.text || '')).indexOf(word) > -1));
     if (!matched.length) {
+      // مفيش صفحة عن الموضوع: بدل «ملقتش» الجافة، بنجاوب من معرفتنا ونقول
+      // بصراحة إن ده مش من مصدر متحقق — المستخدم محتاج إجابة مش اعتذار.
+      let knowledge = '';
+      try {
+        const out = await runWithFallback({
+          registry,
+          capability: 'chat',
+          attachments: [],
+          run: (provider) => adapters.chat(provider, {
+            messages: [{ role: 'user', content: question }],
+            attachments: [],
+            system: 'جاوب السؤال ده بالعامية المصرية في ٣ سطور كحد أقصى، من معرفتك العامة. لو مش متأكد قول إنك مش متأكد. ممنوع أي مقدمات أو اعتذارات.',
+            signal: new AbortController().signal,
+          }),
+          emptyMessage: '',
+          allFailedMessage: '',
+        });
+        knowledge = String((out && out.result) || '').trim();
+      } catch (_) {
+        knowledge = '';
+      }
+      if (knowledge) {
+        return {
+          reply: 'مفيش مصدر على النت أقدر أتأكد منه للسؤال ده، فده من معرفتي العامة ومش من مصدر متحقق:\n' + knowledge,
+          sources: [],
+          opened: opened,
+        };
+      }
       return {
         reply: 'ملقتش حاجة عن الموضوع ده في الصفحات اللي قدرت أفتحها، ومش هخمّن. جرّب تسألني بصيغة تانية أو ابعتلي لينك الصفحة.',
         sources: [],
