@@ -5791,6 +5791,9 @@ async function runStoryJob(jobId, topic, mode) {
   if (!job) return;
   job.status = 'running';
   const problems = [];
+  // قياس الوقت لكل مرحلة: بيخلّي التقرير أرقام مش إحساس.
+  job.timings = { startedAt: Date.now(), planMs: 0, imageMs: 0, audioMs: 0, assembleMs: 0 };
+  const since = (from) => Date.now() - from;
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
@@ -5807,9 +5810,6 @@ async function runStoryJob(jobId, topic, mode) {
     const built = [];
     const voiceUsed = [];
     const usedImages = new Set();
-    // قياس الوقت لكل مرحلة: بيخلّي التقرير أرقام مش إحساس.
-    job.timings = { startedAt: Date.now(), planMs: 0, imageMs: 0, audioMs: 0, assembleMs: 0 };
-    const since = (from) => Date.now() - from;
     // الفيديو العمودي بياخد صورة عمودية من الأول: تكبير ١٫٩× بدون قص أوضح بكتير من مربع مقصوص.
     const storyImageSize = (job.size || 'vertical') === 'horizontal' ? 'landscape' : 'portrait';
     const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
