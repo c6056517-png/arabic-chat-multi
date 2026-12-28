@@ -555,10 +555,17 @@ function rapIntent(text) {
   if (!raw) return null;
   const t = reminders.normalize(raw);
   if (!/(راب|قافيه|قافية|وزن|بار|flow|rhyme|ليريكس|كلمات اغنية|كلمات أغنيه)/i.test(t)) return null;
-  // بنشيل أمر الطلب ونسيب السطور نفسها.
-  const body = raw
-    .replace(/^[\s\S]*?(?:ساعدني\s+في\s+الراب|راجع\s+الراب|الراب|القافية|قافية|الوزن|وزن)\s*[:：]?\s*/i, '')
-    .trim();
+  // بنشيل أمر الطلب ونسيب السطور نفسها. سطر الطلب بيتعرف من صيغته (أمر + كلمة راب/قافية/وزن،
+  // أو سطر بينتهي بنقطتين) عشان مايتحسبش سطر شعر ويطلع «سطر لوحده» غلط.
+  const allLines = raw.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const looksLikeRequest = (line) => {
+    if (/[:：]\s*$/.test(line)) return true;
+    return /^(?:اكتب|اكتبلي|اكتبلى|اكتبهالي|اعمل|اعملي|اعملى|ساعدني|ساعدنى|راجع|راجعلي|حلل|حللي|اقترح|اقترحي|عايز|عاوز|محتاج|ممكن|قولي|شوف|خد|خلي|عندي)/.test(line)
+      && /(راب|قافي|وزن|بار|flow|rhyme|ليريكس)/i.test(line);
+  };
+  let kept = allLines.filter((line) => !looksLikeRequest(line));
+  if (!kept.length) kept = allLines;
+  const body = kept.join('\n').trim();
   return { text: body, raw };
 }
 
