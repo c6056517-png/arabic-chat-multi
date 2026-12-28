@@ -5700,6 +5700,10 @@ function dataUrlBuffer(value) {
 const storyQueue = [];
 let storyBusy = false;
 
+function storyIsBusy() {
+  return storyBusy || storyQueue.length > 0;
+}
+
 function startStoryJob(jobId, topic) {
   storyQueue.push({ jobId: jobId, topic: topic });
   pumpStoryQueue();
@@ -5903,6 +5907,7 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
   if (!topic) throw new ApiError(400, 'اكتب موضوع الفيديو.');
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
+  if (storyIsBusy()) throw new ApiError(429, 'فيه فيديو بيتجهّز دلوقتي، استنى شوية.');
   const jobId = newStoryJob();
   startStoryJob(jobId, topic);
   res.json({ ok: true, job: jobId, status: 'queued' });
@@ -7064,6 +7069,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     if (!storyProviderPlain || storyProviderPlain.kind !== 'json2video') {
       return res.json({ reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
+    if (storyIsBusy()) return res.json({ reply: 'فيه فيديو بيتجهّز دلوقتي، استنى شوية وجرّب تاني بعد دقيقة.', provider: 'ميكي', provider_name: 'ميكي' });
     const storyJobPlain = newStoryJob();
     startStoryJob(storyJobPlain, storyTopicPlain);
     return res.json({
@@ -7911,6 +7917,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (!storyProviderStream || storyProviderStream.kind !== 'json2video') {
       return finish({ done: true, reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
+    if (storyIsBusy()) return finish({ done: true, reply: 'فيه فيديو بيتجهّز دلوقتي، استنى شوية وجرّب تاني بعد دقيقة.', provider: 'ميكي', provider_name: 'ميكي' });
     const storyJobStream = newStoryJob();
     startStoryJob(storyJobStream, storyTopicStream);
     return finish({

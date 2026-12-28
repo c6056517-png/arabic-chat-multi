@@ -1391,6 +1391,7 @@
     node.bubble.appendChild(line);
     scrollDown();
     var tries = 0;
+    var missed = 0;
     function giveUp(message) {
       clearInterval(timer);
       line.textContent = message;
@@ -1412,9 +1413,12 @@
       fetch('/api/video/story/status?job=' + encodeURIComponent(jobId))
         .then(function (res) {
           if (!res.ok) {
-            giveUp('الشغل ده ضاع (السيرفر عمل restart غالبًا). ابعت الطلب تاني.');
+            // ٤٠٤ وقت الـrestart مش معناه إن الشغل ضاع: بنستنى شوية قبل ما نحكم.
+            missed = (missed || 0) + 1;
+            if (missed >= 6) giveUp('الشغل ده ضاع (السيرفر عمل restart غالبًا). ابعت الطلب تاني.');
             return null;
           }
+          missed = 0;
           return res.json();
         })
         .then(function (state) {
