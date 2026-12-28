@@ -6779,7 +6779,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       ? Math.max(defaultWatchdogMs, 100000)
       : ((earlyHandwriting || imageOnlyRequest || earlyFileQuestions)
         ? Math.max(defaultWatchdogMs, 60000)
-        : (earlyHeavyChart ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs)));
+        : (earlyHeavyChart ? Math.max(defaultWatchdogMs, 90000) : defaultWatchdogMs)));
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
   const alreadyWaited = Math.max(0, Date.now() - (req.startedAt || Date.now()));
   const watchdogDelay = Math.max(6000, watchdogMs - alreadyWaited);
@@ -7710,14 +7710,19 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const mapReq = conceptMapIntent(lastUserText);
   if (mapReq) {
     send({ status: 'برسم خريطة المفاهيم…' });
-    const map = await buildConceptMap(lastUserText, attachments);
+    let map = null;
+    try {
+      map = await withTimeout(buildConceptMap(lastUserText, attachments), 30000, 'concept-map');
+    } catch (_) {
+      map = null;
+    }
     if (!map) {
       return finish({ error: 'مقدرتش أبني خريطة المفاهيم دلوقتي، جرّب تاني أو حدد الموضوع أكتر.' });
     }
     let mapImage = null;
     try {
-      const png = await files.htmlToImage(conceptMapHtml(map), { width: 1080 });
-      mapImage = 'data:image/png;base64,' + png.toString('base64');
+      const png = await withTimeout(files.htmlToImage(conceptMapHtml(map), { width: 1080 }), 20000, 'concept-map-image');
+      mapImage = png ? 'data:image/png;base64,' + png.toString('base64') : null;
     } catch (error) {
       mapImage = null;
     }
