@@ -6584,7 +6584,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         }
         return finish({
           done: true,
-          reply: 'قراراتك (' + rows.length + '):\n' + rows.map((row, index) => decisionText(row, index + 1)).join('\n\n'),
+          reply: 'قراراتك (' + rows.length + '):\n' + rows.map((row) => '#' + row.id + '\n' + decisionText(row, 0)).join('\n\n') + '\n\n(«وريني قرار ' + rows[0].id + '» يجيب تفاصيل أول قرار)',
           provider: 'ميكي',
           provider_name: 'ميكي',
         });
