@@ -549,6 +549,56 @@ function decisionText(row, index) {
   return lines.join('\n');
 }
 
+// ---------- مساعد الراب: قافية ووزن من غير اختراع ----------
+function rapIntent(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const t = reminders.normalize(raw);
+  if (!/(راب|قافيه|قافية|وزن|بار|flow|rhyme|ليريكس|كلمات اغنية|كلمات أغنيه)/i.test(t)) return null;
+  // بنشيل أمر الطلب ونسيب السطور نفسها.
+  const body = raw
+    .replace(/^[\s\S]*?(?:ساعدني\s+في\s+الراب|راجع\s+الراب|الراب|القافية|قافية|الوزن|وزن)\s*[:：]?\s*/i, '')
+    .trim();
+  return { text: body, raw };
+}
+
+function normalizeEnding(word) {
+  return String(word || '')
+    .replace(/[\u064B-\u0652\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\u0600-\u06FF]/g, '');
+}
+
+function analyzeRhyme(lines) {
+  const rows = lines.map((line, index) => {
+    const words = String(line).trim().split(/\s+/).filter(Boolean);
+    const last = words[words.length - 1] || '';
+    const ending = normalizeEnding(last).slice(-2);
+    return { index: index + 1, line: String(line).trim(), last, ending };
+  });
+  const groups = {};
+  rows.forEach((row) => {
+    if (!row.ending) return;
+    groups[row.ending] = groups[row.ending] || [];
+    groups[row.ending].push(row.index);
+  });
+  return { rows, groups };
+}
+
+function rapReport(analysis) {
+  const lines = ['تحليل القافية (من آخر حرفين في كل سطر):'];
+  analysis.rows.forEach((row) => {
+    const mates = (analysis.groups[row.ending] || []).filter((n) => n !== row.index);
+    lines.push(row.index + '. ' + (row.last || '(سطر فاضي)') + ' ← نهاية «' + (row.ending || '-') + '»' + (mates.length ? ' — بتقافي مع ' + mates.join('، ') : ' — مفيش سطر تاني بنفس النهاية'));
+  });
+  const lonely = analysis.rows.filter((row) => (analysis.groups[row.ending] || []).length === 1);
+  if (lonely.length) lines.push('', 'سطور لوحدها (محتاجة شريك في القافية): ' + lonely.map((row) => row.index).join('، '));
+  else lines.push('', 'كل السطور ليها شريك في القافية.');
+  return lines.join('\n');
+}
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -6570,6 +6620,43 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     const lines = hits.map((hit, index) => (index + 1) + '. [' + hit.title + '] …' + hit.snippet + '…');
     return finish({ done: true, reply: 'لقيت «' + term + '» في ' + hits.length + ' موضع:\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // مساعد الراب: تحليل قافية حقيقي من الكلام نفسه، وبعده اقتراحات من الموديل.
+  const rapReq = rapIntent(lastUserText);
+  if (rapReq) {
+    const rapLines = String(rapReq.text || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
+    if (rapLines.length < 2) {
+      return finish({
+        done: true,
+        reply: 'ابعتلي السطور نفسها (كل سطر في سطر) وأنا أحلل القافية وأقولك مين بيقافي مع مين، وبعدها أقترح بدائل. مثال:\nسطر أول كلام\nسطر تاني كلام',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const analysis = analyzeRhyme(rapLines);
+    const report = rapReport(analysis);
+    send({ status: 'بحلل القافية…' });
+    const suggestions = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'السطور:\n' + rapLines.join('\n') }],
+        attachments: [],
+        system: 'انت مساعد كتابة راب مصري. للمستخدم سطور، وعايز بدائل قافية. اقترح لكل سطر (اللي محتاج) ٣ كلمات قافية بالعامية المصرية تناسب نهايته، وسيب الاختيار له. ممنوع تأليف سطور كاملة بدل سطوره، وممنوع تقول إن الوزن مظبوط أو غلط من غير ما تشرح السبب. بالعامية، مختصر.',
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const tips = String((suggestions && suggestions.result) || '').trim();
+    return finish({
+      done: true,
+      reply: report + (tips ? '\n\nاقتراحات:\n' + tips : ''),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // دفتر القرارات: تسجيل قرار بسببه وبدائله، وعرضه بعدين.
