@@ -27,6 +27,15 @@ const files = require('./lib/files');
 const store = require('./lib/store');
 const sourceCheck = require('./lib/source-check');
 const mapPdf = require('./lib/map-pdf');
+
+// حماية من وقوع العملية كلها: خطأ غير متلقط في أي مكان كان بيوقّع الخدمة
+// والمستخدم يشوف 502 على كل حاجة. بنسجله ونكمّل بدل ما نموت.
+process.on('unhandledRejection', (reason) => {
+  try { console.log('[guard] unhandledRejection: ' + String((reason && reason.message) || reason).slice(0, 300)); } catch (_) {}
+});
+process.on('uncaughtException', (error) => {
+  try { console.log('[guard] uncaughtException: ' + String((error && error.stack) || error).slice(0, 600)); } catch (_) {}
+});
 const { normalizeSources } = require('./lib/sources');
 
 // آخر ملف/صورة اتبعتت من كل مستخدم — عشان «اسأل الملف» يشتغل على أسئلة المتابعة.
