@@ -5866,10 +5866,10 @@ async function runStoryJob(jobId, topic, mode) {
         imageUrl = lastGeneratedImage;
         problems.push('صورة ' + (built.length + 1) + ': استخدمت آخر صورة اتولدت بعد فشل المحاولات');
       }
+      const audioStart = Date.now();
       let audioUrl = '';
       let audioMime = '';
       try {
-        const audioStart = Date.now();
         const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
         if (narration) {
           // حصة الصوت اليومية ممكن تخلص: ٣ محاولات، ولو فشلت الحالة بتقول مشهد من غير صوت.
