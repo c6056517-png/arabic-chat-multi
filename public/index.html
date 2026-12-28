@@ -149,6 +149,7 @@
   .md-list li { margin: 2px 0; }
   .map-wrap { margin: 8px 0; overflow-x: auto; background: #fff; border-radius: 12px; padding: 4px; }
   .map-wrap svg { display: block; max-width: 100%; height: auto; }
+  .map-stage { display: block; }
   .map-wrap .map-branch:hover rect { fill: #cbd5e1; }
   .map-hint { font-size: 11.5px; opacity: .7; margin-top: 4px; }
   .map-foot { margin-top: 6px; }
@@ -1199,11 +1200,14 @@
   // خريطة المفاهيم بتتحط كـ SVG جوه الفقاعة عشان الفروع تبقى قابلة للضغط.
   function mapBlock(svg, spec, collapsed) {
     var wrap = el('div', 'map-wrap');
+    // الرسم في حاوية لوحده عشان إعادة الرسم ما تمسحش الأزرار ولوحة المعنى.
+    var stage = el('div', 'map-stage');
+    wrap.appendChild(stage);
     var state = Array.isArray(collapsed) ? collapsed.slice() : [];
     function draw(markup) {
-      wrap.innerHTML = markup;
+      stage.innerHTML = markup;
       // قاموس الخريطة: أي نقطة تتضغط يطلع معناها تحت الخريطة.
-      Array.prototype.forEach.call(wrap.querySelectorAll('.map-term'), function (group) {
+      Array.prototype.forEach.call(stage.querySelectorAll('.map-term'), function (group) {
         group.addEventListener('click', function () {
           var term = group.getAttribute('data-term');
           if (!term) return;
@@ -1233,7 +1237,7 @@
           });
         });
       });
-      Array.prototype.forEach.call(wrap.querySelectorAll('.map-branch'), function (group) {
+      Array.prototype.forEach.call(stage.querySelectorAll('.map-branch'), function (group) {
         group.addEventListener('click', function () {
           var index = Number(group.getAttribute('data-branch'));
           if (!isFinite(index)) return;
