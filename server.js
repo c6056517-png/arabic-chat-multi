@@ -6401,19 +6401,24 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length) {
-    const plain = await runWithFallback({
-      registry,
-      capability: 'chat',
-      attachments: [],
-      run: (provider) => adapters.chat(provider, {
-        messages: usable.slice(-20),
+    let plain = null;
+    // محاولتين: مزوّد مجاني بيرجّع فاضي أحيانًا (حد المعدل)، ومش صح نسيب الكلام العادي يسقط على مسار البحث.
+    for (let attempt = 0; attempt < 2 && !plain; attempt += 1) {
+      plain = await runWithFallback({
+        registry,
+        capability: 'chat',
         attachments: [],
-        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
-        signal: workController.signal,
-      }),
-      emptyMessage: '',
-      allFailedMessage: '',
-    }).catch(() => null);
+        run: (provider) => adapters.chat(provider, {
+          messages: usable.slice(-20),
+          attachments: [],
+          system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+          signal: workController.signal,
+        }),
+        emptyMessage: '',
+        allFailedMessage: '',
+      }).catch(() => null);
+      if (plain && !String(plain.result || '').trim()) plain = null;
+    }
     let plainOut = String((plain && plain.result) || '').trim();
     // لو الموديل طلب صورة جوه رده، بنعملها ونبعت الصورة بدل النص.
     const plainImagePrompt = plainOut ? extractActionPrompt(plainOut) : null;
