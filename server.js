@@ -6327,6 +6327,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const lastUserText = usable[usable.length - 1].content;
   try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
 
+  // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
+  let userCountry = '';
+  try {
+    if (req.mikiUser && req.mikiUser.sub) {
+      const profile = await store.getUser(req.mikiUser.sub).catch(() => null);
+      userCountry = (profile && profile.country) || '';
+    }
+  } catch (_) {}
+
   // الرفض الصريح أول حاجة: قبل أي سؤال توضيحي وقبل أي توجيه.
   const refusal = hardRefusal(lastUserText);
   if (refusal) {
@@ -6494,14 +6503,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
-  let userCountry = '';
-  try {
-    if (req.mikiUser && req.mikiUser.sub) {
-      const profile = await store.getUser(req.mikiUser.sub).catch(() => null);
-      userCountry = (profile && profile.country) || '';
-    }
-  } catch (_) {}
   // لينك في الرسالة: بنفتح الصفحة فعلًا. ممنوع نلخص حاجة مش مقروءة.
   const linkMatch = String(lastUserText || '').match(/https?:\/\/[^\s<>"']+/i);
   if (linkMatch) {
