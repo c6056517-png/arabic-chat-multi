@@ -623,6 +623,10 @@ function hardRefusal(text) {
 function identityQuestionIntent(text) {
   const t = reminders.normalize(String(text || '')).trim();
   if (!t) return false;
+  // الصيغة المركبة: «انتا مين وانت اسمك اي» — سؤالين في جملة واحدة، وكانت بتعدي
+  // وتتحول لطلب تسمية باسم «اي». أي «انت/انتا/إنت» + «مين» أو «اسمك» = سؤال هوية.
+  if (/(?:^|\s)(?:انت|انتا|انتى|انتي|إنت|أنت)(?:\s|$)/.test(t) && /(?:^|\s)(?:مين|اسمك|اسم\s+ايه|اسم\s+إيه)(?:\s|$)/.test(t)) return true;
+  if (/(?:^|\s)مين\s+(?:انت|انتا|انتى|انتي|إنت|أنت)(?:\s|$)/.test(t)) return true;
   if (/^(?:انت\s+مين|مين\s+انت|اسمك\s+(?:ايه|إيه|ايش)|مين\s+سماك|انت\s+ايه|انت\s+إيه)\s*[؟?!.\s]*$/i.test(t)) return true;
   // سؤال عن الاسم بصيغة كلام عادي: «انا بسالك اسمك»، «قولي اسمك»، «اسمك إيه يا ميكي».
   if (/(?:بسالك|بسألك|سألتك|سألت|قولي|قولّي|عايز\s+أعرف|عايز\s+اعرف|ممكن\s+أعرف|ممكن\s+اعرف)\s+(?:لي\s+)?اسمك/.test(t)) return true;
@@ -6210,7 +6214,7 @@ function renameRequest(text) {
   // «انا بسالك اسمك» سؤال، مش أمر تسمية — كان بيعيّن الاسم «اب» وده عيب.
   if (identityQuestionIntent(text)) return '';
   const t = reminders.normalize(text);
-  const m = t.match(/(?:انا هسميك|هسميك|اسمك|هتنادي|هناديك)\s+([\u0600-\u06FF]{2,15})/);
+  const m = t.match(/(?:انا\s+هسميك|هسميك|هتنادي|هناديك|خلي\s+اسمك|غير\s+اسمك\s+ل|سمي\s+نفسك)\s+(?:بـ?\s*)?([\u0600-\u06FF]{2,15})/);
   if (!m || !m[1]) return '';
   const name = m[1].replace(/[.،!؟]/g, '').trim();
   if (!name || name === 'ميكي') return '';
@@ -7338,16 +7342,33 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
   if (aiIntent && aiIntent.action === 'اسم') {
-    return finish({ done: true, reply: 'أنا ميكي. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.', provider: 'ميكي', provider_name: 'ميكي' });
+    return finish({ done: true, reply: 'أنا ميكي. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.', provider: 'ميكي', provider_name: 'ميكي', name: 'ميكي' });
   }
-  if (aiIntent && aiIntent.action === 'تسمية' && aiIntent.name) {
+  // سؤال الهوية قبل أي تصنيف تاني: أي صيغة «مين انت» أو «اسمك ايه» ترد «أنا ميكي»
+  // وما تلمسش الاسم المحفوظ.
+  if (!attachments.length && identityQuestionIntent(lastUserText)) {
     return finish({
       done: true,
-      reply: 'تمام، من دلوقتي اسمي ' + aiIntent.name + '. نادّي براحتك.',
+      reply: 'أنا ميكي، مساعدك هنا. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.',
       provider: 'ميكي',
       provider_name: 'ميكي',
-      name: aiIntent.name,
+      name: 'ميكي',
     });
+  }
+  // تسمية: تصنيف الموديل لوحده مش كفاية (كان بيعيّن الاسم «اي» و«عفترت» من سؤال).
+  // لازم المستخدم يقول صيغة أمر واضحة بنفسه، وإلا بنعتبرها سؤال عادي.
+  if (aiIntent && aiIntent.action === 'تسمية') {
+    const wantedRename = renameRequest(lastUserText);
+    if (wantedRename) {
+      return finish({
+        done: true,
+        reply: 'تمام، من دلوقتي اسمي ' + wantedRename + '. نادّي براحتك.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        name: wantedRename,
+      });
+    }
+    aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
   // طلب صورة: بنولّدها على طول. ممنوع أسئلة توضيحية عن «لصالح مين» أو الحجم أو المستثنى.
   if (aiIntent && aiIntent.action === 'صور' && !attachments.length) {

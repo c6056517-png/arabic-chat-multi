@@ -2595,10 +2595,12 @@
     if (!clean && pending.length === 0) return;
 
     // «انا هسميك جمعه» / «اسمك كذا»: بنحفظ الاسم مع المستخدم ويفضل بعد الريفريش.
-    var renamed = clean.match(/(?:انا\s+هسميك|هسميك|اسمك|هتنادي\s+بـ?|هناديك)\s+([\u0600-\u06FF]{2,15})/);
+    // «اسمك» لوحدها مش أمر تسمية: «اسمك ايه» كان بيخلي الاسم «ايه». صيغة الأمر بس.
+    var renamed = clean.match(/(?:انا\s+هسميك|هسميك|هتنادي\s+بـ?|هناديك|خلي\s+اسمك|غير\s+اسمك\s+ل|سمي\s+نفسك)\s+(?:بـ\s*)?([\u0600-\u06FF]{2,15})/);
     if (renamed && renamed[1]) {
       var wanted = renamed[1].replace(/[.،!؟]/g, '').trim();
-      if (wanted && wanted !== 'ميكي') {
+      var notAName = /^(?:اي|ايه|إيه|ايش|إيش|مين|شنو|انت|انتا|إنت|أنت|اسمك|كده|ده|لسه|مش)$/;
+      if (wanted && wanted !== 'ميكي' && !notAName.test(wanted)) {
         settings.name = wanted;
         saveSettings();
       }
@@ -3392,6 +3394,12 @@
         Object.keys(base).forEach(function (key) {
           if (saved && typeof saved[key] === 'string') base[key] = saved[key];
         });
+        // اسم مساعد متخزن من سؤال («اسمك اي» -> «اي»، «مين عفترت» -> «عفترت») بيتشال.
+        var badAssistantName = /^(?:اي|ايه|إيه|ايش|إيش|مين|شنو|انت|انتا|إنت|أنت|اسمك|كده|ده|لسه|مش)$/;
+        if (base.name && (badAssistantName.test(String(base.name).trim()) || String(base.name).trim().length < 2)) {
+          base.name = DEFAULT_SETTINGS.name;
+          try { localStorage.setItem(settingsKey(), JSON.stringify(base)); } catch (error) { /* خلاص */ }
+        }
       }
     } catch (error) { /* خلاص */ }
     return base;
