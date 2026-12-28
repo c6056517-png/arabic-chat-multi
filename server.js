@@ -7341,8 +7341,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (aiIntent && aiIntent.action === 'بحث' && !/(ابحث|دور\s+لي|دور\s+على|دورلي|دور\s+في\s+الويب|دور\s+في\s+النت|اعمل\s+بحث|هات\s+لينك|لينكات|شوف\s+في\s+النت)/i.test(reminders.normalize(lastUserText))) {
     aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
-  if (aiIntent && aiIntent.action === 'اسم') {
+  // «اسم» من التصنيف مش كفاية: «مين عفترت» كان بيترد عليها «أنا ميكي» وهي سؤال عن حاجة تانية.
+  if (aiIntent && aiIntent.action === 'اسم' && identityQuestionIntent(lastUserText)) {
     return finish({ done: true, reply: 'أنا ميكي. اسألني أي حاجة، أو ابعتلي صورة أو ملف وأنا أساعدك.', provider: 'ميكي', provider_name: 'ميكي', name: 'ميكي' });
+  }
+  if (aiIntent && aiIntent.action === 'اسم') {
+    aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
   // سؤال الهوية قبل أي تصنيف تاني: أي صيغة «مين انت» أو «اسمك ايه» ترد «أنا ميكي»
   // وما تلمسش الاسم المحفوظ.
