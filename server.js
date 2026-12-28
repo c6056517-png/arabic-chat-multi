@@ -8226,7 +8226,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     await store.saveProgress(store.ownerOf(req), quizTable).catch(() => {});
     return finish({
       done: true,
-      reply: quizReplyFor(questions.length),
+      reply: quizReplyFor(questions.length) + '\n\n' + renderQuizText(questions),
       provider: 'ميكي',
       provider_name: 'ميكي',
       progress: quizTable,
