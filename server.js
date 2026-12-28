@@ -5754,7 +5754,8 @@ async function runStoryJob(jobId, topic) {
       if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
       built.push({ imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) });
     }
-    if (!built.some((scene) => scene.imageDataUrl)) throw new Error('مفيش ولا صورة اتجهزت');
+    // مشهد من غير صورة مش بيوقف الفيديو: بيتعمل بخلفية داكنة وباقي المشاهد زي ما هي.
+    if (!built.some((scene) => scene.imageDataUrl)) problems.push('مفيش ولا صورة اتجهزت — الفيديو هيتعمل بخلفية داكنة');
     job.scenes = built.length;
     job.withAudio = built.filter((scene) => scene.audioBase64).length;
     job.withImage = built.filter((scene) => scene.imageDataUrl).length;
@@ -5797,6 +5798,7 @@ async function runStoryJob(jobId, topic) {
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('التركيب المحلي فشل ومفيش مزوّد فيديو احتياطي');
     const uploaded = [];
     for (const scene of built) {
+      if (!scene.imageDataUrl) continue;
       const imageBuffer = dataUrlBuffer(scene.imageDataUrl);
       const imageUrl = imageBuffer
         ? await adapters.json2videoUpload(videoProvider, imageBuffer, 'scene-' + uploaded.length + '.jpg', 'image/jpeg')
