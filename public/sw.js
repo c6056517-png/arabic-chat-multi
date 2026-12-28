@@ -2,7 +2,7 @@
 
 // ميكي بيشتغل من غير نت (بند ١١/٦٩): بنخزّن هيكل الصفحة، والرسايل المحفوظة
 // على الجهاز بتفضل تظهر. أي حاجة محتاجة السيرفر بتقول «مفيش نت» بدل ما تعلّق.
-const CACHE = 'miki-shell-v2';
+const CACHE = 'miki-shell-v3';
 const SHELL = ['/', '/index.html', '/privacy.html', '/terms.html'];
 
 self.addEventListener('install', (event) => {
@@ -43,7 +43,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // الصفحة والملفات: الكاش الأول، وبنحدّثه في الخلفية.
+  // صفحة التطبيق: الشبكة الأول دايمًا. الكاش-الأول كان بيخلي المستخدم يشوف نسخة قديمة
+  // ويقول إن الميزة مش موجودة، وهو مش غلطان.
+  const isPage = request.mode === 'navigate' || url.pathname === '/' || /\.html?$/i.test(url.pathname);
+  if (isPage) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            caches.open(CACHE).then((cache) => cache.put(request, response.clone())).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((hit) => hit || caches.match('/index.html')))
+    );
+    return;
+  }
+
+  // باقي الملفات: الكاش الأول، وبنحدّثه في الخلفية.
   event.respondWith(
     caches.match(request).then((hit) => {
       if (hit) {
