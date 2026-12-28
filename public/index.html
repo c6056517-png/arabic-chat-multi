@@ -2321,7 +2321,7 @@
     }
     var payload = {
       conversationId: currentConversationId,
-      settings: Object.assign({}, settings, { voice: chosenVoice || '', userName: settings.userName || '', name: settings.name || '' }),
+      settings: Object.assign({}, settings, { voice: chosenVoice || '', userName: settings.userName || '', name: settings.name || '', nameSource: settings.nameSource || '' }),
       nowMs: Date.now(),
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       messages: history.map(function (entry) {
@@ -2602,6 +2602,7 @@
       var notAName = /^(?:اي|ايه|إيه|ايش|إيش|مين|شنو|انت|انتا|إنت|أنت|اسمك|كده|ده|لسه|مش)$/;
       if (wanted && wanted !== 'ميكي' && !notAName.test(wanted)) {
         settings.name = wanted;
+        settings.nameSource = 'explicit';
         saveSettings();
       }
     }
@@ -3394,11 +3395,13 @@
         Object.keys(base).forEach(function (key) {
           if (saved && typeof saved[key] === 'string') base[key] = saved[key];
         });
-        // اسم مساعد متخزن من سؤال («اسمك اي» -> «اي»، «مين عفترت» -> «عفترت») بيتشال.
-        var badAssistantName = /^(?:اي|ايه|إيه|ايش|إيش|مين|شنو|انت|انتا|إنت|أنت|اسمك|كده|ده|لسه|مش)$/;
-        if (base.name && (badAssistantName.test(String(base.name).trim()) || String(base.name).trim().length < 2)) {
+        if (saved && typeof saved.nameSource === 'string') base.nameSource = saved.nameSource;
+        // اسم المساعد مايتغيرش إلا بأمر تسمية صريح من المستخدم. أي اسم متخزن من سؤال
+        // («اسمك اي» -> «اي»، «مين عفترت» -> «عفترت») بيترجع «ميكي» على طول.
+        var nameSource = (saved && typeof saved.nameSource === 'string') ? saved.nameSource : '';
+        if (nameSource !== 'explicit') {
           base.name = DEFAULT_SETTINGS.name;
-          try { localStorage.setItem(settingsKey(), JSON.stringify(base)); } catch (error) { /* خلاص */ }
+          base.nameSource = '';
         }
       }
     } catch (error) { /* خلاص */ }
