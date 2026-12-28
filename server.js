@@ -7314,6 +7314,53 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // «اسأل الملف»: أسئلة الملف نفسه بيجاوب عليها، وكل سؤال بدليله من صفحة.
+  const fileQuestionsReq = fileQuestionsIntent(lastUserText);
+  if (fileQuestionsReq) {
+    let questionsFiles = attachments;
+    if (!questionsFiles.length) {
+      try {
+        const rememberedQuestionsFiles = recallFiles(store.ownerOf(req));
+        if (rememberedQuestionsFiles.length) questionsFiles = rememberedQuestionsFiles;
+      } catch (_) {}
+    }
+    if (!questionsFiles.length) {
+      return finish({
+        done: true,
+        reply: 'ابعتلي الملف الأول (PDF أو صورة) وبعدها اطلب «أسئلة الملف» وأنا أطلّع الأسئلة اللي الملف نفسه بيجاوب عليها، وكل سؤال جنبه الصفحة والجملة اللي بتحله.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const questionsSource = await extractSource(questionsFiles);
+    if (!questionsSource || !questionsSource.pages || !questionsSource.pages.length) {
+      return finish({
+        done: true,
+        reply: 'الملف ده مش قادر أقرا منه نص. لو صورة، جرّب صورة أوضح أو PDF فيه نص مش سكانر.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'بطلّع أسئلة الملف وأتأكد من دليلها…' });
+    const questions = await askFileQuestions(registry, questionsSource, workController.signal);
+    if (!questions.confirmed.length) {
+      return finish({
+        done: true,
+        reply: questions.timedOut
+          ? 'الملف «' + (questionsSource.name || 'الملف') + '» أخد وقت أطول من اللي عندي دلوقتي وأنا بطلّع الأسئلة. جرّب تاني، أو ابعتلي الجزء اللي عايز أسئلة منه.'
+          : 'حاولت أطلّع أسئلة من «' + (questionsSource.name || 'الملف') + '» مالقيتش سؤال بدليل واضح جوه الملف، ومش هألف. الملف ممكن يكون صور مش نص — ابعته PDF فيه نص وأنا أعمله.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    return finish({
+      done: true,
+      reply: fileQuestionsReply(questionsSource.name || 'الملف', questions),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // نداء أو تحية قصيرة: رد قصير وخلاص — ممنوع أي مسار بحث/صفحات/تلخيص.
   if (!attachments.length && isSalutation(lastUserText)) {
     // الاسم هنا من ذاكرة السيرفر بس. الإعدادات اللي جاية من المتصفح ممنوعة:
@@ -7447,46 +7494,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     }
   } catch (_) {}
-  // «اسأل الملف»: أسئلة الملف نفسه بيجاوب عليها، وكل سؤال بدليله من صفحة.
-  const fileQuestionsReq = fileQuestionsIntent(lastUserText);
-  if (fileQuestionsReq) {
-    if (!attachments.length) {
-      return finish({
-        done: true,
-        reply: 'ابعتلي الملف الأول (PDF أو صورة) وبعدها اطلب «أسئلة الملف» وأنا أطلّع الأسئلة اللي الملف نفسه بيجاوب عليها، وكل سؤال جنبه الصفحة والجملة اللي بتحله.',
-        provider: 'ميكي',
-        provider_name: 'ميكي',
-      });
-    }
-    const questionsSource = await extractSource(attachments);
-    if (!questionsSource || !questionsSource.pages || !questionsSource.pages.length) {
-      return finish({
-        done: true,
-        reply: 'الملف ده مش قادر أقرا منه نص. لو صورة، جرّب صورة أوضح أو PDF فيه نص مش سكانر.',
-        provider: 'ميكي',
-        provider_name: 'ميكي',
-      });
-    }
-    send({ status: 'بطلّع أسئلة الملف وأتأكد من دليلها…' });
-    const questions = await askFileQuestions(registry, questionsSource, workController.signal);
-    if (!questions.confirmed.length) {
-      return finish({
-        done: true,
-        reply: questions.timedOut
-          ? 'الملف «' + (questionsSource.name || 'الملف') + '» أخد وقت أطول من اللي عندي دلوقتي وأنا بطلّع الأسئلة. جرّب تاني، أو ابعتلي الجزء اللي عايز أسئلة منه.'
-          : 'حاولت أطلّع أسئلة من «' + (questionsSource.name || 'الملف') + '» مالقيتش سؤال بدليل واضح جوه الملف، ومش هألف. الملف ممكن يكون صور مش نص — ابعته PDF فيه نص وأنا أعمله.',
-        provider: 'ميكي',
-        provider_name: 'ميكي',
-      });
-    }
-    return finish({
-      done: true,
-      reply: fileQuestionsReply(questionsSource.name || 'الملف', questions),
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
-  }
-
   // «اقرا خط الإيد»: نص + تعليم الكلمات المش واضحة (بند ١٢).
   const handwritingImage = attachments.find((file) => file && file.kind === 'image');
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
