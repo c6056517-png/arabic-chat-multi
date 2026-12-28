@@ -4287,21 +4287,48 @@ function fileQuestionIntent(text, hasAttachments) {
   const question = raw
     .replace(/^(?:\s*(?:اسال|اسئل|اسأل)\s*(?:لي|لى)?\s*(?:في|فى|عن|من)?\s*(?:الملف|المستند)\s*[:：\-]?\s*)/i, '')
     .replace(/^(?:\s*(?:قولي|قوللى|جاوبني|جاوبنى)\s*(?:في|فى|من)?\s*)/i, '')
+    .replace(/^\s*(?:في|فى|من|حسب|جوّه|جوه|داخل)\s+(?:الملف|المستند|الورقة|الورقه)\s*[،,:：\-]?\s*/i, '')
+    .replace(/^\s*(?:الملف|المستند)\s+(?:ده|دا)\s*[،,:：\-]?\s*/i, '')
     .trim();
   if (!hasLetters(question) || question.length < 4) return null;
   return { question: question, raw: raw };
 }
 
+// بنعرض جزء حوالين الكلمة اللي طابقت السؤال، مش صفحة كاملة.
+function excerptAround(sentence, questionBare, bare) {
+  const tokens = String(sentence || '').split(/\s+/).filter(Boolean);
+  if (tokens.length <= 22) return String(sentence || '').trim();
+  const index = tokens.findIndex((token) => {
+    const word = bare(token);
+    return word.length > 2 && questionBare.some((target) => word.includes(target) || target.includes(word));
+  });
+  if (index < 0) return tokens.slice(0, 22).join(' ') + '…';
+  const start = Math.max(0, index - 8);
+  const end = Math.min(tokens.length, index + 14);
+  return (start > 0 ? '…' : '') + tokens.slice(start, end).join(' ') + (end < tokens.length ? '…' : '');
+}
+
+const PASSAGE_STOPWORDS = new Set(['في', 'فى', 'من', 'على', 'علي', 'عن', 'ايه', 'إيه', 'كام', 'كم', 'هو', 'هي', 'الملف', 'المستند', 'حسب', 'داخل', 'جوه', 'ده', 'دا', 'دي', 'ولا', 'او', 'أو', 'و', 'هل', 'مين', 'امتى', 'إمتى', 'فين', 'ازاي', 'إزاي']);
+
 function topPassages(pages, question, limit) {
-  const questionWords = sourceCheck.words(question);
+  const questionWords = sourceCheck.words(question).filter((word) => word.length > 1 && !PASSAGE_STOPWORDS.has(word));
   if (!questionWords.length) return [];
+  // مطابقة بسيطة: بنشيل «ال» من الكلمات ونقبل إن الكلمة تبقى جزء من التانية
+  // (الإضاءة / إضاءة)، عشان السؤال العادي يلاقي جملته في الملف.
+  const bare = (word) => sourceCheck.normalizeArabic(word).replace(/^ال/, '');
+  const questionBare = questionWords.map(bare).filter((word) => word.length > 2);
   const scored = [];
   (pages || []).forEach((page) => {
     sourceCheck.splitSentences(page.text || '').forEach((sentence) => {
-      const words = sourceCheck.words(sentence);
+      const words = sourceCheck.words(sentence).map(bare);
       if (words.length < 3) return;
-      const score = sourceCheck.scoreOverlap(questionWords, words);
-      if (score > 0.18) scored.push({ page: page.page, sentence: sentence, score: score });
+      if (!questionBare.length) return;
+      let hits = 0;
+      questionBare.forEach((word) => {
+        if (words.some((target) => target === word || target.includes(word) || word.includes(target))) hits += 1;
+      });
+      const score = hits / questionBare.length;
+      if (score > 0.3) scored.push({ page: page.page, sentence: excerptAround(sentence, questionBare, bare), score: score });
     });
   });
   scored.sort((a, b) => b.score - a.score);
