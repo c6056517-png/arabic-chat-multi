@@ -5503,7 +5503,14 @@ async function buildVideo(prompt, options) {
 
 app.post('/api/video', asyncRoute(async (req, res) => {
   const prompt = String((req.body && req.body.prompt) || '').trim();
-  const result = await buildVideo(prompt, { seconds: req.body && req.body.seconds });
+  const seconds = req.body && req.body.seconds;
+  // JSON2Video الأول لو المفتاح موجود: بيرجّع فيديو حقيقي بملف على السيرفر بتاعهم.
+  const videoProvider = candidatesFor(registry, 'video')[0];
+  if (videoProvider && videoProvider.kind === 'json2video') {
+    const rendered = await adapters.json2videoRender(videoProvider, { prompt: prompt, seconds: seconds });
+    return res.json({ ok: true, provider: videoProvider.id, url: rendered.url, seconds: rendered.seconds, kind: 'render' });
+  }
+  const result = await buildVideo(prompt, { seconds: seconds });
   res.json(Object.assign({ ok: true }, result));
 }));
 

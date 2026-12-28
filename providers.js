@@ -121,6 +121,43 @@ const PROVIDERS = [
     handles: ['image'],
   },
   {
+    // Deepgram: تفريغ صوتي. ٢٠٠ دولار كريدت مجاني بدون كارت (مستنداتهم).
+    id: 'deepgram',
+    name: 'Deepgram',
+    keyEnv: 'DEEPGRAM_API_KEY',
+    capabilities: ['transcribe'],
+    defaultModel: 'nova-3',
+    modelEnv: 'DEEPGRAM_MODEL',
+    baseUrl: 'https://api.deepgram.com',
+    baseUrlEnv: 'DEEPGRAM_BASE_URL',
+    kind: 'deepgram',
+  },
+  {
+    // AssemblyAI: تفريغ صوتي. طبقة مجانية ١٨٥ ساعة بدون كارت (مستنداتهم).
+    id: 'assemblyai',
+    name: 'AssemblyAI',
+    keyEnv: 'ASSEMBLYAI_API_KEY',
+    capabilities: ['transcribe'],
+    defaultModel: 'best',
+    modelEnv: 'ASSEMBLYAI_MODEL',
+    baseUrl: 'https://api.assemblyai.com',
+    baseUrlEnv: 'ASSEMBLYAI_BASE_URL',
+    kind: 'assemblyai',
+  },
+  {
+    // JSON2Video: مش مولّد فيديو بالذكاء الاصطناعي — بيركّب فيديو من مشاهد (نص/صورة).
+    // ٦٠٠ كريدت مجاني بدون كارت، والفيديو عليه علامة مائية في الخطة المجانية.
+    id: 'json2video',
+    name: 'JSON2Video',
+    keyEnv: 'J2V_API_KEY',
+    capabilities: ['video'],
+    defaultModel: 'v2',
+    modelEnv: 'J2V_MODEL',
+    baseUrl: 'https://api.json2video.com',
+    baseUrlEnv: 'J2V_BASE_URL',
+    kind: 'json2video',
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     keyEnv: 'DEEPSEEK_API_KEY',
@@ -264,6 +301,11 @@ const CAPABILITIES = [
     id: 'tts',
     label: 'نص لصوت',
     hint: 'الصوت مش جاهز دلوقتي.',
+  },
+  {
+    id: 'video',
+    label: 'فيديو',
+    hint: 'الفيديو مش جاهز دلوقتي.',
   },
   {
     id: 'image',
