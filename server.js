@@ -8286,7 +8286,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     await store.saveProgress(store.ownerOf(req), cardsTable).catch(() => {});
     return finish({
       done: true,
-      reply: 'دي ' + cards.length + ' بطاقة. دوس على البطاقة تشوف التعريف.',
+      reply: 'دي ' + cards.length + ' بطاقة. دوس على البطاقة تشوف التعريف.' + '\n\n' + cards.map((card, index) => (index + 1) + '. ' + card.front + '\n   ↳ ' + card.back).join('\n\n'),
       provider: 'ميكي',
       provider_name: 'ميكي',
       progress: cardsTable,
