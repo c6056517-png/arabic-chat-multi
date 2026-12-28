@@ -1420,22 +1420,22 @@ async function buildExams(attachments) {
 function conceptMapSvg(map) {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const branches = (Array.isArray(map && map.branches) ? map.branches : []).slice(0, 6);
-  const width = 1080;
-  const padX = 40;
-  const titleH = 96;
-  const rowGap = 22;
+  const width = 760;
+  const padX = 24;
+  const titleH = 90;
+  const rowGap = 16;
   const rows = branches.map((branch) => {
     const children = (Array.isArray(branch.children) ? branch.children : []).slice(0, 4);
     return { name: String(branch.name || ''), children: children.map((child) => String(child || '')) };
   });
-  const rowHeights = rows.map((row) => 64 + row.children.length * 30);
+  const rowHeights = rows.map((row) => 52 + row.children.length * 26);
   const height = titleH + rowHeights.reduce((total, value) => total + value + rowGap, 0) + 30;
   const cx = width / 2;
   const parts = [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif" direction="rtl">',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif">',
     '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
-    '<rect x="' + (cx - 300) + '" y="22" width="600" height="58" rx="29" fill="#1f2937"/>',
-    '<text x="' + cx + '" y="60" font-size="24" fill="#ffffff" text-anchor="middle">' + esc(map.title || 'خريطة مفاهيم') + '</text>',
+    '<rect x="' + (cx - 220) + '" y="20" width="440" height="52" rx="26" fill="#1f2937"/>',
+    '<text x="' + cx + '" y="54" font-size="21" fill="#ffffff" text-anchor="middle">' + esc(map.title || 'خريطة مفاهيم') + '</text>',
   ];
   let y = titleH;
   rows.forEach((row, index) => {
@@ -1443,15 +1443,15 @@ function conceptMapSvg(map) {
     const boxX = padX;
     const boxW = width - padX * 2;
     // خط الربط من العنوان للفرع
-    parts.push('<line x1="' + cx + '" y1="80" x2="' + (cx + 0) + '" y2="' + (y - 6) + '" stroke="#94a3b8" stroke-width="2"/>');
+    parts.push('<line x1="' + cx + '" y1="72" x2="' + (cx + 0) + '" y2="' + (y - 6) + '" stroke="#94a3b8" stroke-width="2"/>');
     parts.push('<line x1="' + cx + '" y1="' + (y - 6) + '" x2="' + (boxX + boxW / 2) + '" y2="' + (y - 6) + '" stroke="#94a3b8" stroke-width="2"/>');
     parts.push('<line x1="' + (boxX + boxW / 2) + '" y1="' + (y - 6) + '" x2="' + (boxX + boxW / 2) + '" y2="' + y + '" stroke="#94a3b8" stroke-width="2"/>');
     parts.push('<rect x="' + boxX + '" y="' + y + '" width="' + boxW + '" height="' + boxH + '" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/>');
-    parts.push('<text x="' + (boxX + boxW - 20) + '" y="' + (y + 34) + '" font-size="21" font-weight="bold" fill="#0f172a" text-anchor="end">' + esc(row.name) + '</text>');
+    parts.push('<text x="' + (boxX + boxW - 20) + '" y="' + (y + 30) + '" font-size="18" font-weight="bold" fill="#0f172a" text-anchor="end">' + esc(row.name) + '</text>');
     row.children.forEach((child, childIndex) => {
-      const childY = y + 62 + childIndex * 30;
+      const childY = y + 56 + childIndex * 26;
       parts.push('<circle cx="' + (boxX + boxW - 30) + '" cy="' + (childY - 7) + '" r="4" fill="#2563eb"/>');
-      parts.push('<text x="' + (boxX + boxW - 46) + '" y="' + childY + '" font-size="17" fill="#334155" text-anchor="end">' + esc(child) + '</text>');
+      parts.push('<text x="' + (boxX + boxW - 46) + '" y="' + childY + '" font-size="15" fill="#334155" text-anchor="end">' + esc(child) + '</text>');
     });
     y += boxH + rowGap;
   });
