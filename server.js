@@ -5635,7 +5635,7 @@ async function planStoryScenes(topic, problems) {
 // الكابشن أول حاجة العين بتقراها، فما ينفعش يتنشر بغلطة. بنراجع التلاتة في نداء واحد
 // ونطلب الجملة الصح بس، ولو المراجعة نفسها فشلت بنسيب الأصل ونقول إنها ما اتراجعتش.
 async function polishCaptions(scenes, problems) {
-  const list = scenes.map((scene) => String(scene.caption || '').trim()).filter(Boolean);
+  const list = scenes.map((scene) => String(scene.narration || scene.caption || '').trim()).filter(Boolean);
   if (!list.length) return scenes;
   try {
     const outcome = await runWithFallback({
@@ -5643,10 +5643,11 @@ async function polishCaptions(scenes, problems) {
       capability: 'chat',
       attachments: [],
       run: (provider) => adapters.chat(provider, {
-        messages: [{ role: 'user', content: 'الكابشنات:\n' + list.map((line, index) => (index + 1) + '. ' + line).join('\n') }],
+        messages: [{ role: 'user', content: 'التعليقات الصوتية:\n' + list.map((line, index) => (index + 1) + '. ' + line).join('\n') }],
         attachments: [],
-        system: 'دي كابشنات فيديو بالعربي. صحّح أي غلطة إملائية أو كلمة مش عربية أو جملة مكسورة، وخلي كل كابشن قصير (٦ كلمات كحد أقصى). ' +
-          'رد بـJSON بس: {"captions":["...","...","..."]} بنفس الترتيب والعدد. لو كله سليم رجّعه زي ما هو.',
+        system: 'دي جمل تعليق صوتي لمشاهد فيديو بالعربي. اكتب لكل واحدة كابشن قصير (٤-٦ كلمات) بالعربي الفصيح السليم، ' +
+          'من غير أخطاء إملائية ومن غير كلمات مش عربية، وبنفس الترتيب والعدد. ' +
+          'رد بـJSON بس: {"captions":["...","...","..."]}.',
         signal: new AbortController().signal,
       }),
       emptyMessage: '',
@@ -5743,6 +5744,7 @@ async function runStoryJob(jobId, topic) {
 
     const built = [];
     const voiceUsed = [];
+    const usedImages = new Set();
     const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
@@ -5777,6 +5779,20 @@ async function runStoryJob(jobId, topic) {
       } catch (error) {
         problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
+      if (imageUrl && usedImages.has(imageUrl)) {
+        problems.push('صورة ' + (built.length + 1) + ': مكررة، بجرّب صورة تانية');
+        try {
+          const again = await withDeadline(generateImage(basePrompt + NO_TEXT + EMPTY_TOP + ', different composition, new angle'), 60000, 'توليد الصورة');
+          const rawAgain = String((again && again.image) || '');
+          const commaAgain = rawAgain.indexOf(',');
+          const base64Again = commaAgain >= 0 ? rawAgain.slice(commaAgain + 1) : '';
+          if (base64Again) {
+            const candidate = 'data:image/jpeg;base64,' + base64Again;
+            if (!usedImages.has(candidate)) imageUrl = candidate;
+          }
+        } catch (_) {}
+      }
+      if (imageUrl) usedImages.add(imageUrl);
       if (!imageUrl && lastGeneratedImage) {
         imageUrl = lastGeneratedImage;
         problems.push('صورة ' + (built.length + 1) + ': استخدمت آخر صورة اتولدت بعد فشل المحاولات');
