@@ -19,6 +19,7 @@ try {
 }
 
 const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers');
+const keypool = require('./lib/keypool');
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback, modelCallCount } = require('./lib/pipeline');
 const reminders = require('./lib/reminders');
@@ -480,6 +481,24 @@ function projectText(project) {
     files.forEach((file, index) => lines.push((index + 1) + '. ' + (file.name || 'ملف') + (file.mimeType ? ' — ' + file.mimeType : '')));
   }
   return lines.join('\n');
+}
+
+// رسالة الحقيقة لما كل مفاتيح الشات تكون في كولداون: سطر واحد فيه وقت الرجوع.
+function chatQuotaMessage(registryList) {
+  let soonest = 0;
+  try {
+    for (const provider of registryList || []) {
+      if (!provider || !Array.isArray(provider.capabilities) || !provider.capabilities.includes('chat')) continue;
+      for (const item of keypool.keysWithState(provider)) {
+        if (item.coolUntil && (!soonest || item.coolUntil < soonest)) soonest = item.coolUntil;
+      }
+    }
+  } catch (_) {}
+  if (soonest && soonest > Date.now()) {
+    const when = new Date(soonest).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' });
+    return 'كل المفاتيح وصلت حدها دلوقتي. أقرب مفتاح يرجع حوالي ' + when + '. مش هخمّن رد مكانه.';
+  }
+  return 'الشات مش جاهز دلوقتي. جرّب بعد شوية.';
 }
 
 function hardRefusal(text) {
@@ -6480,6 +6499,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
+  }
+
+  // مفيش مفتاح شات متاح (كله في كولداون): بنقول الحقيقة فورًا بدل سلسلة محاولات فاشلة.
+  if (!attachments.length) {
+    let chatReady = true;
+    try { chatReady = candidatesFor(registry, 'chat', {}).length > 0; } catch (_) { chatReady = true; }
+    if (!chatReady) {
+      return finish({ done: true, reply: chatQuotaMessage(registry), provider: 'ميكي', provider_name: 'ميكي' });
+    }
   }
 
   // مساحة المشاريع: أوامر واضحة بتتنفذ فورًا وبتتحفظ في قاعدة البيانات.
