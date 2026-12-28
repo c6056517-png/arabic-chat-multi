@@ -91,6 +91,21 @@ const PROVIDERS = [
     handles: [],
   },
   {
+    // بديل مجاني للنص ولقراءة الصور: NVIDIA بتقول «Free inference with leading models»
+    // على build.nvidia.com، والموديل ده متعدد الوسائط (VL). بيتفعّل بس لما المفتاح يتحط.
+    id: 'nvidia',
+    name: 'NVIDIA NIM (مجاني)',
+    keyEnv: 'NVIDIA_API_KEY',
+    capabilities: ['chat', 'vision'],
+    defaultModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    modelFallbacks: ['nvidia/nemotron-3.5-lightning'],
+    modelEnv: 'NVIDIA_MODEL',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    baseUrlEnv: 'NVIDIA_BASE_URL',
+    kind: 'openai-chat',
+    handles: ['image'],
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     keyEnv: 'DEEPSEEK_API_KEY',
