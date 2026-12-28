@@ -1416,6 +1416,49 @@ async function buildExams(attachments) {
   return null;
 }
 
+// خريطة المفاهيم كصورة SVG: مفيش متصفح على السيرفر، فالرسم بالسطور والصناديق.
+function conceptMapSvg(map) {
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const branches = (Array.isArray(map && map.branches) ? map.branches : []).slice(0, 6);
+  const width = 1080;
+  const padX = 40;
+  const titleH = 96;
+  const rowGap = 22;
+  const rows = branches.map((branch) => {
+    const children = (Array.isArray(branch.children) ? branch.children : []).slice(0, 4);
+    return { name: String(branch.name || ''), children: children.map((child) => String(child || '')) };
+  });
+  const rowHeights = rows.map((row) => 64 + row.children.length * 30);
+  const height = titleH + rowHeights.reduce((total, value) => total + value + rowGap, 0) + 30;
+  const cx = width / 2;
+  const parts = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif" direction="rtl">',
+    '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
+    '<rect x="' + (cx - 300) + '" y="22" width="600" height="58" rx="29" fill="#1f2937"/>',
+    '<text x="' + cx + '" y="60" font-size="24" fill="#ffffff" text-anchor="middle">' + esc(map.title || 'خريطة مفاهيم') + '</text>',
+  ];
+  let y = titleH;
+  rows.forEach((row, index) => {
+    const boxH = rowHeights[index];
+    const boxX = padX;
+    const boxW = width - padX * 2;
+    // خط الربط من العنوان للفرع
+    parts.push('<line x1="' + cx + '" y1="80" x2="' + (cx + 0) + '" y2="' + (y - 6) + '" stroke="#94a3b8" stroke-width="2"/>');
+    parts.push('<line x1="' + cx + '" y1="' + (y - 6) + '" x2="' + (boxX + boxW / 2) + '" y2="' + (y - 6) + '" stroke="#94a3b8" stroke-width="2"/>');
+    parts.push('<line x1="' + (boxX + boxW / 2) + '" y1="' + (y - 6) + '" x2="' + (boxX + boxW / 2) + '" y2="' + y + '" stroke="#94a3b8" stroke-width="2"/>');
+    parts.push('<rect x="' + boxX + '" y="' + y + '" width="' + boxW + '" height="' + boxH + '" rx="16" fill="#f1f5f9" stroke="#cbd5e1"/>');
+    parts.push('<text x="' + (boxX + boxW - 20) + '" y="' + (y + 34) + '" font-size="21" font-weight="bold" fill="#0f172a" text-anchor="end">' + esc(row.name) + '</text>');
+    row.children.forEach((child, childIndex) => {
+      const childY = y + 62 + childIndex * 30;
+      parts.push('<circle cx="' + (boxX + boxW - 30) + '" cy="' + (childY - 7) + '" r="4" fill="#2563eb"/>');
+      parts.push('<text x="' + (boxX + boxW - 46) + '" y="' + childY + '" font-size="17" fill="#334155" text-anchor="end">' + esc(child) + '</text>');
+    });
+    y += boxH + rowGap;
+  });
+  parts.push('</svg>');
+  return parts.join('');
+}
+
 // ---------- خريطة مفاهيم ----------
 const MAP_WORDS = /(خريطة مفاهيم|خريطه مفاهيم|خريطة ذهنية|خريطه ذهنيه|خرايط مفاهيم|خرايط ذهنيه|mind\s*map|concept\s*map|ماب مفاهيم)/;
 
@@ -7721,8 +7764,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     let mapImage = null;
     try {
-      const png = await withTimeout(files.htmlToImage(conceptMapHtml(map), { width: 1080 }), 20000, 'concept-map-image');
-      mapImage = png ? 'data:image/png;base64,' + png.toString('base64') : null;
+      mapImage = 'data:image/svg+xml;base64,' + Buffer.from(conceptMapSvg(map), 'utf8').toString('base64');
     } catch (error) {
       mapImage = null;
     }
