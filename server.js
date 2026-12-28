@@ -5547,6 +5547,7 @@ async function runStoryJob(jobId, topic) {
   const job = storyJobs.get(jobId);
   if (!job) return;
   job.status = 'running';
+  const problems = [];
   try {
     const videoProvider = candidatesFor(registry, 'video')[0];
     if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
@@ -5570,7 +5571,6 @@ async function runStoryJob(jobId, topic) {
     if (!scenes.length) throw new Error('مقدرتش أجهّز مشاهد الفيديو');
 
     const built = [];
-    const problems = [];
     for (const scene of scenes) {
       const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
       let imageUrl = '';
@@ -5611,6 +5611,7 @@ async function runStoryJob(jobId, topic) {
   } catch (error) {
     job.status = 'failed';
     job.error = String((error && error.message) || 'فشل').slice(0, 200);
+    job.problems = problems.slice(0, 6);
     try { console.log('[video-story] failed: ' + job.error); } catch (_) {}
   }
 }
