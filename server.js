@@ -328,7 +328,7 @@ const HARD_REFUSAL_RULES = [
 // ---------- تصنيف الرسالة بالموديل ----------
 // الفهم مابقاش بقوائم كلمات: الموديل بيقرا الرسالة ويصنّفها لنوع واحد من أنواع التطبيق.
 // الكلمات المفتاحية فضلت بس للحاجات اللي بتحمي حاجة (الرفض، الملفات)، مش للفهم.
-const INTENT_ACTIONS = ['اسم', 'تسمية', 'غير_واضح', 'سؤال_عام', 'كويز', 'فلاش_كاردز', 'تلخيص', 'صور', 'بحث', 'مشاهد', 'سكريبت', 'تذكير', 'ترجمة'];
+const INTENT_ACTIONS = ['اسم', 'تسمية', 'غير_واضح', 'سؤال_عام', 'كويز', 'فلاش_كاردز', 'تلخيص', 'صور', 'بحث', 'مشاهد', 'سكريبت', 'تذكير', 'ترجمة', 'خطة'];
 
 const INTENT_SYSTEM = [
   'انت بتصنّف رسالة مستخدم لتطبيق شات بالعامية المصرية. مهمتك تصنيف الرسالة بس، ومش بترد عليها.',
@@ -340,7 +340,7 @@ const INTENT_SYSTEM = [
   '- "سؤال_عام": أي سؤال أو طلب مفهوم (شرح، معلومة، رأي، حساب، كتابة، كلام عادي).',
   '- "كويز": عايز أسئلة أو امتحان. - "فلاش_كاردز": عايز كروت مراجعة. - "تلخيص": عايز تلخيص.',
   '- "صور": عايز صورة. - "بحث": عايز بحث في النت. - "مشاهد": عايز قايمة مشاهد أو تحويل سكريبت لمشاهد.',
-  '- "سكريبت": عايز سكريبت فيديو. - "تذكير": عايز تذكير. - "ترجمة": عايز ترجمة.',
+  '- "سكريبت": عايز سكريبت فيديو. - "تذكير": عايز تذكير. - "ترجمة": عايز ترجمة. - "خطة": عايز خطة أو جدول (مذاكرة، شغل، تمرين، سفر).',
   'قواعد مهمة:',
   '- «اسمك يزول» و«ايش اسمك يزول» و«اسم الهبيمه ايه» كلها أسئلة عن اسمك، مش تسمية.',
   '- «اسمي X» يعني المستخدم بيعرّف نفسه: ده "سؤال_عام"، ومتحطش X في name.',
@@ -6441,6 +6441,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       if (plain && !String(plain.result || '').trim()) plain = null;
     }
     let plainOut = String((plain && plain.result) || '').trim();
+    let plainReaction = '';
+    if (plainOut) {
+      const splitPlain = splitReaction(plainOut);
+      plainReaction = splitPlain.reaction || '';
+      plainOut = String(splitPlain.reply || '').trim();
+    }
     // لو الموديل طلب صورة جوه رده، بنعملها ونبعت الصورة بدل النص.
     const plainImagePrompt = plainOut ? extractActionPrompt(plainOut) : null;
     if (plainImagePrompt) {
@@ -6460,7 +6466,29 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         send({ delta: piece });
         await new Promise((resolve) => setTimeout(resolve, 6));
       }
-      return finish({ done: true, reply: plainOut, provider: (plain && plain.provider) || 'ميكي', provider_name: (plain && plain.providerName) || 'ميكي', model: plain && plain.model, attempts: plain && plain.attempts });
+      return finish({ done: true, reply: plainOut, reaction: plainReaction || undefined, provider: (plain && plain.provider) || 'ميكي', provider_name: (plain && plain.providerName) || 'ميكي', model: plain && plain.model, attempts: plain && plain.attempts });
+    }
+  }
+
+  // خطة أو جدول: بتتعمل على طول بافتراض معقول، ومفيش أسئلة قبلها.
+  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length) {
+    send({ status: 'بجهز الخطة…' });
+    const planOut = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: String(lastUserText).slice(0, 800) }],
+        attachments: [],
+        system: 'اعمل خطة عملية من اللي في الرسالة، النهاردة ' + cairoToday() + '. لو ناقص تفاصيل، اختار افتراض معقول واكتبه في سطر واحد في الأول بكلمة «افترضت إن…». بعدين جدول Markdown واضح: اليوم + المهمة + اللي يتعمل بالظبط. وفي آخر سطر قوله إنك تقدر تعدّل الخطة لو عنده تفاصيل تانية. بالعامية المصرية، من غير أي سؤال قبل الخطة.',
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const planText = String((planOut && planOut.result) || '').trim();
+    if (planText) {
+      return finish({ done: true, reply: planText, provider: 'ميكي', provider_name: 'ميكي' });
     }
   }
 
