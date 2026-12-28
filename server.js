@@ -4139,20 +4139,26 @@ function fileQuestionsIntent(text) {
 async function askFileQuestions(registry, source, signal) {
   const pages = Array.isArray(source && source.pages) ? source.pages : [];
   if (!pages.length) return { confirmed: [], rejected: [], total: 0 };
-  const text = pages.map((page) => '[صفحة ' + page.page + '] ' + page.text).join('\n').slice(0, 14000);
-  const outcome = await runWithFallback({
+  const text = pages.map((page) => '[صفحة ' + page.page + '] ' + page.text).join('\n').slice(0, 8000);
+  let outcome = null;
+  try {
+    outcome = await withTimeout(runWithFallback({
     registry,
     capability: 'chat',
     attachments: [],
     run: (provider) => adapters.chat(provider, {
       messages: [{ role: 'user', content: 'دي ' + (source.name || 'الملف') + ':\n' + text + '\n\nهات الأسئلة.' }],
       attachments: [],
-      system: 'انت بتقرا ملف وبتطلّع أسئلة الملف نفسه بيجاوب عليها، مش أسئلة عامة. رد بـ JSON بس: {"questions":[{"q":"السؤال","quote":"جملة من الملف بالنص زي ما هي وبتحل السؤال","answer":"الإجابة في سطر"}]}. بين 5 و8 أسئلة. ممنوع سؤال جوابه مش في النص، وممنوع تأليف جملة مش موجودة في الملف. من غير أي كلام تاني.',
+      system: 'انت بتقرا ملف وبتطلّع أسئلة الملف نفسه بيجاوب عليها، مش أسئلة عامة. رد بـ JSON بس: {"questions":[{"q":"السؤال","quote":"جملة من الملف بالنص زي ما هي وبتحل السؤال","answer":"الإجابة في سطر"}]}. بين 4 و6 أسئلة. ممنوع سؤال جوابه مش في النص، وممنوع تأليف جملة مش موجودة في الملف. من غير أي كلام تاني.',
       signal: signal,
     }),
-    emptyMessage: '',
-    allFailedMessage: '',
-  }).catch(() => null);
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null), 25000);
+  } catch (_) {
+    outcome = null;
+  }
+  if (!outcome) return { confirmed: [], rejected: [], total: 0, timedOut: true };
   const parsed = parseJsonObject(outcome && outcome.result);
   const list = (parsed && Array.isArray(parsed.questions) ? parsed.questions : [])
     .filter((item) => item && item.q)
@@ -6764,12 +6770,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     (/(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText)) ||
       historyRecallTerm(earlyUserText).isRecall);
   // ممنوع نستخدم attachments هنا: بتتعرف بعد كده في المسار (كانت بتكسر الطلب كله).
+  // «أسئلة الملف»: قراية الملف + نداء موديل، فمحتاجة مهلة أوسع من الرد العادي.
+  const earlyFileQuestions = earlyAttachments.length > 0 && !!fileQuestionsIntent(earlyUserText);
   const hasAudio = cleanAttachments(req.body && req.body.attachments).some((file) => file.kind === 'audio');
   const watchdogMs = (hasAudio || earlyBatch)
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
       ? Math.max(defaultWatchdogMs, 100000)
-      : ((earlyHandwriting || imageOnlyRequest)
+      : ((earlyHandwriting || imageOnlyRequest || earlyFileQuestions)
         ? Math.max(defaultWatchdogMs, 60000)
         : (earlyHeavyChart ? Math.max(defaultWatchdogMs, 60000) : defaultWatchdogMs)));
   // المدة بتتحسب من لحظة وصول الطلب، مش من لحظة ما المعالج يبدأ، عشان اللي بيستنى ميتحسبش عليه مرتين.
@@ -7464,7 +7472,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (!questions.confirmed.length) {
       return finish({
         done: true,
-        reply: 'حاولت أطلّع أسئلة من «' + (questionsSource.name || 'الملف') + '» مالقيتش سؤال بدليل واضح جوه الملف، ومش هألف. الملف ممكن يكون صور مش نص — ابعته PDF فيه نص وأنا أعمله.',
+        reply: questions.timedOut
+          ? 'الملف «' + (questionsSource.name || 'الملف') + '» أخد وقت أطول من اللي عندي دلوقتي وأنا بطلّع الأسئلة. جرّب تاني، أو ابعتلي الجزء اللي عايز أسئلة منه.'
+          : 'حاولت أطلّع أسئلة من «' + (questionsSource.name || 'الملف') + '» مالقيتش سؤال بدليل واضح جوه الملف، ومش هألف. الملف ممكن يكون صور مش نص — ابعته PDF فيه نص وأنا أعمله.',
         provider: 'ميكي',
         provider_name: 'ميكي',
       });
