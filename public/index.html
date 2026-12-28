@@ -2052,7 +2052,7 @@
       for (var ci = 0; ci < node.bubble.children.length; ci++) {
         var child = node.bubble.children[ci];
         if (!child || !child.tagName) continue;
-        if (child.tagName === 'IMG' || (child.classList && child.classList.contains('capcard'))) keep.push(child);
+        if (child.tagName === 'IMG' || (child.classList && (child.classList.contains('capcard') || child.classList.contains('map-wrap') || child.classList.contains('map-hint')))) keep.push(child);
       }
       node.bubble.innerHTML = renderRich(node.text);
       for (var ki = 0; ki < keep.length; ki++) node.bubble.appendChild(keep[ki]);
