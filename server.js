@@ -10631,6 +10631,8 @@ app.post('/api/map/define', asyncRoute(async (req, res) => {
   const key = (topic + '|' + term).toLowerCase();
   if (mapDefineCache.has(key)) return res.json({ term: term, definition: mapDefineCache.get(key), cached: true });
   let definition = '';
+  const defineController = new AbortController();
+  const defineTimer = setTimeout(() => { try { defineController.abort(); } catch (_) {} }, 25000);
   try {
     const out = await runWithFallback({
       registry,
@@ -10640,7 +10642,7 @@ app.post('/api/map/define', asyncRoute(async (req, res) => {
         messages: [{ role: 'user', content: 'النقطة: ' + term + (topic ? (' | موضوع الخريطة: ' + topic) : '') }],
         attachments: [],
         system: 'انت بتشرح نقطة قصيرة من خريطة مفاهيم. اشرحها في سطرين أو تلاتة بالعامية المصرية البسيطة، وخلّي الشرح في موضوع الخريطة نفسه. ممنوع أي مقدمات أو «بالطبع» أو كلام عن نفسك. لو النقطة مش واضحة قول إنها محتاجة توضيح من صاحب الخريطة.',
-        signal: workController.signal,
+        signal: defineController.signal,
       }),
       emptyMessage: '',
       allFailedMessage: '',
@@ -10648,6 +10650,8 @@ app.post('/api/map/define', asyncRoute(async (req, res) => {
     definition = String((out && out.result) || '').trim();
   } catch (error) {
     definition = '';
+  } finally {
+    clearTimeout(defineTimer);
   }
   if (!definition) return res.status(503).json({ error: 'مقدرتش أجيب المعنى دلوقتي' });
   if (mapDefineCache.size > 300) mapDefineCache.clear();
