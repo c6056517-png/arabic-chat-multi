@@ -1511,8 +1511,11 @@ function conceptMapSvg(map, collapsed) {
         const cEndX = childX + childW;
         const cMidX = (cStartX + cEndX) / 2;
         parts.push('<path d="M' + cStartX + ' ' + branchMidY + ' C' + cMidX + ' ' + branchMidY + ', ' + cMidX + ' ' + childMidY + ', ' + cEndX + ' ' + childMidY + '" fill="none" stroke="#cbd5e1" stroke-width="1.5"/>');
+        parts.push('<g class="map-term" data-term="' + esc(child) + '" style="cursor:pointer">');
+        parts.push('<title>' + esc('دوس تعرف معنى «' + child + '»') + '</title>');
         parts.push('<rect x="' + childX + '" y="' + childY + '" width="' + childW + '" height="' + childH + '" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>');
         parts.push('<text x="' + (childX + childW - padX) + '" y="' + (childY + childH / 2 + FS_C * 0.36) + '" font-size="' + FS_C + '" fill="#334155" text-anchor="end">' + esc(child) + '</text>');
+        parts.push('</g>');
         childY += childH + childGap;
       });
     }
@@ -10619,6 +10622,39 @@ app.post('/api/file', asyncRoute(async (req, res) => {
 }));
 
 // إعادة رسم الخريطة لما المستخدم يفتح/يقفل فرع (الرسم نفسه على السيرفر).
+// قاموس الخريطة: معنى نقطة واحدة، من غير ما يخرج عن موضوع الخريطة.
+const mapDefineCache = new Map();
+app.post('/api/map/define', asyncRoute(async (req, res) => {
+  const term = String((req.body && req.body.term) || '').trim().slice(0, 80);
+  const topic = String((req.body && req.body.topic) || '').trim().slice(0, 80);
+  if (!term) return res.status(400).json({ error: 'مفيش كلمة' });
+  const key = (topic + '|' + term).toLowerCase();
+  if (mapDefineCache.has(key)) return res.json({ term: term, definition: mapDefineCache.get(key), cached: true });
+  let definition = '';
+  try {
+    const out = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'النقطة: ' + term + (topic ? (' | موضوع الخريطة: ' + topic) : '') }],
+        attachments: [],
+        system: 'انت بتشرح نقطة قصيرة من خريطة مفاهيم. اشرحها في سطرين أو تلاتة بالعامية المصرية البسيطة، وخلّي الشرح في موضوع الخريطة نفسه. ممنوع أي مقدمات أو «بالطبع» أو كلام عن نفسك. لو النقطة مش واضحة قول إنها محتاجة توضيح من صاحب الخريطة.',
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    });
+    definition = String((out && out.result) || '').trim();
+  } catch (error) {
+    definition = '';
+  }
+  if (!definition) return res.status(503).json({ error: 'مقدرتش أجيب المعنى دلوقتي' });
+  if (mapDefineCache.size > 300) mapDefineCache.clear();
+  mapDefineCache.set(key, definition);
+  res.json({ term: term, definition: definition });
+}));
+
 app.post('/api/map/render', asyncRoute(async (req, res) => {
   const map = req.body && req.body.map;
   const collapsed = req.body && req.body.collapsed;

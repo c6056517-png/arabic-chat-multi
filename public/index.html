@@ -152,6 +152,10 @@
   .map-wrap .map-branch:hover rect { fill: #cbd5e1; }
   .map-hint { font-size: 11.5px; opacity: .7; margin-top: 4px; }
   .map-foot { margin-top: 6px; }
+  .map-def { margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px; color: #0f172a; font-size: 13px; line-height: 1.6; }
+  .map-def-term { font-weight: 700; margin-bottom: 3px; }
+  .map-def-body { color: #334155; }
+  .map-wrap .map-term:hover rect { fill: #e2e8f0; }
   .map-save { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 9px; border: 1px solid #cbd5e1; background: #f1f5f9; color: #0f172a; cursor: pointer; }
   .map-save:disabled { opacity: .6; cursor: default; }
   .md-table-wrap { overflow-x: auto; margin: 6px 0; }
@@ -1197,6 +1201,37 @@
     var state = Array.isArray(collapsed) ? collapsed.slice() : [];
     function draw(markup) {
       wrap.innerHTML = markup;
+      // قاموس الخريطة: أي نقطة تتضغط يطلع معناها تحت الخريطة.
+      Array.prototype.forEach.call(wrap.querySelectorAll('.map-term'), function (group) {
+        group.addEventListener('click', function () {
+          var term = group.getAttribute('data-term');
+          if (!term) return;
+          var panel = wrap.querySelector('.map-def');
+          if (!panel) {
+            panel = el('div', 'map-def');
+            wrap.appendChild(panel);
+          }
+          panel.innerHTML = '';
+          panel.appendChild(el('div', 'map-def-term', term));
+          panel.appendChild(el('div', 'map-def-body', 'بيدور على المعنى…'));
+          var topic = (spec && spec.title) ? String(spec.title) : '';
+          fetch('/api/map/define', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ term: term, topic: topic })
+          }).then(function (res) { return res.json(); }).then(function (data) {
+            var body = panel.querySelector('.map-def-body');
+            if (data && data.definition) {
+              if (body) body.textContent = data.definition;
+            } else if (body) {
+              body.textContent = 'مقدرتش أجيب المعنى دلوقتي. جرّب تاني بعد شوية.';
+            }
+          }).catch(function () {
+            var body = panel.querySelector('.map-def-body');
+            if (body) body.textContent = 'مفيش اتصال دلوقتي، جرّب تاني.';
+          });
+        });
+      });
       Array.prototype.forEach.call(wrap.querySelectorAll('.map-branch'), function (group) {
         group.addEventListener('click', function () {
           var index = Number(group.getAttribute('data-branch'));
