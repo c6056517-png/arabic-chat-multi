@@ -5565,9 +5565,27 @@ function videoStoryTopic(text) {
 }
 
 const storyJobs = new Map();
-function newStoryJob() {
-  const id = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  storyJobs.set(id, { id: id, status: 'queued', started: Date.now() });
+// رقم الوظيفة مشتق من الطلب نفسه (الموضوع + وقت الطلب) ومحمول جوّاه الموضوع،
+// عشان أي instance يستقبل سؤال عن الحالة يقدر يكمّل نفس الشغل بدل ما يرد 404.
+function storyJobTopicFromId(id) {
+  const parts = String(id || '').split('-');
+  if (parts.length < 4) return '';
+  try {
+    const topic = Buffer.from(parts[3], 'base64url').toString('utf8').trim();
+    return topic.length >= 2 ? topic : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function newStoryJob(topic) {
+  const clean = String(topic || '').trim().slice(0, 80) || 'فيديو';
+  const bucket = Math.floor(Date.now() / 60000).toString(36);
+  const hash = crypto.createHash('sha256').update(clean + '|' + bucket).digest('hex').slice(0, 8);
+  const id = 'job-' + bucket + '-' + hash + '-' + Buffer.from(clean, 'utf8').toString('base64url');
+  if (!storyJobs.has(id)) {
+    storyJobs.set(id, { id: id, topic: clean, status: 'queued', started: Date.now() });
+  }
   if (storyJobs.size > 50) {
     const oldest = Array.from(storyJobs.keys())[0];
     storyJobs.delete(oldest);
@@ -5908,7 +5926,7 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
   if (storyIsBusy()) throw new ApiError(429, 'فيه فيديو بيتجهّز دلوقتي، استنى شوية.');
-  const jobId = newStoryJob();
+  const jobId = newStoryJob(topic);
   startStoryJob(jobId, topic);
   res.json({ ok: true, job: jobId, status: 'queued' });
 }));
@@ -5917,7 +5935,17 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
 app.get('/api/video/story/status', asyncRoute(async (req, res) => {
   const jobId = String((req.query && req.query.job) || '').trim();
   if (!jobId) throw new ApiError(400, 'محتاج job');
-  const job = storyJobs.get(jobId);
+  let job = storyJobs.get(jobId);
+  if (!job) {
+    // الرقم مش معروف هنا: يا إما instance تاني فيه الوظيفة، يا إما الخدمة اتعمل لها restart.
+    // بنكمّل الشغل بنفس الرقم بدل 404، فالواجهة بتفضل تسأل على نفس الحاجة.
+    const recoveredTopic = storyJobTopicFromId(jobId);
+    if (recoveredTopic) {
+      storyJobs.set(jobId, { id: jobId, topic: recoveredTopic, status: 'queued', started: Date.now() });
+      startStoryJob(jobId, recoveredTopic);
+      job = storyJobs.get(jobId);
+    }
+  }
   if (!job) return res.status(404).json({ error: 'الشغل ده مش موجود' });
   const payload = { ok: job.status !== 'failed', job: job.id, status: job.status };
   if (job.project) payload.project = job.project;
@@ -6909,6 +6937,10 @@ function ttsEngineReady(engine) {
 }
 
 // كم صورة مدفوعة اتولدت النهاردة وكم السقف — عشان التكلفة تفضل مرئية.
+app.get('/api/video/story/busy', (_req, res) => {
+  res.json({ busy: storyIsBusy(), queue: storyQueue.length, running: storyJobs.size });
+});
+
 app.get('/api/image/usage', (_req, res) => {
   const usage = paidImageToday();
   res.json({
@@ -7070,7 +7102,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       return res.json({ reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
     if (storyIsBusy()) return res.json({ reply: 'فيه فيديو بيتجهّز دلوقتي، استنى شوية وجرّب تاني بعد دقيقة.', provider: 'ميكي', provider_name: 'ميكي' });
-    const storyJobPlain = newStoryJob();
+    const storyJobPlain = newStoryJob(storyTopicPlain);
     startStoryJob(storyJobPlain, storyTopicPlain);
     return res.json({
       reply: 'تمام، بجهّز فيديو عن «' + storyTopicPlain.slice(0, 80) + '»: ٣ مشاهد بصور وتعليق صوتي وكابشن. بياخد دقيقة أو دقيقتين، وهجيبهولك هنا أول ما يخلص.',
@@ -7918,7 +7950,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
     if (storyIsBusy()) return finish({ done: true, reply: 'فيه فيديو بيتجهّز دلوقتي، استنى شوية وجرّب تاني بعد دقيقة.', provider: 'ميكي', provider_name: 'ميكي' });
-    const storyJobStream = newStoryJob();
+    const storyJobStream = newStoryJob(storyTopicStream);
     startStoryJob(storyJobStream, storyTopicStream);
     return finish({
       done: true,
