@@ -7228,7 +7228,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // خطة أو جدول: بتتعمل على طول بافتراض معقول، ومفيش أسئلة قبلها.
-  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length) {
+  // «خريطة مفاهيم» مش خطة: لو الطلب خريطة، الفرع بتاعها هو اللي يتنفذ.
+  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length && !conceptMapIntent(lastUserText)) {
     send({ status: 'بجهز الخطة…' });
     const planOut = await runWithFallback({
       registry,
