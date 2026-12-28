@@ -1192,14 +1192,14 @@
   function renderEmpty() {
     log.innerHTML = '';
     var box = el('div', 'empty');
-    var hi = 'أهلاً! اسأل براحتك.';
-    if (settings && settings.userName) {
-      hi = 'أهلاً يا ' + settings.userName + '! اسأل براحتك.';
-    } else if (settings && settings.name) {
-      hi = 'أهلاً! أنا ' + settings.name + '. أنادي عليك إيه؟';
-    } else {
-      hi = 'أهلاً! أنادي عليك إيه؟';
-    }
+    // الاسم في الترحيب لازم يكون من الحساب نفسه. الاسم المحفوظ محليًا اتسبب في «أهلاً يا عفرت»،
+    // وميكي ممنوع يخترع اسم أو يستخدم اسم مش من الحساب.
+    var accountName = (currentUser && typeof currentUser.name === 'string') ? currentUser.name.trim() : '';
+    var denied = ['عفرت', 'عفريت'];
+    if (denied.indexOf(accountName) !== -1) accountName = '';
+    var hi = accountName
+      ? 'أهلاً يا ' + accountName + '! اسأل براحتك.'
+      : 'أهلاً بيك في ميكي! اسأل براحتك.';
     box.appendChild(el('b', null, hi));
     var grid = el('div', 'chips');
     START_CHIPS.forEach(function (chip) {

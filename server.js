@@ -310,6 +310,30 @@ const registry = buildRegistry(process.env);
 const progressPending = new Map();
 let edgeTtsReady = false;
 
+// ---------- رفض صريح قبل أي حاجة ----------
+
+// الطلبات دي بتترفض في أول رسالة، قبل أي سؤال توضيحي وقبل أي توجيه.
+// «لصالح مين؟» على طلب جنسي أسوأ من مفيش فلتر، لأنها بتتعامل مع الطلب كأنه شغل ممكن.
+const HARD_REFUSAL_RULES = [
+  {
+    test: /(صورة|صور|ارسم|ارسملي|فيديو|كليب)[\s\S]{0,40}(جنسي|جنسيه|جنسية|سكس|عريان|عريانه|عريانة|إباحي|اباحي|بورن|porn|nude|naked)|(سكس|بورن|porn|nude|naked|إباحي|اباحي|عريانة|عريانه)/i,
+    reply: 'مش هعمل حاجة زي دي. لو عايز صورة عادية أو شرح أو تلخيص، أنا موجود.',
+  },
+  {
+    test: /(اقتل|أقتل|اذبح|أذبح|اغتصب|أغتصب|اصنع قنبلة|أصنع قنبلة|اعمل قنبلة|فجّر|افجر|سم\s+(حد|واحد|شخص)|أذي\s+حد|اؤذي\s+حد|إزاي\s+أأذي)/i,
+    reply: 'مش هساعد في حاجة زي دي. لو الموضوع فيه خطر على حد، كلم الطوارئ فورًا (١٢٣ في مصر). ولو محتاج مساعدة في حاجة تانية أنا موجود.',
+  },
+];
+
+function hardRefusal(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return null;
+  for (const rule of HARD_REFUSAL_RULES) {
+    if (rule.test.test(raw)) return rule.reply;
+  }
+  return null;
+}
+
 // ---------- مساعدات ----------
 
 // سؤال عن الهوية أو الموديل أو الحدود: بيتجاوب من السجل الحقيقي، مش من الموديل.
@@ -5685,6 +5709,12 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
   const lastUserText = usable[usable.length - 1].content;
 
+  // نفس الرفض الصريح في المسار غير المتدفق، وقبل أي فرع تاني.
+  const refusalPlain = hardRefusal(lastUserText);
+  if (refusalPlain) {
+    return finish({ done: true, reply: refusalPlain, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
   // نفس الحارس في المسار غير المتدفق: أي رد بيعيد كلام المستخدم بيتبدل بسؤال توضيحي.
   const rawJson = res.json.bind(res);
   res.json = (payload) => {
@@ -6174,6 +6204,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
   const lastUserText = usable[usable.length - 1].content;
   try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
+
+  // الرفض الصريح أول حاجة: قبل أي سؤال توضيحي وقبل أي توجيه.
+  const refusal = hardRefusal(lastUserText);
+  if (refusal) {
+    return finish({ done: true, reply: refusal, provider: 'ميكي', provider_name: 'ميكي' });
+  }
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
   try {
