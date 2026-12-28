@@ -158,6 +158,7 @@
   .map-wrap .map-term:hover rect { fill: #e2e8f0; }
   .map-save { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 9px; border: 1px solid #cbd5e1; background: #f1f5f9; color: #0f172a; cursor: pointer; }
   .map-save:disabled { opacity: .6; cursor: default; }
+  .map-foot .map-save { margin-inline-end: 6px; }
   .md-table-wrap { overflow-x: auto; margin: 6px 0; }
   .md-table { border-collapse: collapse; width: 100%; font-size: .95em; }
   .md-table th, .md-table td { border: 1px solid rgba(255,255,255,.18); padding: 6px 8px; text-align: start; }
@@ -1294,6 +1295,31 @@
       }
     });
     foot.appendChild(saveBtn);
+    // اقفل الكل / افتح الكل: نفس مسار إعادة الرسم اللي الفروع بتستخدمه.
+    function applyState(next) {
+      state = next.slice();
+      fetch('/api/map/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ map: spec, collapsed: state })
+      }).then(function (res) { return res.json(); }).then(function (data) {
+        if (data && data.svg) draw(data.svg);
+      }).catch(function () {});
+    }
+    var closeAll = el('button', 'map-save', 'اقفل الكل');
+    closeAll.type = 'button';
+    closeAll.addEventListener('click', function () {
+      var all = [];
+      (spec && Array.isArray(spec.branches) ? spec.branches : []).forEach(function (branch, index) {
+        if (branch && Array.isArray(branch.children) && branch.children.length) all.push(index);
+      });
+      applyState(all);
+    });
+    var openAll = el('button', 'map-save', 'افتح الكل');
+    openAll.type = 'button';
+    openAll.addEventListener('click', function () { applyState([]); });
+    foot.appendChild(closeAll);
+    foot.appendChild(openAll);
     wrap.appendChild(foot);
     return wrap;
   }
