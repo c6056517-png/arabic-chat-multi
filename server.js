@@ -6403,7 +6403,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length) {
     let plain = null;
     // محاولتين: مزوّد مجاني بيرجّع فاضي أحيانًا (حد المعدل)، ومش صح نسيب الكلام العادي يسقط على مسار البحث.
-    for (let attempt = 0; attempt < 2 && !plain; attempt += 1) {
+    for (let attempt = 0; attempt < 3 && !plain; attempt += 1) {
+      // المحاولة الأخيرة بنظام مصغّر: النظام الطويل أحيانًا بيرجع فاضي من المزوّد المجاني.
+      const attemptSystem = attempt < 2
+        ? systemPromptFor(userPrefs, memory, userCountry, lastUserText)
+        : 'انت ميكي، مساعد مصري بيرد بالعامية المصرية بإجابة مباشرة وقصيرة عن السؤال. لو السؤال عن معلومة عامة معروفة، جاوبها على طول.';
       plain = await runWithFallback({
         registry,
         capability: 'chat',
@@ -6411,7 +6415,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         run: (provider) => adapters.chat(provider, {
           messages: usable.slice(-20),
           attachments: [],
-          system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+          system: attemptSystem,
           signal: workController.signal,
         }),
         emptyMessage: '',
@@ -7712,9 +7716,28 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       if (plan) return finish({ done: true, reply: plan, provider: 'ميكي', provider_name: 'ميكي' });
     }
     if (!examRows.length) {
+      // مفيش جدول؟ منسألش: بنعمل خطة من اللي في الرسالة، ونقول الافتراض، ونعرض التعديل.
+      send({ status: 'بجهز الخطة…' });
+      const assumed = await runWithFallback({
+        registry,
+        capability: 'chat',
+        attachments: [],
+        run: (provider) => adapters.chat(provider, {
+          messages: [{ role: 'user', content: String(lastUserText).slice(0, 800) }],
+          attachments: [],
+          system: 'اعمل خطة مذاكرة عملية من اللي في الرسالة، النهاردة ' + cairoToday() + '. لو مفيش تواريخ، افترض مدة معقولة (اسبوع مثلًا) واكتب الافتراض في سطر واحد في الأول بكلمة «افترضت إن…». بعدين جدول Markdown يوم بيوم: اليوم + المادة + اللي يذاكره بالظبط. وفي آخر سطر قوله إنك تقدر تعدّل الخطة لو عنده جدول امتحانات. بالعامية المصرية، من غير أي أسئلة قبل الخطة.',
+          signal: workController.signal,
+        }),
+        emptyMessage: 'مش قادر أجهز الخطة دلوقتي، جرّب تاني بعد لحظة.',
+        allFailedMessage: 'مش قادر أجهز الخطة دلوقتي، جرّب تاني بعد لحظة.',
+      }).catch(() => null);
+      const assumedOut = String((assumed && assumed.result) || '').trim();
+      if (assumedOut) {
+        return finish({ done: true, reply: assumedOut, provider: 'ميكي', provider_name: 'ميكي' });
+      }
       return finish({
         done: true,
-        reply: 'محتاج جدول الامتحانات الأول عشان أرتب المذاكرة على الأيام. ابعت صورة الجدول وأنا أقراه وأعملك الخطة.',
+        reply: 'مقدرتش أجهز الخطة دلوقتي. قوللي المادة والمدة اللي عندك وأنا أعملك جدول على طول.',
         provider: 'ميكي',
         provider_name: 'ميكي',
       });

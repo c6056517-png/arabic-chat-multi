@@ -2124,6 +2124,24 @@
         // وصلنا نص بيتكتب بس السيرفر قفل الاتصال قبل نهاية الرد: بنسيب النص بدل ما نمسحه.
         if (node && node.text && node.row.isConnected) {
           finishStreaming(node, 'ميكي');
+      // الصورة لازم تكون جوه الفقاعة. لو أي إعادة رسم شالتها، بنرجّعها من نفس البيانات.
+      try {
+        if (data.image && node && node.bubble && !node.bubble.querySelector('img')) {
+          var repic = el('img');
+          repic.src = data.image;
+          repic.alt = 'صورة مولّدة';
+          node.bubble.appendChild(repic);
+        }
+        if (Array.isArray(data.images) && node && node.bubble && !node.bubble.querySelector('img')) {
+          data.images.forEach(function (src) {
+            var repic2 = el('img');
+            repic2.src = src;
+            repic2.alt = 'صورة مولّدة';
+            node.bubble.appendChild(repic2);
+          });
+        }
+      } catch (e) {}
+      try { console.log('[img] arrived=' + Boolean(data.image) + ' inBubble=' + Boolean(node && node.bubble && node.bubble.querySelector('img'))); } catch (e) {}
           return;
         }
         if (node && node.row.isConnected) node.row.remove();
