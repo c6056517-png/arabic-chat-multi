@@ -6431,7 +6431,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyHeavyChart = earlyAttachments.length === 0 &&
     (/(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText)) ||
       historyRecallTerm(earlyUserText).isRecall);
-  const hasAudio = attachments.some((file) => file.kind === 'audio');
+  // ممنوع نستخدم attachments هنا: بتتعرف بعد كده في المسار (كانت بتكسر الطلب كله).
+  const hasAudio = cleanAttachments(req.body && req.body.attachments).some((file) => file.kind === 'audio');
   const watchdogMs = (hasAudio || earlyBatch)
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
