@@ -255,12 +255,13 @@ const PROVIDERS = [
     kind: 'cloudflare-image',
   },
   {
-    // مجاني بمفتاح مسجّل (إيميل بس، من غير كارت). الطابور للمجهول طويل جدًا،
-    // فبنستخدمه بس لما يكون فيه مفتاح، وقبل pollinations في السلسلة.
+    // مجاني بمفتاح مسجّل، بس طابوره طويل (بالآلاف) وأولوية الحساب محتاجة kudos.
+    // عشان كده هو مش في سلسلة الصور السريعة (image): بيستخدم للتوليد بالدُفعة بس،
+    // زي رسمات الكتب بالليل، لما الوقت مش مهم.
     id: 'stable-horde',
-    name: 'Stable Horde (مجاني بمفتاح)',
+    name: 'Stable Horde (مجاني، للدُفعة بس)',
     keyEnv: 'STABLE_HORDE_KEY',
-    capabilities: ['image'],
+    capabilities: ['image-batch'],
     kind: 'stable-horde',
     baseUrl: 'https://stablehorde.net/api/v2',
   },
