@@ -1074,6 +1074,56 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- قايمة المهام المحفوظة: منطق واحد للمسارين (بند ٤١) ----------
+async function tasksCommandReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const tasksCmd = taskCommandIntent(lastUserText);
+  if (!tasksCmd) return null;
+  const base = { done: true, provider: 'مهام', provider_name: 'قائمة المهام' };
+  if (tasksCmd.action === 'add') {
+    const saved = [];
+    for (const text of tasksCmd.items) {
+      const item = {
+        id: 'tsk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        text: text,
+        done: false,
+      };
+      await store.saveTask(owner, item).catch(() => {});
+      saved.push(item);
+    }
+    return Object.assign({}, base, {
+      reply: 'حفظت ' + saved.length + ' مهمة:\n' + saved.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
+        '\n\nلما تخلص واحدة اكتب «خلصت ٢»، واكتب «مهامي» تشوف الباقي.',
+    });
+  }
+  if (tasksCmd.action === 'list') {
+    const open = await store.listTasks(owner, false).catch(() => []);
+    if (!open.length) {
+      return Object.assign({}, base, {
+        reply: 'مفيش مهام محفوظة دلوقتي. اكتب «ضيف مهمة …» أو «احفظ القايمة دي: …» وأنا أحفظها.',
+      });
+    }
+    return Object.assign({}, base, {
+      reply: 'مهامك (' + open.length + '):\n' + open.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
+        '\n\n«خلصت رقم» تشطب المهمة.',
+    });
+  }
+  if (tasksCmd.action === 'done') {
+    const open = await store.listTasks(owner, false).catch(() => []);
+    const picked = tasksCmd.numbers.map((n) => open[n - 1]).filter(Boolean);
+    if (!picked.length) {
+      return Object.assign({}, base, { reply: 'مفيش مهمة بالرقم ده. اكتب «مهامي» تشوف الأرقام الحالية.' });
+    }
+    for (const item of picked) await store.saveTask(owner, { id: item.id, text: item.text, done: true }).catch(() => {});
+    const left = await store.listTasks(owner, false).catch(() => []);
+    return Object.assign({}, base, {
+      reply: 'شطبت: ' + picked.map((item) => '«' + item.text + '»').join('، ') +
+        (left.length ? '\nالباقي ' + left.length + ' مهمة. اكتب «مهامي» تشوفهم.' : '\nخلصت كل المهام.'),
+    });
+  }
+  return null;
+}
+
 // ---------- أوامر قايمة المهام المحفوظة (بند ٤١) ----------
 // «ضيف مهمة …» / «مهامي» / «خلصت ٢» — بتتحفظ على السيرفر فتفضل بعد ما يقفل.
 function taskCommandIntent(text) {
@@ -7670,6 +7720,9 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   }
 
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل، عشان مفيش فشل عام.
+  const tasksReplyPlain = await tasksCommandReply(store.ownerOf(req), lastUserText);
+  if (tasksReplyPlain) { const { done, ...rest } = tasksReplyPlain; return res.json(rest); }
+
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
 
@@ -10358,69 +10411,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
-  // قايمة المهام المحفوظة (بند ٤١): حفظ وعرض وشطب، والكلام ده كله على السيرفر.
-  const tasksCmd = store.enabled() ? taskCommandIntent(lastUserText) : null;
-  if (tasksCmd) {
-    const owner = store.ownerOf(req);
-    if (tasksCmd.action === 'add') {
-      const saved = [];
-      for (const text of tasksCmd.items) {
-        const item = {
-          id: 'tsk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-          text: text,
-          done: false,
-        };
-        await store.saveTask(owner, item).catch(() => {});
-        saved.push(item);
-      }
-      return finish({
-        done: true,
-        reply: 'حفظت ' + saved.length + ' مهمة:\n' + saved.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
-          '\n\nلما تخلص واحدة اكتب «خلصت ٢»، واكتب «مهامي» تشوف الباقي.',
-        provider: 'مهام',
-        provider_name: 'قائمة المهام',
-      });
-    }
-    if (tasksCmd.action === 'list') {
-      const open = await store.listTasks(owner, false).catch(() => []);
-      if (!open.length) {
-        return finish({
-          done: true,
-          reply: 'مفيش مهام محفوظة دلوقتي. اكتب «ضيف مهمة …» أو «احفظ القايمة دي: …» وأنا أحفظها.',
-          provider: 'مهام',
-          provider_name: 'قائمة المهام',
-        });
-      }
-      return finish({
-        done: true,
-        reply: 'مهامك (' + open.length + '):\n' + open.map((item, index) => (index + 1) + '. ' + item.text).join('\n') +
-          '\n\n«خلصت رقم» تشطب المهمة.',
-        provider: 'مهام',
-        provider_name: 'قائمة المهام',
-      });
-    }
-    if (tasksCmd.action === 'done') {
-      const open = await store.listTasks(owner, false).catch(() => []);
-      const picked = tasksCmd.numbers.map((n) => open[n - 1]).filter(Boolean);
-      if (!picked.length) {
-        return finish({
-          done: true,
-          reply: 'مفيش مهمة بالرقم ده. اكتب «مهامي» تشوف الأرقام الحالية.',
-          provider: 'مهام',
-          provider_name: 'قائمة المهام',
-        });
-      }
-      for (const item of picked) await store.saveTask(owner, { id: item.id, text: item.text, done: true }).catch(() => {});
-      const left = await store.listTasks(owner, false).catch(() => []);
-      return finish({
-        done: true,
-        reply: 'شطبت: ' + picked.map((item) => '«' + item.text + '»').join('، ') +
-          (left.length ? '\nالباقي ' + left.length + ' مهمة. اكتب «مهامي» تشوفهم.' : '\nخلصت كل المهام.'),
-        provider: 'مهام',
-        provider_name: 'قائمة المهام',
-      });
-    }
-  }
+  // قايمة المهام المحفوظة (بند ٤١) — نفس المسار في المتدفق وغير المتدفق.
+  const tasksReply = await tasksCommandReply(store.ownerOf(req), lastUserText);
+  if (tasksReply) return finish(tasksReply);
 
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل.
   const quickReplyStream = quickReplyFor(String(lastUserText || ''));
