@@ -3892,6 +3892,14 @@ app.post('/api/login', asyncRoute(async (req, res) => {
 // مسار البث مستثنى لأنه بطبيعته طويل.
 app.use((req, res, next) => {
   if (req.path === '/api/chat/stream') return next();
+  if (req.path === '/api/video' || req.path === '/api/video/status') {
+    const videoTimer = setTimeout(() => {
+      if (!res.headersSent) { try { res.status(504).json({ error: 'الفيديو خد وقت أطول من المتوقع — جرّب تاني.' }); } catch (_) {} }
+    }, 60000);
+    res.on('finish', () => clearTimeout(videoTimer));
+    res.on('close', () => clearTimeout(videoTimer));
+    return next();
+  }
   const timer = setTimeout(() => {
     if (!res.headersSent) {
       try { res.status(504).json({ error: 'الطلب خد وقت أطول من المتوقع — جرّب تاني.' }); } catch (_) {}
@@ -5507,11 +5515,21 @@ app.post('/api/video', asyncRoute(async (req, res) => {
   // JSON2Video الأول لو المفتاح موجود: بيرجّع فيديو حقيقي بملف على السيرفر بتاعهم.
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (videoProvider && videoProvider.kind === 'json2video') {
-    const rendered = await adapters.json2videoRender(videoProvider, { prompt: prompt, seconds: seconds });
-    return res.json({ ok: true, provider: videoProvider.id, url: rendered.url, seconds: rendered.seconds, kind: 'render' });
+    const created = await adapters.json2videoCreate(videoProvider, { prompt: prompt, seconds: seconds });
+    return res.json({ ok: true, provider: videoProvider.id, project: created.project, seconds: created.seconds, status: 'queued' });
   }
   const result = await buildVideo(prompt, { seconds: seconds });
   res.json(Object.assign({ ok: true }, result));
+}));
+
+// حالة فيديو JSON2Video: بيسأل لوحده عشان الطلب ما يعلقش دقايق.
+app.get('/api/video/status', asyncRoute(async (req, res) => {
+  const project = String((req.query && req.query.project) || '').trim();
+  if (!project) return res.status(400).json({ error: 'محتاج project' });
+  const videoProvider = candidatesFor(registry, 'video')[0];
+  if (!videoProvider || videoProvider.kind !== 'json2video') return res.status(503).json({ error: 'مفيش مزوّد فيديو' });
+  const state = await adapters.json2videoStatus(videoProvider, project);
+  return res.json(Object.assign({ ok: state.status !== 'failed', project: project }, state));
 }));
 
 // شرح مصطلح بضغطة: بياخد الكلمة + الجملة اللي حواليها ويرد بشرح قصير.
