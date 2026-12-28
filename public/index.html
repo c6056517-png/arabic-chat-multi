@@ -3402,6 +3402,15 @@
         if (nameSource !== 'explicit') {
           base.name = DEFAULT_SETTINGS.name;
           base.nameSource = '';
+          // بنمسح الاسم الغلط من التخزين نفسه، مش من الذاكرة بس.
+          if (saved && saved.name) {
+            try {
+              var cleaned = JSON.parse(JSON.stringify(saved));
+              cleaned.name = '';
+              cleaned.nameSource = '';
+              localStorage.setItem(settingsKey(), JSON.stringify(cleaned));
+            } catch (error) { /* خلاص */ }
+          }
         }
       }
     } catch (error) { /* خلاص */ }
