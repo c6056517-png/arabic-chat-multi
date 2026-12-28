@@ -346,6 +346,8 @@ const INTENT_SYSTEM = [
   '- «اسمي X» يعني المستخدم بيعرّف نفسه: ده "سؤال_عام"، ومتحطش X في name.',
   '- name بيتحط بس لما action = "تسمية".',
   '- topic: الموضوع باختصار لو موجود، وإلا فاضي.',
+  '- أمثلة على "غير_واضح": «طب كام فكام يبديا كام»، «كجشسيب لاتف»، «هو هو كده» من غير سياق.',
+  '- «حمللي صورة قطة على القمر» و«صمم وخلاص» و«اعملي أي عينة اعرضها» كلها "صور" لو السياق فيه طلب صورة.',
   '- لو مش متأكد إن الرسالة مفهومة، استخدم "غير_واضح" بدل ما تخمّن موضوع.',
 ].join('\n');
 
@@ -6298,6 +6300,27 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       name: aiIntent.name,
     });
   }
+  // طلب صورة: بنولّدها على طول. ممنوع أسئلة توضيحية عن «لصالح مين» أو الحجم أو المستثنى.
+  if (aiIntent && aiIntent.action === 'صور' && !attachments.length) {
+    send({ status: 'بجهز الصورة…' });
+    try {
+      const generated = await generateImage(lastUserText);
+      return finish({
+        done: true,
+        reply: 'دي الصورة اللي طلبتها.',
+        image: generated.image,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    } catch (err) {
+      if (err && err.status === 400 && err.message) {
+        return finish({ done: true, reply: err.message, provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      try { console.log('[image] early dispatch failed: ' + (err && err.message)); } catch (_) {}
+      return finish({ done: true, reply: 'حاولت أجهز الصورة بس التوليد فشل دلوقتي. جرّب تاني بعد شوية.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+  }
+
   if (aiIntent && aiIntent.action === 'غير_واضح') {
     return finish({
       done: true,
