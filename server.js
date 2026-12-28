@@ -4127,6 +4127,69 @@ function translateIntent(text) {
   return { text: cleanBody, target: target };
 }
 
+// ---------- اسأل الملف: أسئلة الملف نفسه بيجاوب عليها، بدليل من الصفحة ----------
+function fileQuestionsIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!t || t.length > 200) return null;
+  if (!/(اسئله الملف|اسئله من الملف|اسال الملف|اسئله عن الملف|وريني اسئله الملف|الملف يجاوب)/.test(t)) return null;
+  return { text: raw };
+}
+
+async function askFileQuestions(registry, source, signal) {
+  const pages = Array.isArray(source && source.pages) ? source.pages : [];
+  if (!pages.length) return { confirmed: [], rejected: [], total: 0 };
+  const text = pages.map((page) => '[صفحة ' + page.page + '] ' + page.text).join('\n').slice(0, 14000);
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: 'دي ' + (source.name || 'الملف') + ':\n' + text + '\n\nهات الأسئلة.' }],
+      attachments: [],
+      system: 'انت بتقرا ملف وبتطلّع أسئلة الملف نفسه بيجاوب عليها، مش أسئلة عامة. رد بـ JSON بس: {"questions":[{"q":"السؤال","quote":"جملة من الملف بالنص زي ما هي وبتحل السؤال","answer":"الإجابة في سطر"}]}. بين 5 و8 أسئلة. ممنوع سؤال جوابه مش في النص، وممنوع تأليف جملة مش موجودة في الملف. من غير أي كلام تاني.',
+      signal: signal,
+    }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  const parsed = parseJsonObject(outcome && outcome.result);
+  const list = (parsed && Array.isArray(parsed.questions) ? parsed.questions : [])
+    .filter((item) => item && item.q)
+    .slice(0, 8);
+  const confirmed = [];
+  const rejected = [];
+  list.forEach((item) => {
+    const found = sourceCheck.findQuote(pages, String(item.quote || item.answer || ''));
+    if (found) {
+      confirmed.push({
+        q: String(item.q).slice(0, 300),
+        answer: String(item.answer || '').slice(0, 300),
+        page: found.page,
+        quote: found.quote,
+      });
+    } else {
+      rejected.push(String(item.q).slice(0, 120));
+    }
+  });
+  return { confirmed: confirmed, rejected: rejected, total: list.length };
+}
+
+function fileQuestionsReply(name, result) {
+  const lines = ['أسئلة «' + name + '» بيجاوب عليها من نفسه — ' + result.confirmed.length + ' سؤال ليهم دليل في الملف:'];
+  result.confirmed.forEach((item, index) => {
+    lines.push('');
+    lines.push(index + 1 + '. ' + item.q);
+    if (item.answer) lines.push('   الإجابة: ' + item.answer);
+    lines.push('   صفحة ' + item.page + ': «' + item.quote + '»');
+  });
+  if (result.rejected.length) {
+    lines.push('');
+    lines.push('سيبت بره ' + result.rejected.length + ' سؤال مالقيتلهمش جملة في الملف — مش هسلّمهم كأنهم منه.');
+  }
+  return lines.join('\n');
+}
+
 // ---------- ترجمة الملفات مع قفل التنسيق ----------
 // الفكرة: بنقسّم النص لسطور، وكل سطر بياخد رقمه وبادئته (عنوان/نقطة/جدول).
 // الموديل بيترجم نص السطر بس، وإحنا بنركّب السطور بنفس الترتيب — فالتنسيق مايضيعش.
@@ -7376,6 +7439,44 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     }
   } catch (_) {}
+  // «اسأل الملف»: أسئلة الملف نفسه بيجاوب عليها، وكل سؤال بدليله من صفحة.
+  const fileQuestionsReq = fileQuestionsIntent(lastUserText);
+  if (fileQuestionsReq) {
+    if (!attachments.length) {
+      return finish({
+        done: true,
+        reply: 'ابعتلي الملف الأول (PDF أو صورة) وبعدها اطلب «أسئلة الملف» وأنا أطلّع الأسئلة اللي الملف نفسه بيجاوب عليها، وكل سؤال جنبه الصفحة والجملة اللي بتحله.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const questionsSource = await extractSource(attachments);
+    if (!questionsSource || !questionsSource.pages || !questionsSource.pages.length) {
+      return finish({
+        done: true,
+        reply: 'الملف ده مش قادر أقرا منه نص. لو صورة، جرّب صورة أوضح أو PDF فيه نص مش سكانر.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'بطلّع أسئلة الملف وأتأكد من دليلها…' });
+    const questions = await askFileQuestions(registry, questionsSource, workController.signal);
+    if (!questions.confirmed.length) {
+      return finish({
+        done: true,
+        reply: 'حاولت أطلّع أسئلة من «' + (questionsSource.name || 'الملف') + '» مالقيتش سؤال بدليل واضح جوه الملف، ومش هألف. الملف ممكن يكون صور مش نص — ابعته PDF فيه نص وأنا أعمله.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    return finish({
+      done: true,
+      reply: fileQuestionsReply(questionsSource.name || 'الملف', questions),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // «اقرا خط الإيد»: نص + تعليم الكلمات المش واضحة (بند ١٢).
   const handwritingImage = attachments.find((file) => file && file.kind === 'image');
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
