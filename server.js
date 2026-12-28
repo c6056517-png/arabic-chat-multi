@@ -6925,6 +6925,16 @@ function discussModeInstruction(text) {
     'واسأله سؤال واحد محدد يفتح النقاش. لو الفكرة ضعيفة قول كده بصراحة ومن غير تجريح.';
 }
 
+// «شرح الأخطاء التقنية»: يفسّر رسالة الخطأ ويقترح حلول، من غير ما يغيّر أي حاجة.
+function errorExplainInstruction(text) {
+  const t = String(text || '');
+  const looksLikeError = /Traceback|Error:|Exception|TypeError|ReferenceError|SyntaxError|ModuleNotFoundError|is not defined|EADDRINUSE|ENOENT|ECONNREFUSED|npm ERR!|panic:|exit code \d+/i.test(t);
+  if (!looksLikeError) return '';
+  return 'الرسالة اللي بعتها المستخدم شكلها رسالة خطأ تقنية. اشرحها بالعامية: ' +
+    '«الخطأ معناه إيه» في سطرين، وبعدها «السبب الأرجح» في نقاط، وبعدها «الحل» بخطوات مرقّمة. ' +
+    'لو فيه أكتر من سبب محتمل رتّبهم من الأرجح للأقل. متقولش إنك عدّلت أو هتعدّل أي حاجة، ومتأكدش إن الحل شغال قبل ما يتجرب.';
+}
+
 function systemPromptFor(prefs, memory, country, lastUserText) {
   // لهجة الرسالة الحالية أقوى من إعداد الواجهة، وإعداد الواجهة أقوى من لهجة البلد.
   const detected = detectDialectFromText(lastUserText);
@@ -6948,6 +6958,7 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
       : '',
     twoWaysInstruction(lastUserText),
     discussModeInstruction(lastUserText),
+    errorExplainInstruction(lastUserText),
     'لو المستخدم سأل بأي صياغة — «بتعرف تعمل إيه»، «إمكانياتك إيه»، «تقدر تساعدني في إيه»، «انت بتعمل إيه»، أو أي سؤال بنفس المعنى — افهم إنه بيسأل عن قدراتك ورد بقايمة القدرات الشغالة دي بالعامية وباختصار.',
     'مهم جدًا: أي قدرة مكتوبة فوق إنها شغالة تعتبرها متاحة تمامًا ومتقلش أبدًا إنها مش متاحة أو «محدودة» أو «مش في نسختك». توليد الصور شغال، والصوت شغال، وقراءة الصور والـPDF شغالة، والتذكيرات شغالة، لو مكتوبين في القايمة الشغالة.',
     'متذكرش أبدًا أي اسم شركة أو موديل أو خدمة خارجية، ومتقولش للمستخدم إن فيه حاجة بتتبعت لموقع تاني.',
