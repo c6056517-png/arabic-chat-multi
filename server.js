@@ -5398,7 +5398,8 @@ function looksLikeImageRequest(text) {
   return /(ارسم|ارسمل|ارسملي|صمم|صممل|اعمل(?:ي|لي)?\s*(?:لي)?\s*صور|اعملي\s*صور|عايز\s*صور|عاوز\s*صور|محتاج\s*صور|ولّد\s*صور|ولد\s*صور|generate\s+an?\s+image|draw\s+me|make\s+an?\s+image)/i.test(value);
 }
 
-async function generateImage(prompt) {
+async function generateImage(prompt, options) {
+  const wanted = String((options && options.size) || '').trim();
   const clean = String(prompt || '').trim();
   if (!clean) throw new ApiError(400, 'اكتب وصف الصورة الأول.');
 
@@ -5456,7 +5457,7 @@ async function generateImage(prompt) {
   const outcome = await runWithFallback({
     registry: imageRegistry,
     capability: 'image',
-    run: (provider) => adapters.image(provider, { prompt: englishPrompt }),
+    run: (provider) => adapters.image(provider, { prompt: englishPrompt, size: wanted }),
     emptyMessage: 'مفيش مزوّد صور متاح دلوقتي.',
     allFailedMessage: 'مقدرتش أولّد صورة دلوقتي. جرّب تاني بعد شوية.',
   });
@@ -5804,6 +5805,8 @@ async function runStoryJob(jobId, topic, mode) {
     const built = [];
     const voiceUsed = [];
     const usedImages = new Set();
+    // الفيديو العمودي بياخد صورة عمودية من الأول: تكبير ١٫٩× بدون قص أوضح بكتير من مربع مقصوص.
+    const storyImageSize = (job.size || 'vertical') === 'horizontal' ? 'landscape' : 'portrait';
     const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
@@ -5823,7 +5826,7 @@ async function runStoryJob(jobId, topic, mode) {
         for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
           if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2500));
           const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT + EMPTY_TOP;
-          const generated = await withDeadline(generateImage(prompt), 60000, 'توليد الصورة');
+          const generated = await withDeadline(generateImage(prompt, { size: storyImageSize }), 60000, 'توليد الصورة');
           const raw = String((generated && generated.image) || '');
           const comma = raw.indexOf(',');
           const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
@@ -5841,7 +5844,7 @@ async function runStoryJob(jobId, topic, mode) {
       if (imageUrl && usedImages.has(imageUrl)) {
         problems.push('صورة ' + (built.length + 1) + ': مكررة، بجرّب صورة تانية');
         try {
-          const again = await withDeadline(generateImage(basePrompt + NO_TEXT + EMPTY_TOP + ', different composition, new angle'), 60000, 'توليد الصورة');
+          const again = await withDeadline(generateImage(basePrompt + NO_TEXT + EMPTY_TOP + ', different composition, new angle', { size: storyImageSize }), 60000, 'توليد الصورة');
           const rawAgain = String((again && again.image) || '');
           const commaAgain = rawAgain.indexOf(',');
           const base64Again = commaAgain >= 0 ? rawAgain.slice(commaAgain + 1) : '';
