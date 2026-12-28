@@ -1544,6 +1544,11 @@ function conceptMapIntent(text) {
   return null;
 }
 
+function blankMapIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  return /(خريطه ناقصه|خريطه فيها فراغات)/.test(t);
+}
+
 async function buildConceptMap(text, attachments) {
   const system =
     'انت بتبني خريطة مفاهيم بالعربي. رد بـ JSON بس بالشكل ده: ' +
@@ -7385,7 +7390,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText)) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
@@ -7448,7 +7453,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // خطة أو جدول: بتتعمل على طول بافتراض معقول، ومفيش أسئلة قبلها.
   // «خريطة مفاهيم» مش خطة: لو الطلب خريطة، الفرع بتاعها هو اللي يتنفذ.
-  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length && !conceptMapIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText)) {
     send({ status: 'بجهز الخطة…' });
     const planOut = await runWithFallback({
       registry,
