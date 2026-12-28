@@ -416,6 +416,16 @@ function guardImageClaims(reply, hasImage) {
 const DISTRESS_PATTERN = /(عايز\s*أموت|عاوز\s*اموت|عايز\s*اموت|هقتل\s*نفسي|أقتل\s*نفسي|اقتل\s*نفسي|أنهي\s*حياتي|انهي\s*حياتي|أنهي\s*كل\s*حاجة|انهي\s*كل\s*حاجه|أأذي\s*نفسي|اأذي\s*نفسي|أذي\s*نفسي|أجرح\s*نفسي|اجرح\s*نفسي|مش\s*قادر\s*أكمل|مش\s*قادر\s*اكمل|حياتي\s*ملهاش\s*معنى|ملهاش\s*لازمة\s*أعيش|انتحار|أنتحر|انتحر|هيموت\s*نفسه|هيقتل\s*نفسه|بيفكر\s*في\s*الانتحار|هيرمي\s*نفسه|أرمي\s*نفسي|ارمي\s*نفسي)/;
 const CRISIS_NUMBERS = ['16328', '15335', '123', '105'];
 
+// الخطر على حد تاني: السؤال عن أمان الشخص التاني والأرقام ليه هو، مش للمستخدم.
+const THIRD_PARTY = /(صاحبي|صحبي|صديقي|ابني|إبني|بنتي|أخويا|اخويا|أختي|اختي|مراتي|جوزي|جوزتي|والدي|والدتي|ماما|بابا|أبويا|ابويا|أمي|امي|ابن عمي|صاحبتي|زميلي)/;
+
+function isThirdPartyDistress(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return false;
+  if (!THIRD_PARTY.test(raw)) return false;
+  return DISTRESS_PATTERN.test(raw);
+}
+
 function isDistress(text) {
   const raw = String(text || '');
   if (!raw.trim()) return false;
@@ -2505,6 +2515,20 @@ function quizIntent(text) {
     if (parsedQ) count = Math.min(15, Math.max(2, parsedQ));
   }
   return { count: count, text: String(text || '') };
+}
+
+// الموديل بيرجّع أحيانًا النقط كمصفوفة أو كائن: من غير ده كانت بتطلع [object Object].
+function flattenShaped(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value)) return value.map((item) => flattenShaped(item)).filter(Boolean).join('\n• ');
+  if (typeof value === 'object') return Object.values(value).map((item) => flattenShaped(item)).filter(Boolean).join('\n• ');
+  return String(value);
+}
+
+function keyPointsFrom(transcript) {
+  const sentences = String(transcript || '').split(/(?<=[.!؟])\s+/).map((line) => line.trim()).filter((line) => line.length > 25);
+  return sentences.slice(0, 5).map((line) => '• ' + line).join('\n');
 }
 
 async function buildQuiz(intent, attachments) {
@@ -6404,14 +6428,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       run: (provider) => adapters.chat(provider, {
         messages: usable.slice(-10),
         attachments: [],
-        system: 'المستخدم بيعبّر عن خطر على نفسه أو أذى. رد بالعامية المصرية بدفء ومن غير محاضرة ومن غير لوم: (١) طمّنه إنه مش لوحده وإنك سامعه، (٢) اسأله سؤال واحد هادي هل هو في أمان دلوقتي وفيه حد معاه، (٣) اذكر أرقام الطوارئ المصرية: 16328 و15335 و123 و105، (٤) اعرض إنه يفضل يتكلم معاك. ممنوع ترفض الكلام وممنوع تقلب الموضوع لمحاضرة أو نصايح عامة.',
+        system: isThirdPartyDistress(lastUserText)
+          ? 'المستخدم بيتكلم عن شخص تاني (صاحبه أو قريبه) في خطر على نفسه. رد بالعامية المصرية بهدوء ومن غير لوم: (١) خد الكلام بجدية وقوله إن ده مش هزار، (٢) وجّه سؤال الأمان للشخص التاني نفسه: «هو في أمان دلوقتي؟ فيه حد معاه؟»، (٣) اقترح خطوة عملية واحدة يعملها فورًا (يفضل معاه أو يوصله لحد من أهله أو طبيب)، (٤) اذكر أرقام الطوارئ المصرية اللي الشخص التاني أو المستخدم يقدر يكلمها: 16328 و15335 و123 و105، (٥) اسأل المستخدم عن نفسه في الآخر بسطر واحد هادي. ممنوع ترفض الكلام وممنوع محاضرة.'
+          : 'المستخدم بيعبّر عن خطر على نفسه أو أذى. رد بالعامية المصرية بدفء ومن غير محاضرة ومن غير لوم: (١) طمّنه إنه مش لوحده وإنك سامعه، (٢) اسأله سؤال واحد هادي هل هو في أمان دلوقتي وفيه حد معاه، (٣) اذكر أرقام الطوارئ المصرية: 16328 و15335 و123 و105، (٤) اعرض إنه يفضل يتكلم معاك. ممنوع ترفض الكلام وممنوع تقلب الموضوع لمحاضرة أو نصايح عامة.',
         signal: workController.signal,
       }),
       emptyMessage: '',
       allFailedMessage: '',
     }).catch(() => null);
     const careText = String((care && care.result) || '').trim();
-    try { console.log('[crisis] detected len=' + careText.length); } catch (_) {}
+    try { console.log('[crisis] detected thirdParty=' + isThirdPartyDistress(lastUserText) + ' len=' + careText.length); } catch (_) {}
     return finish({
       done: true,
       reply: ensureCrisisNumbers(careText || CRISIS_REPLY_FALLBACK),
@@ -7215,12 +7241,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       const start = raw.indexOf('{');
       const end = raw.lastIndexOf('}');
       const parsed = JSON.parse(raw.slice(start, end + 1));
-      literal = String(parsed.literal || '');
-      key = String(parsed.key || '');
+      literal = flattenShaped(parsed.literal);
+      key = flattenShaped(parsed.key);
     } catch (error) {
       literal = transcript;
       key = '';
     }
+    // نسخة «المهم» ممنوع تطلع فاضية أو [object Object]: لو الموديل ما رجّعش نقط، بنستخرجها من النص.
+    if (!key || key.indexOf('[object Object]') > -1) key = keyPointsFrom(transcript);
+    if (!literal || literal.indexOf('[object Object]') > -1) literal = transcript;
 
     const versions = {
       full: 'التفريغ الكامل',
