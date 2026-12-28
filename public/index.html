@@ -147,6 +147,10 @@
   .md-h { font-weight: 700; margin: 6px 0 2px; }
   .md-list { margin: 4px 0; padding-inline-start: 20px; }
   .md-list li { margin: 2px 0; }
+  .map-wrap { margin: 8px 0; overflow-x: auto; background: #fff; border-radius: 12px; padding: 4px; }
+  .map-wrap svg { display: block; max-width: 100%; height: auto; }
+  .map-wrap .map-branch:hover rect { fill: #cbd5e1; }
+  .map-hint { font-size: 11.5px; opacity: .7; margin-top: 4px; }
   .md-table-wrap { overflow-x: auto; margin: 6px 0; }
   .md-table { border-collapse: collapse; width: 100%; font-size: .95em; }
   .md-table th, .md-table td { border: 1px solid rgba(255,255,255,.18); padding: 6px 8px; text-align: start; }
@@ -1183,6 +1187,33 @@
       });
   }
 
+
+  // خريطة المفاهيم بتتحط كـ SVG جوه الفقاعة عشان الفروع تبقى قابلة للضغط.
+  function mapBlock(svg, spec, collapsed) {
+    var wrap = el('div', 'map-wrap');
+    var state = Array.isArray(collapsed) ? collapsed.slice() : [];
+    function draw(markup) {
+      wrap.innerHTML = markup;
+      Array.prototype.forEach.call(wrap.querySelectorAll('.map-branch'), function (group) {
+        group.addEventListener('click', function () {
+          var index = Number(group.getAttribute('data-branch'));
+          if (!isFinite(index)) return;
+          var at = state.indexOf(index);
+          if (at >= 0) state.splice(at, 1); else state.push(index);
+          fetch('/api/map/render', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ map: spec, collapsed: state })
+          }).then(function (res) { return res.json(); }).then(function (data) {
+            if (data && data.svg) draw(data.svg);
+          }).catch(function () {});
+        });
+      });
+    }
+    draw(svg);
+    return wrap;
+  }
+
   function addBubble(role, text, opts) {
     var options = opts || {};
     var row = el('div', 'row ' + (role === 'user' ? 'me' : 'bot') + (options.error ? ' error' : ''));
@@ -1203,7 +1234,11 @@
       });
       bubble.appendChild(q);
     }
-    if (options.image) {
+    if (options.mapSvg && options.map) {
+      bubble.appendChild(el('div', null, text));
+      bubble.appendChild(mapBlock(options.mapSvg, options.map, options.mapCollapsed));
+      bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
+    } else if (options.image) {
       bubble.appendChild(el('div', null, text));
       var img = el('img');
       img.src = options.image;
@@ -1316,6 +1351,9 @@
       addBubble(item.role, item.content, {
         provider: (item.provider === 'ميكي' || item.provider === 'تذكير') ? item.provider : undefined,
         image: item.image,
+        mapSvg: item.mapSvg,
+        map: item.map,
+        mapCollapsed: item.mapCollapsed,
         files: item.files,
         at: item.at,
         mid: item.mid,
@@ -2245,7 +2283,7 @@
           finishStreaming(node, 'ميكي');
       // الصورة لازم تكون جوه الفقاعة. لو أي إعادة رسم شالتها، بنرجّعها من نفس البيانات.
       try {
-        if (data.image && node && node.bubble && !node.bubble.querySelector('img')) {
+        if (data.image && !data.mapSvg && node && node.bubble && !node.bubble.querySelector('img')) {
           var repic = el('img');
           repic.src = data.image;
           repic.alt = 'صورة مولّدة';
@@ -2287,7 +2325,10 @@
       if (data.card && data.card.type === 'capabilities') {
         node.bubble.appendChild(capabilitiesCardEl(data.card));
       }
-      if (data.image) {
+      if (data.mapSvg && data.map) {
+        node.bubble.appendChild(mapBlock(data.mapSvg, data.map, []));
+        node.bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
+      } else if (data.image) {
         var pic = el('img');
         pic.src = data.image;
         pic.alt = 'صورة مولّدة';
@@ -2341,7 +2382,10 @@
         if (node) { node.text = honest; node.bubble.textContent = honest; }
       }
 
-      history.push({ role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now() });
+      var mapItem = (data.mapSvg && data.map) ? { mapSvg: data.mapSvg, map: data.map, mapCollapsed: [] } : null;
+      history.push(mapItem
+        ? { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), mapSvg: mapItem.mapSvg, map: mapItem.map, mapCollapsed: [] }
+        : { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now() });
       save();
     } catch (err) {
       // المستخدم وقّف الرد بنفسه: بنسيب اللي اتكتب، من غير ما نجرب طريق تاني.
@@ -2372,7 +2416,10 @@
             if (!node) node = addStreaming();
             node.text = plainReply;
             node.bubble.textContent = plainReply;
-            if (plainData.image) {
+            if (plainData.mapSvg && plainData.map) {
+              node.bubble.appendChild(mapBlock(plainData.mapSvg, plainData.map, []));
+              node.bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
+            } else if (plainData.image) {
               var plainPic = el('img');
               plainPic.src = plainData.image;
               plainPic.alt = 'صورة مولّدة';
@@ -2383,7 +2430,9 @@
             if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
               lastUserRow.appendChild(el('span', 'react', plainData.reaction));
             }
-            history.push({ role: 'assistant', content: plainReply, provider: 'ميكي', at: Date.now() });
+            history.push((plainData.mapSvg && plainData.map)
+              ? { role: 'assistant', content: plainReply, provider: 'ميكي', at: Date.now(), mapSvg: plainData.mapSvg, map: plainData.map, mapCollapsed: [] }
+              : { role: 'assistant', content: plainReply, provider: 'ميكي', at: Date.now() });
             save();
             return;
           }

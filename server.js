@@ -1419,7 +1419,7 @@ async function buildExams(attachments) {
 // خريطة المفاهيم كصورة SVG: العقدة الأساسية على اليمين، والفروع طالعة منها بخطوط،
 // وكل صندوق على قد الكلام اللي جواه. بنحسب ارتفاع المحتوى كله الأول وبعدين نحدد
 // مقاس الصورة، عشان مفيش صندوق يتقص من حد الإطار.
-function conceptMapSvg(map) {
+function conceptMapSvg(map, collapsed) {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const textW = (value, size) => {
     let total = 0;
@@ -1443,11 +1443,17 @@ function conceptMapSvg(map) {
   const marginX = 24;
 
   const title = String((map && map.title) || 'خريطة مفاهيم').slice(0, 60);
+  const collapsedSet = new Set((Array.isArray(collapsed) ? collapsed : []).map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 0));
   const branches = (Array.isArray(map && map.branches) ? map.branches : []).slice(0, 5).map((branch) => ({
     name: String((branch && branch.name) || '').slice(0, 40),
     children: (Array.isArray(branch && branch.children) ? branch.children : []).slice(0, 4).map((child) => String(child || '').slice(0, 60)),
   }));
   if (!branches.length) branches.push({ name: 'الفكرة', children: [] });
+  // الفروع المقفولة بتتشال نقطها من الرسمة، فالارتفاع بيتحسب على اللي ظاهر بس.
+  branches.forEach((branch, index) => {
+    if (collapsedSet.has(index) && branch.children.length) branch.hidden = branch.children.slice();
+    if (collapsedSet.has(index)) branch.children = [];
+  });
 
   const centerW = Math.min(260, Math.max(140, textW(title, FS_T) + padX * 2));
   const centerH = FS_T + padY * 2 + 6;
@@ -1483,8 +1489,15 @@ function conceptMapSvg(map) {
     const endX = branchX + branchW;
     const midX = (startX + endX) / 2;
     parts.push('<path d="M' + startX + ' ' + centerY + ' C' + midX + ' ' + centerY + ', ' + midX + ' ' + branchMidY + ', ' + endX + ' ' + branchMidY + '" fill="none" stroke="#94a3b8" stroke-width="2"/>');
-    parts.push('<rect x="' + branchX + '" y="' + branchY + '" width="' + branchW + '" height="' + branchBoxH + '" rx="12" fill="#e2e8f0" stroke="#94a3b8"/>');
+    const isCollapsed = collapsedSet.has(index) && Array.isArray(branch.hidden) && branch.hidden.length;
+    const hasKids = isCollapsed ? true : branch.children.length > 0;
+    const marker = isCollapsed ? '＋' : (hasKids ? '－' : '');
+    parts.push('<g class="map-branch" data-branch="' + index + '" style="cursor:pointer">');
+    parts.push('<title>' + esc(isCollapsed ? 'افتح الفرع' : 'اقفل الفرع') + '</title>');
+    parts.push('<rect x="' + branchX + '" y="' + branchY + '" width="' + branchW + '" height="' + branchBoxH + '" rx="12" fill="' + (isCollapsed ? '#f1f5f9' : '#e2e8f0') + '" stroke="#94a3b8"/>');
     parts.push('<text x="' + (branchX + branchW - padX) + '" y="' + (branchY + branchBoxH / 2 + FS_B * 0.36) + '" font-size="' + FS_B + '" font-weight="bold" fill="#0f172a" text-anchor="end">' + esc(branch.name) + '</text>');
+    if (marker) parts.push('<text x="' + (branchX + padX) + '" y="' + (branchY + branchBoxH / 2 + FS_B * 0.36) + '" font-size="' + (FS_B + 1) + '" fill="#475569" text-anchor="start">' + marker + '</text>');
+    parts.push('</g>');
 
     if (branch.children.length) {
       const childrenTotal = branch.children.length * childH + (branch.children.length - 1) * childGap;
@@ -7743,10 +7756,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ error: 'مقدرتش أبني خريطة المفاهيم دلوقتي، جرّب تاني أو حدد الموضوع أكتر.' });
     }
     let mapImage = null;
+    let mapSvg = null;
     try {
-      mapImage = 'data:image/svg+xml;base64,' + Buffer.from(conceptMapSvg(map), 'utf8').toString('base64');
+      mapSvg = conceptMapSvg(map);
+      mapImage = 'data:image/svg+xml;base64,' + Buffer.from(mapSvg, 'utf8').toString('base64');
     } catch (error) {
       mapImage = null;
+      mapSvg = null;
     }
     const mapLines = ['خريطة مفاهيم: ' + map.title].concat(
       map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
@@ -7758,6 +7774,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
       image: mapImage || undefined,
+      mapSvg: mapSvg || undefined,
+      map: map || undefined,
     });
   }
 
@@ -10595,6 +10613,24 @@ app.post('/api/file', asyncRoute(async (req, res) => {
   res.json({
     file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
   });
+}));
+
+// إعادة رسم الخريطة لما المستخدم يفتح/يقفل فرع (الرسم نفسه على السيرفر).
+app.post('/api/map/render', asyncRoute(async (req, res) => {
+  const map = req.body && req.body.map;
+  const collapsed = req.body && req.body.collapsed;
+  if (!map || typeof map !== 'object' || !Array.isArray(map.branches)) {
+    return res.status(400).json({ error: 'مفيش خريطة صالحة' });
+  }
+  if (map.branches.length > 8) return res.status(400).json({ error: 'فروع كتير' });
+  const list = (Array.isArray(collapsed) ? collapsed : []).slice(0, 8);
+  let svg = '';
+  try {
+    svg = conceptMapSvg(map, list);
+  } catch (error) {
+    return res.status(500).json({ error: 'مقدرتش أرسم الخريطة' });
+  }
+  res.json({ svg: svg, collapsed: list });
 }));
 
 app.post('/api/image', asyncRoute(async (req, res) => {
