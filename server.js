@@ -5842,6 +5842,10 @@ app.get('/api/video/story/status', asyncRoute(async (req, res) => {
   if (!job) return res.status(404).json({ error: 'الشغل ده مش موجود' });
   const payload = { ok: job.status !== 'failed', job: job.id, status: job.status };
   if (job.project) payload.project = job.project;
+  if (job.url) payload.url = job.url;
+  if (job.renderer) payload.renderer = job.renderer;
+  if (job.stage) payload.stage = job.stage;
+  if (job.size) payload.size = job.size;
   if (typeof job.withAudio === 'number') payload.withAudio = job.withAudio;
   if (typeof job.withImage === 'number') payload.withImage = job.withImage;
   if (Array.isArray(job.problems)) payload.problems = job.problems;
