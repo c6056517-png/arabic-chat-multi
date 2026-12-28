@@ -9421,13 +9421,45 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       run: (provider) => adapters.chat(provider, {
         messages: [{ role: 'user', content: 'الموضوع: ' + blankMap[1].trim() }],
         attachments: [],
-        system: 'اعمل خريطة مفاهيم نصية للموضوع ده على شكل فروع، وفيها ٥ فراغات (____) في أهم النقط، وبعدين قسم «الإجابات» مرقّم. بالعامية المصرية، من غير مقدمات.',
+        system: 'انت بتبني خريطة مفاهيم ناقصة للتدريب بالعربي. رد بـ JSON بس بالشكل ده: ' +
+          '{"title":"عنوان قصير جدًا","branches":[{"name":"اسم الفرع","children":["نقطة كاملة","____"]}],"answers":["الإجابة الأولى","الإجابة الثانية"]} ' +
+          'بين 3 و5 فروع، وكل فرع من 2 لـ4 نقط قصيرة. حط ٥ فراغات بالظبط بالشكل ____ مكان أهم نقطة أو أهم كلمة في النقطة، ' +
+          'وباقي النقط كاملة. الإجابات بترتيب الفراغات من أول الخريطة لآخرها، وكل إجابة قصيرة (كلمة أو كلمتين). من غير أي كلام تاني.',
         signal: workController.signal,
       }),
       emptyMessage: 'مش قادر أجهز الخريطة دلوقتي.',
       allFailedMessage: 'مش قادر أجهز الخريطة دلوقتي.',
     }).catch(() => null);
     const out = String((done && done.result) || '').trim();
+    const rawParsed = out ? parseJsonObject(out) : null;
+    const parsed = (rawParsed && Array.isArray(rawParsed.branches) && rawParsed.branches.length) ? {
+      map: {
+        title: String(rawParsed.title || 'خريطة ناقصة').slice(0, 120),
+        branches: rawParsed.branches.filter((b) => b && (b.name || b.title)).slice(0, 5).map((b) => ({
+          name: String(b.name || b.title).slice(0, 60),
+          children: (Array.isArray(b.children) ? b.children : []).slice(0, 4).map((c) => String(c).slice(0, 90)),
+        })),
+      },
+      answers: (Array.isArray(rawParsed.answers) ? rawParsed.answers : []).map((a) => String(a).slice(0, 90)),
+    } : null;
+    if (parsed && parsed.map.branches.length) {
+      let blankSvg = null;
+      try { blankSvg = conceptMapSvg(parsed.map); } catch (_) { blankSvg = null; }
+      const answers = Array.isArray(parsed.answers) ? parsed.answers.slice(0, 8) : [];
+      const lines = ['خريطة ناقصة: ' + parsed.map.title].concat(
+        parsed.map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
+      );
+      if (answers.length) lines.push('', 'الإجابات:', ...answers.map((answer, index) => (index + 1) + '. ' + answer));
+      return finish({
+        done: true,
+        reply: lines.join('\n'),
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+        image: blankSvg ? ('data:image/svg+xml;base64,' + Buffer.from(blankSvg, 'utf8').toString('base64')) : undefined,
+        mapSvg: blankSvg || undefined,
+        map: parsed.map || undefined,
+      });
+    }
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
   }
 
