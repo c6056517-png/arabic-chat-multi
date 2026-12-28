@@ -3680,6 +3680,8 @@ async function weatherAnswer(text) {
 function reformatIntent(text) {
   const raw = String(text || '');
   const t = reminders.normalize(raw);
+  // «حوّل السكريبت لمشاهد» مش تحويل لسكريبت — دي قايمة مشاهد، وليها بند لوحده.
+  if (/(قايمه مشاهد|قائمة مشاهد|شوت ليست|shot ?list|مشاهد الفيديو|السكريبت لمشاهد|حوّل السكريبت|حول السكريبت)/.test(t)) return null;
   const map = [
     { key: 'thread', re: /(ثريد|thread|تويته طويله|بوست تويتر)/, name: 'ثريد تويتر (٤–٦ تغريدات مرقّمة، كل واحدة أقصر من ٢٨٠ حرف)' },
     { key: 'summary', re: /(ملخص|تلخيص|summary)/, name: 'ملخص في ٥ نقط' },
@@ -6214,6 +6216,37 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (refusal) {
     return finish({ done: true, reply: refusal, provider: 'ميكي', provider_name: 'ميكي' });
   }
+
+  // سكريبت → قايمة مشاهد (بند ١٤).
+  const shotReq = shotListIntent(lastUserText);
+  try { console.log('[branch] shots=' + (shotReq ? 'yes' : 'no') + ' text=' + String(lastUserText).slice(0, 60)); } catch (_) {}
+  if (shotReq && !attachments.length) {
+    send({ status: 'بفصّل السكريبت لمشاهد…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'السكريبت:' + String.fromCharCode(10) + shotReq.text }],
+        attachments: [],
+        system: 'حوّل النص اللي جالك لقايمة مشاهد. اكتب ٨ سطور بالظبط، كل سطر لوحده بالشكل ده: (١) الكادر: وصف قصير — الكلام: الجملة اللي تتقال — ٧ ثواني. بالعامية المصرية. ممنوع أي مقدمة أو خاتمة أو كلام بره السطور.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
+      allFailedMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    try { console.log('[shots] provider=' + (done && done.provider) + ' len=' + out.length + ' raw=' + out.slice(0, 300)); } catch (_) {}
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+    // ممنوع نسيبها تفوت على كاتب السكريبت: المستخدم كان بياخد سكريبت بدل جدول مشاهد ومش عارف ليه.
+    return finish({
+      done: true,
+      reply: 'حاولت أفصّل النص لمشاهد، بس الرد رجع فاضي من الموديل. جرّب تاني بعد لحظة، أو ابعت السكريبت كامل في رسالة لوحده وأنا أقسّمه.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
   try {
@@ -8599,36 +8632,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }).catch(() => null);
     const out = String((done && done.result) || '').trim();
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
-  }
-
-  // سكريبت → قايمة مشاهد (بند ١٤).
-  const shotReq = shotListIntent(lastUserText);
-  try { console.log('[branch] shots=' + (shotReq ? 'yes' : 'no') + ' text=' + String(lastUserText).slice(0, 60)); } catch (_) {}
-  if (shotReq && !attachments.length) {
-    send({ status: 'بفصّل السكريبت لمشاهد…' });
-    const done = await runWithFallback({
-      registry,
-      capability: 'chat',
-      attachments: [],
-      run: (provider) => adapters.chat(provider, {
-        messages: [{ role: 'user', content: 'السكريبت:' + String.fromCharCode(10) + shotReq.text }],
-        attachments: [],
-        system: 'حوّل النص اللي جالك لقايمة مشاهد. اكتب ٨ سطور بالظبط، كل سطر لوحده بالشكل ده: (١) الكادر: وصف قصير — الكلام: الجملة اللي تتقال — ٧ ثواني. بالعامية المصرية. ممنوع أي مقدمة أو خاتمة أو كلام بره السطور.',
-        signal: workController.signal,
-      }),
-      emptyMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
-      allFailedMessage: 'مش قادر أفصّل السكريبت دلوقتي.',
-    }).catch(() => null);
-    const out = String((done && done.result) || '').trim();
-    try { console.log('[shots] provider=' + (done && done.provider) + ' len=' + out.length + ' raw=' + out.slice(0, 300)); } catch (_) {}
-    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
-    // ممنوع نسيبها تفوت على كاتب السكريبت: المستخدم كان بياخد سكريبت بدل جدول مشاهد ومش عارف ليه.
-    return finish({
-      done: true,
-      reply: 'حاولت أفصّل النص لمشاهد، بس الرد رجع فاضي من الموديل. جرّب تاني بعد لحظة، أو ابعت السكريبت كامل في رسالة لوحده وأنا أقسّمه.',
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
   }
 
   // ترجمة مع الحفاظ على التنسيق (بند ٤).
