@@ -634,6 +634,8 @@ function scriptIntent(text) {
   const t = reminders.normalize(String(text || ''));
   if (!t || t.length > 300) return null;
   if (!SCRIPT_WORDS.test(t)) return null;
+  // «حوّل السكريبت لمشاهد» طلب جدول مشاهد، مش كتابة سكريبت — كان بياخد المسار الغلط.
+  if (/(مشاهد|شوت ليست|shot ?list)/.test(t)) return null;
   if (!/(اكتب|اعمل|جهز|هات|عايز|محتاج|حضر)/.test(t)) return null;
   const topic = String(text || '')
     .replace(/(اكتبلي|اكتب\s+لي|اكتب|اعملي|اعمل\s+لي|اعمل|جهزلي|جهز|هاتلي|هات|عايز|محتاج|حضر)/g, ' ')
