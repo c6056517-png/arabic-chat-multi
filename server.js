@@ -5530,82 +5530,129 @@ app.post('/api/video', asyncRoute(async (req, res) => {
   res.json(Object.assign({ ok: true }, result));
 }));
 
+// شغل فيديو المشاهد بيتم في الخلفية: الطلب بيرجع رقم شغل على طول،
+// وسؤال تاني بيقول الحالة — عشان الطلب ما يفضلش ماسك دقايق.
+const storyJobs = new Map();
+function newStoryJob() {
+  const id = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  storyJobs.set(id, { id: id, status: 'queued', started: Date.now() });
+  if (storyJobs.size > 50) {
+    const oldest = Array.from(storyJobs.keys())[0];
+    storyJobs.delete(oldest);
+  }
+  return id;
+}
+
+async function runStoryJob(jobId, topic) {
+  const job = storyJobs.get(jobId);
+  if (!job) return;
+  job.status = 'running';
+  try {
+    const videoProvider = candidatesFor(registry, 'video')[0];
+    if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('مفيش مزوّد فيديو');
+    const plan = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'الموضوع: ' + topic }],
+        attachments: [],
+        system: 'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
+          '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
+          '٣ مشاهد بالظبط، كل مشهد ٥-٧ ثواني، والكلام متسلسل زي حكاية. من غير أي كلام تاني.',
+        signal: new AbortController().signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const parsed = parseJsonObject(String((plan && plan.result) || ''));
+    const scenes = parsed && Array.isArray(parsed.scenes) ? parsed.scenes.slice(0, 3) : [];
+    if (!scenes.length) throw new Error('مقدرتش أجهّز مشاهد الفيديو');
+
+    const built = [];
+    const problems = [];
+    for (const scene of scenes) {
+      const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
+      let imageUrl = '';
+      try {
+        const generated = await generateImage(imagePrompt);
+        const raw = String((generated && generated.image) || '');
+        const comma = raw.indexOf(',');
+        const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
+        if (!base64) throw new Error('مفيش صورة راجعة');
+        imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+      } catch (error) {
+        problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
+      }
+      let audioUrl = '';
+      try {
+        const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
+        if (narration) {
+          const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
+          const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
+          const mime = String((audio && audio.mimeType) || 'audio/wav');
+          if (!base64) throw new Error('مفيش صوت راجع من TTS');
+          audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
+        }
+      } catch (error) {
+        problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
+      }
+      if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
+      built.push({ imageUrl: imageUrl, audioUrl: audioUrl, caption: String(scene.caption || '').slice(0, 80), duration: 6 });
+    }
+    if (!built.some((scene) => scene.imageUrl)) throw new Error('مفيش ولا صورة اتجهزت');
+    const created = await adapters.json2videoStory(videoProvider, { scenes: built });
+    job.status = 'rendering';
+    job.project = created.project;
+    job.scenes = built.length;
+    job.withAudio = built.filter((scene) => scene.audioUrl).length;
+    job.withImage = built.filter((scene) => scene.imageUrl).length;
+    job.problems = problems.slice(0, 6);
+  } catch (error) {
+    job.status = 'failed';
+    job.error = String((error && error.message) || 'فشل').slice(0, 200);
+    try { console.log('[video-story] failed: ' + job.error); } catch (_) {}
+  }
+}
+
 // فيديو من مشاهد: صورة + كابشن + تعليق صوتي لكل مشهد.
 app.post('/api/video/story', asyncRoute(async (req, res) => {
   const topic = String((req.body && req.body.topic) || '').trim();
   if (!topic) throw new ApiError(400, 'اكتب موضوع الفيديو.');
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
+  const jobId = newStoryJob();
+  runStoryJob(jobId, topic).catch(() => {});
+  res.json({ ok: true, job: jobId, status: 'queued' });
+}));
 
-  // ١) المشاهد من الموديل: كابشن قصير + تعليق + وصف صورة بالإنجليزي.
-  const plan = await runWithFallback({
-    registry,
-    capability: 'chat',
-    attachments: [],
-    run: (provider) => adapters.chat(provider, {
-      messages: [{ role: 'user', content: 'الموضوع: ' + topic }],
-      attachments: [],
-      system: 'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
-        '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
-        '٣ مشاهد بالظبط، كل مشهد ٥-٧ ثواني، والكلام متسلسل زي حكاية. من غير أي كلام تاني.',
-      signal: new AbortController().signal,
-    }),
-    emptyMessage: '',
-    allFailedMessage: '',
-  }).catch(() => null);
-  const parsed = parseJsonObject(String((plan && plan.result) || ''));
-  const scenes = parsed && Array.isArray(parsed.scenes) ? parsed.scenes.slice(0, 3) : [];
-  if (!scenes.length) throw new ApiError(502, 'مقدرتش أجهّز مشاهد الفيديو دلوقتي.');
-
-  // ٢) لكل مشهد: صورة من Pollinations (رابط عام) + تعليق صوتي مرفوع على JSON2Video.
-  const built = [];
-  const problems = [];
-  for (const scene of scenes) {
-    const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
-    let imageUrl = '';
-    // الصور بتتولّد عندنا وبتترفع كملف: الروابط الخارجية (Pollinations) رجّعت 402
-    // لما JSON2Video راح ينزّلها، فالاعتماد على رابط برّه مش مضمون.
-    try {
-      const generated = await generateImage(imagePrompt);
-      const raw = String((generated && generated.image) || '');
-      const comma = raw.indexOf(',');
-      const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
-      if (base64) {
-        imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+// حالة شغل فيديو المشاهد.
+app.get('/api/video/story/status', asyncRoute(async (req, res) => {
+  const jobId = String((req.query && req.query.job) || '').trim();
+  if (!jobId) throw new ApiError(400, 'محتاج job');
+  const job = storyJobs.get(jobId);
+  if (!job) return res.status(404).json({ error: 'الشغل ده مش موجود' });
+  const payload = { ok: job.status !== 'failed', job: job.id, status: job.status };
+  if (job.project) payload.project = job.project;
+  if (typeof job.withAudio === 'number') payload.withAudio = job.withAudio;
+  if (typeof job.withImage === 'number') payload.withImage = job.withImage;
+  if (Array.isArray(job.problems)) payload.problems = job.problems;
+  if (job.error) payload.error = job.error;
+  // لو التركيب خلص، بنجيب حالة الفيديو النهائي من JSON2Video.
+  if (job.status === 'rendering' && job.project) {
+    const videoProvider = candidatesFor(registry, 'video')[0];
+    if (videoProvider && videoProvider.kind === 'json2video') {
+      try {
+        const state = await adapters.json2videoStatus(videoProvider, job.project);
+        payload.render = state;
+        if (state.status === 'done') { job.status = 'done'; payload.status = 'done'; payload.url = state.url; }
+        if (state.status === 'error' || state.status === 'failed') { job.status = 'failed'; payload.status = 'failed'; payload.error = state.error || 'فشل التركيب'; }
+      } catch (error) {
+        payload.render = { status: 'unknown' };
       }
-    } catch (error) {
-      problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
     }
-    let audioUrl = '';
-    try {
-      const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
-      if (narration) {
-        const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
-        const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
-        const mime = String((audio && audio.mimeType) || 'audio/wav');
-        if (!base64) throw new Error('مفيش صوت راجع من TTS');
-        audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
-      }
-    } catch (error) {
-      problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
-    }
-    if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
-    built.push({
-      imageUrl: imageUrl,
-      audioUrl: audioUrl,
-      caption: String(scene.caption || '').slice(0, 80),
-      duration: 6,
-    });
   }
-  const created = await adapters.json2videoStory(videoProvider, { scenes: built });
-  res.json({
-    ok: true,
-    project: created.project,
-    scenes: built.length,
-    withAudio: built.filter((s) => s.audioUrl).length,
-    withImage: built.filter((s) => s.imageUrl).length,
-    problems: problems.slice(0, 6),
-  });
+  res.json(payload);
 }));
 
 // حالة فيديو JSON2Video: بيسأل لوحده عشان الطلب ما يعلقش دقايق.
