@@ -6431,7 +6431,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const earlyHeavyChart = earlyAttachments.length === 0 &&
     (/(خريطه|خريطة|خط زمني|خط زمنى|خرايط|مفاهيم)/.test(reminders.normalize(earlyUserText)) ||
       historyRecallTerm(earlyUserText).isRecall);
-  const watchdogMs = earlyBatch
+  const hasAudio = attachments.some((file) => file.kind === 'audio');
+  const watchdogMs = (hasAudio || earlyBatch)
     ? Math.max(defaultWatchdogMs, 120000)
     : (earlyReport
       ? Math.max(defaultWatchdogMs, 100000)
@@ -6519,6 +6520,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (!chatReady) {
       return finish({ done: true, reply: chatQuotaMessage(registry), provider: 'ميكي', provider_name: 'ميكي' });
     }
+  }
+
+  // البحث جوّه التسجيلات: أمر واضح بيتنفذ فورًا قبل أي مسار موديل.
+  const recordingAsk = String(lastUserText || '').match(/(?:دوّر|دور|فتّش|فتش|ابحث)\s+(?:جوّه|جوه|في|داخل)\s+(?:التسجيل|تسجيلاتي|المحاضرة|المحاضرات|التفريغ)\s*(?:عن|على|علي)?\s*[:：]?\s*(.{2,80})/);
+  if (recordingAsk && store.enabled()) {
+    const term = recordingAsk[1].replace(/^(?:\s*(?:ده|دي|كده|عن|على|علي|كلمة|كلمه|الكلمة|الكلمه)\s+)+/, '').replace(/[؟?!.]+$/, '').trim();
+    const hits = await store.searchTranscripts(store.ownerOf(req), term, 6).catch(() => []);
+    if (!hits.length) {
+      return finish({ done: true, reply: 'دورت في التسجيلات المحفوظة وم لقيتش «' + term + '». لو التسجيل لسه ما اتحفظش، ارفعه واطلب تفريغه الأول وأنا أحفظه وأدور فيه.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const lines = hits.map((hit, index) => (index + 1) + '. [' + hit.title + '] …' + hit.snippet + '…');
+    return finish({ done: true, reply: 'لقيت «' + term + '» في ' + hits.length + ' موضع:\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   // مساحة المشاريع: أوامر واضحة بتتنفذ فورًا وبتتحفظ في قاعدة البيانات.
