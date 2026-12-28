@@ -2216,10 +2216,40 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
+// تصغير الصورة قبل القراءة بالـOCR: صور ١٠٢٤ بكسل بتخلي tesseract يطلب ذاكرة أكتر
+// من حصة الخطة المجانية (٥١٢ ميجا) والـinstance بيقع في نص الفيديو. ٤٨٠ بكسل كفاية للفحص.
+async function shrinkForOcr(buffer) {
+  const { execFile } = require('child_process');
+  let bin = process.env.FFMPEG_PATH || 'ffmpeg';
+  try {
+    const installer = require('@ffmpeg-installer/ffmpeg');
+    if (installer && installer.path) bin = installer.path;
+  } catch (_) {}
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocr-'));
+  const inFile = path.join(dir, 'in.jpg');
+  const outFile = path.join(dir, 'out.jpg');
+  try {
+    fs.writeFileSync(inFile, buffer);
+    await new Promise((resolve, reject) => {
+      execFile(
+        bin,
+        ['-y', '-i', inFile, '-vf', 'scale=480:-2', '-q:v', '4', outFile],
+        { timeout: 25000, maxBuffer: 8 * 1024 * 1024 },
+        (error) => (error ? reject(error) : resolve()),
+      );
+    });
+    const small = fs.readFileSync(outFile);
+    return small.length ? small : buffer;
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 async function ocrImage(file) {
   const raw = String((file && file.data) || '');
   const comma = raw.indexOf(',');
-  const buffer = Buffer.from(comma >= 0 ? raw.slice(comma + 1) : raw, 'base64');
+  let buffer = Buffer.from(comma >= 0 ? raw.slice(comma + 1) : raw, 'base64');
+  buffer = await shrinkForOcr(buffer).catch(() => buffer);
   const worker = await withTimeout(getOcrWorker(), 12000, 'ocr-worker');
   const result = await withTimeout(worker.recognize(buffer), 10000, 'ocr-read');
   const text = String((result && result.data && result.data.text) || '').replace(/\s+/g, ' ').trim();
