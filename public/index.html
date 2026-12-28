@@ -507,8 +507,11 @@
 
   <div class="files" id="files" hidden></div>
 
+  <div id="shortcutBar" class="shortcut-bar" hidden></div>
+
   <form id="form">
     <button class="tool" id="attach" type="button" aria-label="ارفع صورة أو PDF" title="صورة أو PDF">📎</button>
+    <button class="tool" id="shortcutAdd" type="button" aria-label="احفظ النص كاختصار" title="احفظ اختصار">⭐</button>
     <textarea id="input" rows="1" placeholder="اسأل عن أي شيء" autocomplete="off"></textarea>
     <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
     <div id="replyBar" hidden><b>رد على</b><span class="rtext"></span><button type="button" id="replyCancel" aria-label="إلغاء الرد">×</button></div>
@@ -2718,6 +2721,70 @@
       draining = false;
       input.focus();
     }
+  }
+
+  // اختصارات مخصصة: زرار لأمر متكرر، بيتحفظ على الجهاز بس.
+  var SHORTCUT_KEY = 'miki.shortcuts';
+  document.addEventListener('DOMContentLoaded', function () {
+    var addBtn = document.getElementById('shortcutAdd');
+    if (addBtn) {
+      addBtn.addEventListener('click', function () {
+        var box = document.getElementById('input');
+        var text = box ? String(box.value || '').trim() : '';
+        if (!text) {
+          var hint = document.getElementById('shortcutHint');
+          if (!hint) {
+            hint = el('div', 'shortcut-hint', 'اكتب الأمر الأول في الخانة وبعدها دوس ⭐ يحفظه كاختصار.');
+            hint.id = 'shortcutHint';
+            hint.style.cssText = 'font-size:12px;color:#9db2d6;padding:0 12px 6px';
+            var bar = document.getElementById('shortcutBar');
+            if (bar && bar.parentNode) bar.parentNode.insertBefore(hint, bar.nextSibling);
+            setTimeout(function () { if (hint && hint.parentNode) hint.parentNode.removeChild(hint); }, 5000);
+          }
+          return;
+        }
+        // الاسم بيتاخد من أول كلمتين، فمفيش نوافذ بتوقف المستخدم.
+        var name = text.split(/\s+/).slice(0, 3).join(' ').slice(0, 24);
+        var list = loadShortcuts();
+        list.push({ name: name, text: text.slice(0, 400) });
+        saveShortcuts(list);
+        renderShortcuts();
+        box.value = '';
+        box.style.height = 'auto';
+      });
+    }
+    renderShortcuts();
+  });
+
+  function loadShortcuts() {
+    try { return JSON.parse(localStorage.getItem(SHORTCUT_KEY) || '[]').filter(function (item) { return item && item.name && item.text; }); }
+    catch (_) { return []; }
+  }
+  function saveShortcuts(list) {
+    try { localStorage.setItem(SHORTCUT_KEY, JSON.stringify(list.slice(0, 12))); } catch (_) {}
+  }
+  function renderShortcuts() {
+    var bar = document.getElementById('shortcutBar');
+    if (!bar) return;
+    var list = loadShortcuts();
+    bar.innerHTML = '';
+    if (!list.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    list.forEach(function (item, index) {
+      var chip = el('button', 'shortcut-chip', item.name);
+      chip.type = 'button';
+      chip.setAttribute('aria-label', 'اختصار: ' + item.name);
+      chip.addEventListener('click', function () { send(item.text); });
+      var x = el('span', 'x', '×');
+      x.addEventListener('click', function (event) {
+        event.stopPropagation();
+        var next = loadShortcuts().filter(function (_, i) { return i !== index; });
+        saveShortcuts(next);
+        renderShortcuts();
+      });
+      chip.appendChild(x);
+      bar.appendChild(chip);
+    });
   }
 
   function send(text) {
