@@ -1478,7 +1478,7 @@ function conceptMapSvg(map, collapsed) {
   const childX = branchX - gap2 - childW;
 
   const parts = [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif">',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '" font-family="Tahoma, Arial, sans-serif" direction="ltr" style="direction:ltr">',
     '<rect width="' + width + '" height="' + height + '" fill="#ffffff"/>',
   ];
 
