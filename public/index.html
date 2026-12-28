@@ -3563,7 +3563,10 @@
     { section: 'حسابك' },
     { key: 'account', label: 'حسابك', action: 'account' },
     { section: 'الدعم' },
-    { key: 'support', label: 'الدعم الفني على واتساب', action: 'support' }
+    { key: 'support', label: 'الدعم الفني على واتساب', action: 'support' },
+    { section: 'بياناتك' },
+    { key: 'export', label: 'نزّل بياناتك (ملف JSON)', action: 'export' },
+    { key: 'erase', label: 'احذف كل بياناتك', action: 'erase' }
   ];
 
   function renderSettings() {
@@ -3589,6 +3592,31 @@
           opts.appendChild(btn);
         });
         row.appendChild(opts);
+      } else if (item.action === 'export') {
+        var exportBtn = el('button', 'setbtn', '⬇ نزّل بياناتي');
+        exportBtn.type = 'button';
+        exportBtn.addEventListener('click', function () {
+          window.location.href = '/api/export';
+          toast('بجهز ملف بياناتك…');
+        });
+        row.appendChild(exportBtn);
+      } else if (item.action === 'erase') {
+        var eraseBtn = el('button', 'setbtn', '🗑 احذف كل بياناتي');
+        eraseBtn.type = 'button';
+        eraseBtn.style.cssText = 'color:#fca5a5;border-color:rgba(248,113,113,.5)';
+        eraseBtn.addEventListener('click', function () {
+          var answer = window.prompt('ده بيمسح محادثاتك وملفاتك ومشاريعك وذاكرتك نهائيًا ومفيش رجعة.\nاكتب: احذف كل بياناتي');
+          if (answer === null) return;
+          if (String(answer).trim() !== 'احذف كل بياناتي') { toast('ممسحتش حاجة — لازم تكتب العبارة بالحرف.'); return; }
+          apiFetch('/api/data/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'احذف كل بياناتي' }) })
+            .then(function (res) { return res.json(); })
+            .then(function (data) {
+              if (data && data.removed) { toast('اتمسح كله. ابدأ من جديد.'); location.reload(); }
+              else toast('مقدرتش أمسح دلوقتي.');
+            })
+            .catch(function () { toast('مقدرتش أمسح دلوقتي.'); });
+        });
+        row.appendChild(eraseBtn);
       } else if (item.action === 'voices') {
         var voiceLabel = '';
         if (chosenVoice && voicesData && voicesData.voices) {

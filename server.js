@@ -9765,6 +9765,29 @@ app.delete('/api/projects/:id', asyncRoute(async (req, res) => {
   res.json({ removed });
 }));
 
+
+// ---------- تصدير بيانات المستخدم وحذفها ----------
+app.get('/api/export', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'التصدير محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const data = await store.exportOwnerData(store.ownerOf(req));
+  if (!data) throw new ApiError(503, 'مش قادر أجهز التصدير دلوقتي.');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="miki-data.json"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(JSON.stringify(data, null, 2));
+}));
+
+app.post('/api/data/delete', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'الحذف محتاج قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const confirm = String((req.body && req.body.confirm) || '').trim();
+  // تأكيد صريح مكتوب: مفيش حذف بكليك واحدة.
+  if (!/^(?:احذف|امسح)\s+كل\s+بياناتي$/i.test(confirm)) {
+    throw new ApiError(400, 'لازم تكتب «احذف كل بياناتي» بالحرف عشان أمسح.');
+  }
+  const removed = await store.deleteOwnerData(store.ownerOf(req));
+  res.json({ removed });
+}));
+
 app.post('/api/transcribe', asyncRoute(async (req, res) => {
   const body = req.body || {};
   if (!body.audio || typeof body.audio !== 'string') {
