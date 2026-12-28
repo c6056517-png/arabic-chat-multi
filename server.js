@@ -4512,6 +4512,17 @@ async function generateImage(prompt) {
     ? registry.filter((provider) => !(provider.capabilities.includes('image') && provider.id === 'gemini-image'))
     : registry;
 
+  // موديلات الصور بتطلع أي كلام مكتوب في الكادر حروف مكسّرة، فبنطلب صورة من غير نص خالص،
+  // وبنشيل أي عنوان المستخدم كتبه بين علامات تنصيص قبل ما يتبعت للموديل.
+  englishPrompt = englishPrompt
+    .replace(/"[^"]{1,80}"/g, ' ')
+    .replace(/«[^»]{1,80}»/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!/no text/i.test(englishPrompt)) {
+    englishPrompt += ', no text, no letters, no words, no typography, no captions, no signage, no logos';
+  }
+
   const outcome = await runWithFallback({
     registry: imageRegistry,
     capability: 'image',
@@ -6162,6 +6173,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
   const lastUserText = usable[usable.length - 1].content;
+  try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
   try {
@@ -8551,6 +8563,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // سكريبت → قايمة مشاهد (بند ١٤).
   const shotReq = shotListIntent(lastUserText);
+  try { console.log('[branch] shots=' + (shotReq ? 'yes' : 'no') + ' text=' + String(lastUserText).slice(0, 60)); } catch (_) {}
   if (shotReq && !attachments.length) {
     send({ status: 'بفصّل السكريبت لمشاهد…' });
     const done = await runWithFallback({
@@ -8690,6 +8703,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   const scriptReq = scriptIntent(lastUserText);
+  try { console.log('[branch] script=' + (scriptReq ? 'yes' : 'no')); } catch (_) {}
   if (scriptReq) {
     send({ status: 'بكتب السكريبت بقواعد الفريق…' });
     const script = await buildScript(scriptReq.topic, attachments, workController.signal).catch(() => null);
