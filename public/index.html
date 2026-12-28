@@ -686,7 +686,7 @@
   }
 
   function openProject(id) {
-    apiFetch('/api/projects/' + encodeURIComponent(id)).then(function (data) {
+    apiFetch('/api/projects/' + encodeURIComponent(id)).then(function (res) { return res.json(); }).then(function (data) {
       if (data && data.project) renderProjectDetail(data.project);
     }).catch(function () { toast('مقدرتش أفتح المشروع دلوقتي'); });
   }
@@ -694,7 +694,7 @@
   function loadProjects() {
     projectsList.innerHTML = '';
     projectsList.appendChild(projectEl('div', 'convmeta', 'بجيب المشاريع…'));
-    apiFetch('/api/projects').then(function (data) {
+    apiFetch('/api/projects').then(function (res) { return res.json(); }).then(function (data) {
       projectsList.innerHTML = '';
       var projects = (data && data.projects) || [];
       if (!projects.length) {
