@@ -30,11 +30,32 @@ const mapPdf = require('./lib/map-pdf');
 
 // حماية من وقوع العملية كلها: خطأ غير متلقط في أي مكان كان بيوقّع الخدمة
 // والمستخدم يشوف 502 على كل حاجة. بنسجله ونكمّل بدل ما نموت.
+const guardState = { windowStart: 0, counts: new Map(), critical: [] };
+// نفس الخطأ ٤ مرات في دقيقة = عطل حقيقي مش حادثة فردية.
+function noteGuardError(kind, error) {
+  const message = String((error && (error.message || error.stack)) || error || '').slice(0, 160);
+  const now = Date.now();
+  if (now - guardState.windowStart > 60000) {
+    guardState.windowStart = now;
+    guardState.counts.clear();
+  }
+  const key = kind + '|' + message;
+  const count = (guardState.counts.get(key) || 0) + 1;
+  guardState.counts.set(key, count);
+  if (count === 4) {
+    guardState.critical.push({ at: new Date(now).toISOString(), key: key, count: count });
+    if (guardState.critical.length > 20) guardState.critical.shift();
+    try { console.log('[guard] CRITICAL: نفس الخطأ ' + count + ' مرات في دقيقة — ' + key); } catch (_) {}
+  }
+  return count;
+}
 process.on('unhandledRejection', (reason) => {
   try { console.log('[guard] unhandledRejection: ' + String((reason && reason.message) || reason).slice(0, 300)); } catch (_) {}
+  noteGuardError('rejection', reason);
 });
 process.on('uncaughtException', (error) => {
   try { console.log('[guard] uncaughtException: ' + String((error && error.stack) || error).slice(0, 600)); } catch (_) {}
+  noteGuardError('exception', error);
 });
 const { normalizeSources } = require('./lib/sources');
 
@@ -3614,7 +3635,7 @@ app.get('/api/agent-search', asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady });
+  res.json({ ok: true, providers: registry.length, edgeTts: edgeTtsReady, guard: guardState.critical.slice(-5) });
 });
 
 // نبضة بتلمس قاعدة البيانات كمان: /api/health لوحدها بتصحّي السيرفر وبس.
@@ -3866,6 +3887,20 @@ app.post('/api/login', asyncRoute(async (req, res) => {
   if (!sentOk) throw new ApiError(502, 'مقدرتش أبعت الكود على الإيميل، جرّب تاني.');
   res.json({ ok: true, sent: true, verification: 'email', expiresIn: 600 });
 }));
+
+// مهلة لكل طلب: أي طلب بيتعلق أطول من ٢ دقيقة بياخد رد واضح بدل ما يفضل معلق.
+// مسار البث مستثنى لأنه بطبيعته طويل.
+app.use((req, res, next) => {
+  if (req.path === '/api/chat/stream') return next();
+  const timer = setTimeout(() => {
+    if (!res.headersSent) {
+      try { res.status(504).json({ error: 'الطلب خد وقت أطول من المتوقع — جرّب تاني.' }); } catch (_) {}
+    }
+  }, 120000);
+  res.on('finish', () => clearTimeout(timer));
+  res.on('close', () => clearTimeout(timer));
+  return next();
+});
 
 app.post('/api/verify', asyncRoute(async (req, res) => {
   const email = String((req.body && req.body.email) || '').trim().toLowerCase();
