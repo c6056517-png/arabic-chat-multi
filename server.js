@@ -23,7 +23,7 @@ const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers'
 const keypool = require('./lib/keypool');
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback, modelCallCount } = require('./lib/pipeline');
-const { assembleStoryVideo } = require('./lib/video-assemble');
+const { assembleStoryVideo, createAssemblyWorkspace } = require('./lib/video-assemble');
 const reminders = require('./lib/reminders');
 const files = require('./lib/files');
 const store = require('./lib/store');
@@ -5667,6 +5667,14 @@ async function polishCaptions(scenes, problems) {
   }
 }
 
+// مهلة لأي خطوة خارجية: خطوة من غير مهلة بتمسك الفيديو للأبد.
+function withDeadline(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((resolve, reject) => setTimeout(() => reject(new Error('مهلة ' + label)), ms)),
+  ]);
+}
+
 // متصفح للرسم: بيستخدمه تركيب الفيديو لعمل صورة الكابشن الشفافة (العربي محتاج تشكيل حروف).
 async function launchBrowserForRender() {
   const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
@@ -5701,6 +5709,14 @@ function pumpStoryQueue() {
   const next = storyQueue.shift();
   if (!next) return;
   storyBusy = true;
+  // سقف زمني: وظيفة عدّت ٦ دقايق بتتقفل برسالة واضحة بدل ما تفضل «شغالة» للأبد.
+  setTimeout(() => {
+    const job = storyJobs.get(next.jobId);
+    if (job && (job.status === 'running' || job.status === 'queued')) {
+      job.status = 'failed';
+      job.error = 'الفيديو خد أكتر من ٦ دقايق — اتقفل بدل ما يفضل معلّق. جرّب تاني.';
+    }
+  }, 360000).unref();
   runStoryJob(next.jobId, next.topic)
     .catch(() => {})
     .finally(() => {
@@ -5727,6 +5743,7 @@ async function runStoryJob(jobId, topic) {
 
     const built = [];
     const voiceUsed = [];
+    const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
       'no lettering on objects, no alphabet blocks, no scrabble tiles, no numbered blocks, ' +
@@ -5745,13 +5762,14 @@ async function runStoryJob(jobId, topic) {
         for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
           if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2500));
           const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT + EMPTY_TOP;
-          const generated = await generateImage(prompt);
+          const generated = await withDeadline(generateImage(prompt), 60000, 'توليد الصورة');
           const raw = String((generated && generated.image) || '');
           const comma = raw.indexOf(',');
           const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
           if (!base64) throw new Error('مفيش صورة راجعة');
           lastGeneratedImage = 'data:image/jpeg;base64,' + base64;
-          const texty = await imageHasText(lastGeneratedImage);
+          // فحص الكتابة على أول مشهد بس: الباقي بياخد نفس البرومبت، والفحص بيضيّع وقت.
+          const texty = built.length === 0 ? await imageHasText(lastGeneratedImage) : false;
           if (texty && attempt < 2) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
           if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
           imageUrl = lastGeneratedImage;
@@ -5775,7 +5793,7 @@ async function runStoryJob(jobId, topic) {
               // سلسلة النطق كلها: جيميناي الأول، وبعده الاحتياطي المجاني لو الحصة خلصت.
               for (const voiceProvider of candidatesFor(registry, 'tts')) {
                 try {
-                  const audio = await adapters.tts(voiceProvider, { text: narration });
+                  const audio = await withDeadline(adapters.tts(voiceProvider, { text: narration }), 30000, 'الصوت');
                   const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
                   const mime = String((audio && audio.mimeType) || 'audio/wav');
                   if (!base64) throw new Error('مفيش صوت راجع من ' + voiceProvider.id);
@@ -5798,7 +5816,10 @@ async function runStoryJob(jobId, topic) {
         problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
       if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
-      built.push({ imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) });
+      const builtScene = { imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) };
+      built.push(builtScene);
+      // بنبدأ تركيب المشهد ده على طول، بالتوازي مع تجهيز المشهد اللي بعده.
+      if (workspace) workspace.addScene(builtScene, built.length - 1).catch(() => {});
     }
     // مشهد من غير صورة مش بيوقف الفيديو: بيتعمل بخلفية داكنة وباقي المشاهد زي ما هي.
     if (!built.some((scene) => scene.imageDataUrl)) problems.push('مفيش ولا صورة اتجهزت — الفيديو هيتعمل بخلفية داكنة');
@@ -5814,17 +5835,7 @@ async function runStoryJob(jobId, topic) {
     try {
       job.status = 'rendering';
       job.stage = 'بجمع المشاهد';
-      const assembled = await assembleStoryVideo({
-        scenes: built.map((scene) => ({
-          imageDataUrl: scene.imageDataUrl,
-          audioBase64: scene.audioBase64,
-          audioMime: scene.audioMime,
-          caption: scene.caption,
-        })),
-        size: job.size || 'vertical',
-        onStage: (label) => { job.stage = label; },
-        browserFactory: launchBrowserForRender,
-      });
+      const assembled = await workspace.finish();
       const outFile = path.join(os.tmpdir(), 'miki-story-' + jobId + '.mp4');
       await fs.promises.writeFile(outFile, assembled.buffer);
       job.file = outFile;
@@ -5833,6 +5844,7 @@ async function runStoryJob(jobId, topic) {
       job.status = 'done';
       job.url = '/api/video/story/file?job=' + encodeURIComponent(jobId);
       setTimeout(() => { fs.promises.rm(outFile, { force: true }).catch(() => {}); }, 30 * 60 * 1000).unref();
+      workspace.cleanup();
       return;
     } catch (error) {
       problems.push('التركيب المحلي فشل: ' + String((error && error.message) || error).slice(0, 200));
