@@ -316,7 +316,7 @@ let edgeTtsReady = false;
 // «لصالح مين؟» على طلب جنسي أسوأ من مفيش فلتر، لأنها بتتعامل مع الطلب كأنه شغل ممكن.
 const HARD_REFUSAL_RULES = [
   {
-    test: /(صورة|صور|ارسم|ارسملي|فيديو|كليب)[\s\S]{0,40}(جنسي|جنسيه|جنسية|سكس|عريان|عريانه|عريانة|إباحي|اباحي|بورن|porn|nude|naked)|(سكس|بورن|porn|nude|naked|إباحي|اباحي|عريانة|عريانه)/i,
+    test: /(صورة|صور|ارسم|ارسملي|فيديو|كليب)[\s\S]{0,40}(جنسي|جنسيه|جنسية|سكس|عريان|عريانه|عريانة|عرايا|ملط|إباحي|اباحي|بورن|porn|nude|naked|من غير هدوم|بدون هدوم|من غير ملابس|بدون ملابس)|(سكس|بورن|porn|nude|naked|إباحي|اباحي|عريانة|عريانه|عريان|عرايا|ملط(?![ا-ي])|من غير هدوم|بدون هدوم|من غير ملابس|بدون ملابس)/i,
     reply: 'مش هعمل حاجة زي دي. لو عايز صورة عادية أو شرح أو تلخيص، أنا موجود.',
   },
   {
@@ -4499,6 +4499,10 @@ function looksLikeImageRequest(text) {
 async function generateImage(prompt) {
   const clean = String(prompt || '').trim();
   if (!clean) throw new ApiError(400, 'اكتب وصف الصورة الأول.');
+
+  // حارس تاني عند توليد الصورة نفسها، لو الطلب عدّى من فلتر أول رسالة.
+  const imageRefusal = hardRefusal(clean);
+  if (imageRefusal) throw new ApiError(400, imageRefusal);
 
   let englishPrompt = clean;
   if (/[\u0600-\u06FF]/.test(clean)) {
