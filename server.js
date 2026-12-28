@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const express = require('express');
 
 // تحميل .env لو موجود (من غير أي مكتبة زيادة). الملف ده مش بيتنشر.
@@ -22,6 +23,7 @@ const { buildRegistry, capabilityStatus, candidatesFor } = require('./providers'
 const keypool = require('./lib/keypool');
 const adapters = require('./lib/adapters');
 const { ApiError, runWithFallback, modelCallCount } = require('./lib/pipeline');
+const { assembleStoryVideo } = require('./lib/video-assemble');
 const reminders = require('./lib/reminders');
 const files = require('./lib/files');
 const store = require('./lib/store');
@@ -5651,6 +5653,25 @@ async function polishCaptions(scenes, problems) {
   }
 }
 
+// متصفح للرسم: بيستخدمه تركيب الفيديو لعمل صورة الكابشن الشفافة (العربي محتاج تشكيل حروف).
+async function launchBrowserForRender() {
+  const chromium = require('@sparticuz/chromium').default || require('@sparticuz/chromium');
+  const puppeteer = require('puppeteer-core');
+  const executablePath = await chromium.executablePath();
+  return puppeteer.launch({
+    args: [...chromium.args, '--lang=ar-EG,ar'],
+    executablePath,
+    headless: 'shell',
+  });
+}
+
+function dataUrlBuffer(value) {
+  const raw = String(value || '');
+  const comma = raw.indexOf(',');
+  if (comma < 0) return null;
+  return Buffer.from(raw.slice(comma + 1), 'base64');
+}
+
 async function runStoryJob(jobId, topic) {
   const job = storyJobs.get(jobId);
   if (!job) return;
@@ -5691,12 +5712,13 @@ async function runStoryJob(jobId, topic) {
           const texty = await imageHasText('data:image/jpeg;base64,' + base64);
           if (texty && attempt < 2) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
           if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
-          imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+          imageUrl = 'data:image/jpeg;base64,' + base64;
         }
       } catch (error) {
         problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
       let audioUrl = '';
+      let audioMime = '';
       try {
         const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
         if (narration) {
@@ -5711,8 +5733,8 @@ async function runStoryJob(jobId, topic) {
                   const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
                   const mime = String((audio && audio.mimeType) || 'audio/wav');
                   if (!base64) throw new Error('مفيش صوت راجع من ' + voiceProvider.id);
-                  const ext = mime.indexOf('mpeg') >= 0 || mime.indexOf('mp3') >= 0 ? '.mp3' : '.wav';
-                  audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + ext, mime);
+                  audioUrl = base64;
+                  audioMime = mime;
                   voiceUsed.push(voiceProvider.id);
                   break;
                 } catch (error) {
@@ -5730,19 +5752,67 @@ async function runStoryJob(jobId, topic) {
         problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
       if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
-      built.push({ imageUrl: imageUrl, audioUrl: audioUrl, caption: String(scene.caption || '').slice(0, 80), duration: 6 });
+      built.push({ imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) });
     }
-    if (!built.some((scene) => scene.imageUrl)) throw new Error('مفيش ولا صورة اتجهزت');
-    const created = await adapters.json2videoStory(videoProvider, { scenes: built });
-    job.status = 'rendering';
-    job.project = created.project;
+    if (!built.some((scene) => scene.imageDataUrl)) throw new Error('مفيش ولا صورة اتجهزت');
     job.scenes = built.length;
-    job.withAudio = built.filter((scene) => scene.audioUrl).length;
-    job.withImage = built.filter((scene) => scene.imageUrl).length;
+    job.withAudio = built.filter((scene) => scene.audioBase64).length;
+    job.withImage = built.filter((scene) => scene.imageDataUrl).length;
     job.problems = problems.slice(0, 6);
     if (job.withAudio < built.length) {
       job.warning = 'مشهد من غير تعليق صوتي (' + job.withAudio + ' من ' + built.length + ') — مفيش مزوّد صوت رد.';
     }
+
+    // ١) التركيب عندنا: مفيش علامة مائية ولا قيد تجاري على الباقة المجانية.
+    try {
+      job.status = 'rendering';
+      job.stage = 'بجمع المشاهد';
+      const assembled = await assembleStoryVideo({
+        scenes: built.map((scene) => ({
+          imageDataUrl: scene.imageDataUrl,
+          audioBase64: scene.audioBase64,
+          audioMime: scene.audioMime,
+          caption: scene.caption,
+        })),
+        size: job.size || 'vertical',
+        onStage: (label) => { job.stage = label; },
+        browserFactory: launchBrowserForRender,
+      });
+      const outFile = path.join(os.tmpdir(), 'miki-story-' + jobId + '.mp4');
+      await fs.promises.writeFile(outFile, assembled.buffer);
+      job.file = outFile;
+      job.renderer = 'local';
+      job.size = assembled.size;
+      job.status = 'done';
+      job.url = '/api/video/story/file?job=' + encodeURIComponent(jobId);
+      setTimeout(() => { fs.promises.rm(outFile, { force: true }).catch(() => {}); }, 30 * 60 * 1000).unref();
+      return;
+    } catch (error) {
+      problems.push('التركيب المحلي فشل: ' + String((error && error.message) || error).slice(0, 200));
+      job.problems = problems.slice(0, 6);
+      try { console.log('[video-story] local assembly failed: ' + String((error && error.message) || error).slice(0, 300)); } catch (_) {}
+    }
+
+    // ٢) احتياطي: JSON2Video (بعلامته المائية) — بس لو التركيب عندنا فشل.
+    if (!videoProvider || videoProvider.kind !== 'json2video') throw new Error('التركيب المحلي فشل ومفيش مزوّد فيديو احتياطي');
+    const uploaded = [];
+    for (const scene of built) {
+      const imageBuffer = dataUrlBuffer(scene.imageDataUrl);
+      const imageUrl = imageBuffer
+        ? await adapters.json2videoUpload(videoProvider, imageBuffer, 'scene-' + uploaded.length + '.jpg', 'image/jpeg')
+        : '';
+      let audioUrl = '';
+      if (scene.audioBase64) {
+        const mime = scene.audioMime || 'audio/wav';
+        const ext = mime.indexOf('mpeg') >= 0 || mime.indexOf('mp3') >= 0 ? '.mp3' : '.wav';
+        audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(scene.audioBase64, 'base64'), 'scene-' + uploaded.length + ext, mime);
+      }
+      uploaded.push({ imageUrl: imageUrl, audioUrl: audioUrl, caption: scene.caption, duration: 6 });
+    }
+    const created = await adapters.json2videoStory(videoProvider, { scenes: uploaded });
+    job.status = 'rendering';
+    job.renderer = 'json2video';
+    job.project = created.project;
   } catch (error) {
     job.status = 'failed';
     job.error = String((error && error.message) || 'فشل').slice(0, 200);
@@ -5790,6 +5860,15 @@ app.get('/api/video/story/status', asyncRoute(async (req, res) => {
     }
   }
   res.json(payload);
+}));
+
+// ملف الفيديو اللي ركّبناه عندنا: بيتقدّم من السيرفر نفسه، وميتشالش بعد نص ساعة.
+app.get('/api/video/story/file', asyncRoute(async (req, res) => {
+  const jobId = String((req.query && req.query.job) || '').trim();
+  const job = storyJobs.get(jobId);
+  if (!job || !job.file) return res.status(404).json({ error: 'الفيديو مش موجود' });
+  res.type('video/mp4');
+  return res.sendFile(job.file);
 }));
 
 // حالة فيديو JSON2Video: بيسأل لوحده عشان الطلب ما يعلقش دقايق.
