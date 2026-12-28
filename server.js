@@ -454,6 +454,8 @@ function projectCommand(text) {
   if (/^(?:مشاريعي|المشاريع|كل المشاريع|وريني المشاريع|اعرض المشاريع)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
   let m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
   if (m) return { action: 'add', name: m[1].trim(), body: m[2].trim() };
+  m = raw.match(/(?:ضيف|أضف|اضف|حط|ارفع)\s+(?:الملف|الصورة|الصوره|ده|دي|دى)\s*(?:ده|دي|دى)?\s*(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع|في|على)\s+([^:：\n]{2,40})/);
+  if (m) return { action: 'add-file', name: m[1].trim() };
   m = raw.match(/(?:مشروع\s+جديد|اعمل\s+مشروع|أنشئ\s+مشروع|انشئ\s+مشروع)\s*(?:اسمه|باسم|اسم)?\s*[:：\-]?\s*([^\n]{2,60})/);
   if (m) return { action: 'create', name: m[1].trim() };
   m = raw.match(/(?:وريني|اعرض|افتح|هات)\s+مشروع\s+([^\n:：]{2,40})/);
@@ -6506,6 +6508,31 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       const found = await store.findProjectByName(owner, projectCmd.name);
       if (!found) {
         return finish({ done: true, reply: 'مفيش مشروع اسمه «' + projectCmd.name + '». قوللي «مشاريعي» تشوف اللي عندك، أو «مشروع جديد اسمه ' + projectCmd.name + '».', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      if (projectCmd.action === 'add-file') {
+        if (!attachments.length) {
+          return finish({ done: true, reply: 'مفيش ملف مرفوع في الرسالة دي. ارفع الملف (📎) واكتب «ضيف الملف ده لمشروع ' + found.name + '».', provider: 'ميكي', provider_name: 'ميكي' });
+        }
+        const savedNames = [];
+        for (const file of attachments) {
+          const raw64 = String(file.data || '');
+          // الملفات النصية بتتحفظ كنص، والصور/الصوت كـ base64 لحد حد معقول من الحجم.
+          const small = raw64.length <= 400000;
+          await store.addProjectItem(owner, found.id, {
+            kind: 'file',
+            name: file.name || 'ملف',
+            mimeType: file.mimeType || '',
+            body: small ? raw64 : '(الملف كبير — اتحفظ اسمه ونوعه بس)',
+          });
+          savedNames.push(file.name || 'ملف');
+        }
+        const afterFiles = await store.projectWithItems(owner, found.id);
+        return finish({
+          done: true,
+          reply: 'حفظت ' + savedNames.length + ' ملف في «' + found.name + '»: ' + savedNames.join('، ') + '.\n\n' + projectText(afterFiles),
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
       }
       if (projectCmd.action === 'add') {
         await store.addProjectItem(owner, found.id, { kind: 'note', name: '', body: projectCmd.body });

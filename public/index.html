@@ -269,7 +269,8 @@
   .toast {
     position: fixed;
     inset-inline: 16px;
-    bottom: 84px;
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
     background: #0b1220;
     border: 1px solid rgba(255,255,255,.14);
     color: var(--text);
@@ -447,6 +448,7 @@
       <span class="sub" id="status">بيحمّل القدرات…</span>
     </div>
     <div class="auth" id="authArea"></div>
+    <button class="clear" id="projectsBtn" type="button" title="المشاريع">📁</button>
     <button class="clear" id="settingsBtn" type="button" title="الإعدادات">⚙</button>
     <button class="clear" id="notif" type="button" hidden>فعّل الإشعارات</button>
     <button class="clear" id="historyBtn" type="button">☰ المحادثات</button>
@@ -475,6 +477,13 @@
       <button class="clear" id="settingsClose" type="button">✕</button>
     </div>
     <div id="settingsList"></div>
+  </section>
+  <section class="convpanel" id="projectsPanel" hidden>
+    <div class="convhead">
+      <span class="convtitle">المشاريع</span>
+      <button class="clear" id="projectsClose" type="button">✕</button>
+    </div>
+    <div id="projectsList" style="padding:8px 14px 20px"></div>
   </section>
 
   <main id="log" aria-live="polite"></main>
@@ -639,6 +648,82 @@
     if (cls) node.className = cls;
     if (text != null) node.textContent = text;
     return node;
+  }
+
+  // ---------- لوحة المشاريع ----------
+  var projectsPanel = document.getElementById('projectsPanel');
+  var projectsList = document.getElementById('projectsList');
+  var projectsBtn = document.getElementById('projectsBtn');
+  var projectsClose = document.getElementById('projectsClose');
+
+  function projectEl(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function renderProjectDetail(project) {
+    projectsList.innerHTML = '';
+    var back = projectEl('button', 'clear', '→ رجوع للمشاريع');
+    back.type = 'button';
+    back.style.cssText = 'margin:6px 0 10px';
+    back.addEventListener('click', loadProjects);
+    projectsList.appendChild(back);
+    projectsList.appendChild(projectEl('div', 'convtitle', project.name));
+    if (!project.items || !project.items.length) {
+      projectsList.appendChild(projectEl('div', 'convmeta', 'لسه فاضي. اكتب في الشات: «ضيف للمشروع ' + project.name + ': ملاحظتك».'));
+      return;
+    }
+    project.items.forEach(function (item) {
+      var row = projectEl('div', 'convrow');
+      row.style.cssText = 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08)';
+      var title = item.kind === 'file' ? ('📄 ' + (item.name || 'ملف')) : ('📝 ملاحظة');
+      row.appendChild(projectEl('div', 'convtitle', title));
+      row.appendChild(projectEl('div', 'convmeta', String(item.body || '').slice(0, 220)));
+      projectsList.appendChild(row);
+    });
+  }
+
+  function openProject(id) {
+    apiFetch('/api/projects/' + encodeURIComponent(id)).then(function (data) {
+      if (data && data.project) renderProjectDetail(data.project);
+    }).catch(function () { toast('مقدرتش أفتح المشروع دلوقتي'); });
+  }
+
+  function loadProjects() {
+    projectsList.innerHTML = '';
+    projectsList.appendChild(projectEl('div', 'convmeta', 'بجيب المشاريع…'));
+    apiFetch('/api/projects').then(function (data) {
+      projectsList.innerHTML = '';
+      var projects = (data && data.projects) || [];
+      if (!projects.length) {
+        projectsList.appendChild(projectEl('div', 'convmeta', 'مفيش مشاريع لسه. اكتب في الشات: «مشروع جديد اسمه …».'));
+        return;
+      }
+      projects.forEach(function (project) {
+        var row = projectEl('button', 'convrow');
+        row.type = 'button';
+        row.style.cssText = 'display:block;width:100%;text-align:right;background:transparent;border:0;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08);cursor:pointer;color:inherit';
+        row.appendChild(projectEl('div', 'convtitle', project.name));
+        row.appendChild(projectEl('div', 'convmeta', project.items + ' عنصر'));
+        row.addEventListener('click', function () { openProject(project.id); });
+        projectsList.appendChild(row);
+      });
+    }).catch(function () {
+      projectsList.innerHTML = '';
+      projectsList.appendChild(projectEl('div', 'convmeta', 'المشاريع مش متاحة دلوقتي.'));
+    });
+  }
+
+  if (projectsBtn) {
+    projectsBtn.addEventListener('click', function () {
+      projectsPanel.hidden = false;
+      loadProjects();
+    });
+  }
+  if (projectsClose) {
+    projectsClose.addEventListener('click', function () { projectsPanel.hidden = true; });
   }
 
   function toast(message) {
