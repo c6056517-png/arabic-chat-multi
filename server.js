@@ -554,7 +554,9 @@ function rapIntent(text) {
   const raw = String(text || '').trim();
   if (!raw) return null;
   const t = reminders.normalize(raw);
-  if (!/(راب|قافيه|قافية|وزن|بار|flow|rhyme|ليريكس|كلمات اغنية|كلمات أغنيه)/i.test(t)) return null;
+  // «بار» كانت بتتقري جوه «بأربع»، فطلب الخريطة كان بيطلع تحليل قافية. الكلمة لازم تبقى لوحدها.
+  const rapWords = /(راب|قافيه|قافية|وزن|ليريكس|كلمات اغنية|كلمات أغنيه)|(^|\s)بار(\s|$)|\b(flow|rhyme|bar)\b/i;
+  if (!rapWords.test(t)) return null;
   // بنشيل أمر الطلب ونسيب السطور نفسها. سطر الطلب بيتعرف من صيغته (أمر + كلمة راب/قافية/وزن،
   // أو سطر بينتهي بنقطتين) عشان مايتحسبش سطر شعر ويطلع «سطر لوحده» غلط.
   const allLines = raw.split(/\n+/).map((line) => line.trim()).filter(Boolean);
@@ -7135,7 +7137,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // مساعد الراب: تحليل قافية حقيقي من الكلام نفسه، وبعده اقتراحات من الموديل.
-  const rapReq = rapIntent(lastUserText);
+  const rapReq = conceptMapIntent(lastUserText) ? null : rapIntent(lastUserText);
   if (rapReq) {
     const rapLines = String(rapReq.text || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
     if (rapLines.length < 2) {
