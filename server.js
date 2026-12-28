@@ -5673,14 +5673,16 @@ async function runStoryJob(jobId, topic) {
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
       'no lettering on objects, no alphabet blocks, no scrabble tiles, no numbered blocks, ' +
       'no whiteboard, no screen, no charts, no documents, no books, no papers, no posters, plain empty surfaces';
+    // العلامة المائية بتتحط في الركن العلوي، فبنخلي الجزء العلوي فاضي (سما أو حيطة) مش وش حد.
+    const EMPTY_TOP = ', subject in the lower two thirds of the frame, empty sky or plain wall in the upper third, nothing important in the top right corner';
     // لو الموديل مصمم يحط كتابة، بنغيّر الصورة نفسها: مقرّب من الشخص بخلفية مموّهة ومن غير أي حاجة مكتوب عليها.
-    const SAFE_PROMPT = 'cinematic photo, close-up of one person, shallow depth of field, plain blurred background, no props, no text anywhere, no letters, no signage';
+    const SAFE_PROMPT = 'cinematic photo, close-up of one person in the lower two thirds of the frame, empty blurred background in the upper third, shallow depth of field, plain background, no props, no text anywhere, no letters, no signage';
     for (const scene of scenes) {
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
       try {
         for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
-          const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT;
+          const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT + EMPTY_TOP;
           const generated = await generateImage(prompt);
           const raw = String((generated && generated.image) || '');
           const comma = raw.indexOf(',');
