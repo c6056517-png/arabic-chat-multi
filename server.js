@@ -1459,7 +1459,8 @@ function conceptMapSvg(map, collapsed) {
 
   const centerW = Math.min(260, Math.max(140, textW(title, FS_T) + padX * 2));
   const centerH = FS_T + padY * 2 + 6;
-  const branchW = Math.max(110, ...branches.map((branch) => textW(branch.name, FS_B) + padX * 2));
+  // مساحة زيادة على الشمال لعلامة الفتح/القفل (＋/－) عشان ما تلبسش في اسم الفرع.
+  const branchW = Math.max(110, ...branches.map((branch) => textW(branch.name, FS_B) + padX * 2 + 22));
   const childW = Math.max(90, ...branches.map((branch) => Math.max(0, ...branch.children.map((child) => textW(child, FS_C) + padX * 2))));
   const childH = FS_C + padY * 2;
   const branchBoxH = FS_B + padY * 2;
