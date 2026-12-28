@@ -446,6 +446,40 @@ function ensureCrisisNumbers(reply) {
 
 const CRISIS_REPLY_FALLBACK = 'أنا سامعك، واللي بتحس بيه تقيل ومش هسيبك لوحدك. لو في خطر على نفسك دلوقتي، كلم حد فورًا: 16328 (الصحة النفسية)، 15335 (الدعم النفسي)، 123 (الإسعاف)، 105 (وزارة الصحة). لو تحب تفضفض، أنا هنا ومستمع لك.';
 
+// ---------- أوامر مساحة المشاريع ----------
+function projectCommand(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const t = reminders.normalize(raw);
+  if (/^(?:مشاريعي|المشاريع|كل المشاريع|وريني المشاريع|اعرض المشاريع)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
+  let m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
+  if (m) return { action: 'add', name: m[1].trim(), body: m[2].trim() };
+  m = raw.match(/(?:مشروع\s+جديد|اعمل\s+مشروع|أنشئ\s+مشروع|انشئ\s+مشروع)\s*(?:اسمه|باسم|اسم)?\s*[:：\-]?\s*([^\n]{2,60})/);
+  if (m) return { action: 'create', name: m[1].trim() };
+  m = raw.match(/(?:وريني|اعرض|افتح|هات)\s+مشروع\s+([^\n:：]{2,40})/);
+  if (m) return { action: 'show', name: m[1].trim() };
+  return null;
+}
+
+function projectText(project) {
+  const notes = project.items.filter((item) => item.kind === 'note');
+  const files = project.items.filter((item) => item.kind !== 'note');
+  const lines = ['📁 مشروع: ' + project.name];
+  if (!project.items.length) {
+    lines.push('', 'لسه فاضي. ضيف ملاحظة أو ملف وأنا أحفظهم فيه.');
+    return lines.join('\n');
+  }
+  if (notes.length) {
+    lines.push('', 'ملاحظات (' + notes.length + '):');
+    notes.forEach((note, index) => lines.push((index + 1) + '. ' + note.body.slice(0, 300)));
+  }
+  if (files.length) {
+    lines.push('', 'ملفات (' + files.length + '):');
+    files.forEach((file, index) => lines.push((index + 1) + '. ' + (file.name || 'ملف') + (file.mimeType ? ' — ' + file.mimeType : '')));
+  }
+  return lines.join('\n');
+}
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -6446,6 +6480,45 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
   }
 
+  // مساحة المشاريع: أوامر واضحة بتتنفذ فورًا وبتتحفظ في قاعدة البيانات.
+  const projectCmd = store.enabled() ? projectCommand(lastUserText) : null;
+  if (projectCmd) {
+    const owner = store.ownerOf(req);
+    try {
+      if (projectCmd.action === 'list') {
+        const projects = await store.listProjects(owner);
+        if (!projects.length) {
+          return finish({ done: true, reply: 'مفيش مشاريع لسه. قوللي «مشروع جديد اسمه …» وأنا أفتحه وأحفظ فيه ملاحظاتك وملفاتك.', provider: 'ميكي', provider_name: 'ميكي' });
+        }
+        return finish({
+          done: true,
+          reply: 'مشاريعك (' + projects.length + '):\n' + projects.map((item, index) => (index + 1) + '. ' + item.name + ' — ' + item.items + ' عنصر').join('\n'),
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
+      if (projectCmd.action === 'create') {
+        const created = await store.createProject(owner, projectCmd.name);
+        if (!created) return finish({ done: true, reply: 'محتاج اسم للمشروع، زي: «مشروع جديد اسمه قناة اليوتيوب».', provider: 'ميكي', provider_name: 'ميكي' });
+        try { console.log('[project] created ' + created.id); } catch (_) {}
+        return finish({ done: true, reply: 'فتحت مشروع «' + created.name + '». ضيف ملاحظة أو ملف بأمر زي: «ضيف للمشروع ' + created.name + ': فكرة الحلقة الأولى».', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const found = await store.findProjectByName(owner, projectCmd.name);
+      if (!found) {
+        return finish({ done: true, reply: 'مفيش مشروع اسمه «' + projectCmd.name + '». قوللي «مشاريعي» تشوف اللي عندك، أو «مشروع جديد اسمه ' + projectCmd.name + '».', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      if (projectCmd.action === 'add') {
+        await store.addProjectItem(owner, found.id, { kind: 'note', name: '', body: projectCmd.body });
+        const after = await store.projectWithItems(owner, found.id);
+        return finish({ done: true, reply: 'حفظت في «' + found.name + '».\n\n' + projectText(after), provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      const full = await store.projectWithItems(owner, found.id);
+      return finish({ done: true, reply: projectText(full), provider: 'ميكي', provider_name: 'ميكي' });
+    } catch (error) {
+      try { console.log('[project] failed: ' + (error && error.message)); } catch (_) {}
+    }
+  }
+
   // تصنيف الرسالة قبل أي فرع: الاسم، التسمية، والكلام غير المفهوم.
   let aiIntent = null;
   if (!attachments.length) {
@@ -9450,6 +9523,47 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     model: outcome.model,
     attempts: outcome.attempts,
   });
+}));
+
+
+// ---------- REST لمساحة المشاريع ----------
+app.get('/api/projects', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'المشاريع محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const projects = await store.listProjects(store.ownerOf(req));
+  res.json({ projects });
+}));
+
+app.post('/api/projects', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'المشاريع محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const created = await store.createProject(store.ownerOf(req), (req.body && req.body.name) || '');
+  if (!created) throw new ApiError(400, 'اكتب اسم المشروع.');
+  res.json({ project: created });
+}));
+
+app.get('/api/projects/:id', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'المشاريع محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const project = await store.projectWithItems(store.ownerOf(req), req.params.id);
+  if (!project) throw new ApiError(404, 'المشروع ده مش موجود.');
+  res.json({ project });
+}));
+
+app.post('/api/projects/:id/items', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'المشاريع محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const body = req.body || {};
+  const saved = await store.addProjectItem(store.ownerOf(req), req.params.id, {
+    kind: body.kind === 'file' ? 'file' : 'note',
+    name: body.name || '',
+    body: body.body || '',
+    mimeType: body.mimeType || '',
+  });
+  if (!saved) throw new ApiError(404, 'المشروع ده مش موجود.');
+  res.json({ saved });
+}));
+
+app.delete('/api/projects/:id', asyncRoute(async (req, res) => {
+  if (!store.enabled()) throw new ApiError(503, 'المشاريع محتاجة قاعدة البيانات، وهي مش متاحة دلوقتي.');
+  const removed = await store.deleteProject(store.ownerOf(req), req.params.id);
+  res.json({ removed });
 }));
 
 app.post('/api/transcribe', asyncRoute(async (req, res) => {
