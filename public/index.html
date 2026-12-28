@@ -147,6 +147,10 @@
   .md-h { font-weight: 700; margin: 6px 0 2px; }
   .md-list { margin: 4px 0; padding-inline-start: 20px; }
   .md-list li { margin: 2px 0; }
+  .md-table-wrap { overflow-x: auto; margin: 6px 0; }
+  .md-table { border-collapse: collapse; width: 100%; font-size: .95em; }
+  .md-table th, .md-table td { border: 1px solid rgba(255,255,255,.18); padding: 6px 8px; text-align: start; }
+  .md-table th { background: rgba(255,255,255,.07); font-weight: 700; }
   .md-gap { height: 8px; }
   .bubble code { background: rgba(255,255,255,.12); border-radius: 4px; padding: 0 4px; font-size: 90%; }
   .react { display: inline-block; margin-inline-start: 6px; font-size: 14px; }
@@ -1956,6 +1960,36 @@
       var heading = line.match(/^\s*#{1,6}\s+(.*)$/);
       var bullet = line.match(/^\s*[-*•]\s+(.*)$/);
       var numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+      // جدول ماركداون: بنرسمه جدول حقيقي بدل ما المستخدم يشوف علامات |
+      if (/^\s*\|/.test(line)) {
+        var block = [];
+        var j = i;
+        while (j < lines.length && /^\s*\|/.test(lines[j])) { block.push(lines[j]); j++; }
+        var splitRow = function (row) {
+          return row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (cell) { return cell.trim(); });
+        };
+        var isSeparator = function (row) { return /^[\s|:-]+$/.test(row) && row.indexOf('-') >= 0; };
+        var rows = [];
+        block.forEach(function (row) { if (!isSeparator(row)) rows.push(splitRow(row)); });
+        var widths = {};
+        rows.forEach(function (cells) { widths[cells.length] = true; });
+        var columnCount = rows.length ? rows[0].length : 0;
+        if (rows.length >= 2 && columnCount >= 2 && Object.keys(widths).length === 1) {
+          if (listOpen) { out.push('</ul>'); listOpen = false; }
+          var table = '<div class="md-table-wrap"><table class="md-table">';
+          rows.forEach(function (cells, index) {
+            table += '<tr>';
+            cells.forEach(function (cell) {
+              table += (index === 0 ? '<th>' : '<td>') + inline(cell) + (index === 0 ? '</th>' : '</td>');
+            });
+            table += '</tr>';
+          });
+          table += '</table></div>';
+          out.push(table);
+          i = j - 1;
+          continue;
+        }
+      }
       if (bullet || numbered) {
         if (!listOpen) { out.push('<ul class="md-list">'); listOpen = true; }
         out.push('<li>' + inline(bullet ? bullet[1] : numbered[2]) + '</li>');
