@@ -1074,6 +1074,25 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- تتبع الأخطاء المتكررة (بند ٦٦) ----------
+// «غلطت في التكامل» / «أخطائي» — بنعدّ التكرار عشان نعرف إيه اللي محتاج تمرين.
+function mistakeCommandIntent(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  if (/^(اخطائي|أخطائي|اخطائى|الاخطاء بتاعتي|الأخطاء بتاعتي|شوف اخطائي|شوف أخطائي|اكتر حاجه بغلط فيها|أكتر حاجة بغلط فيها)$/.test(t.trim())) {
+    return { action: 'list' };
+  }
+  const add = /^(?:غلطت في|غلطت فى|سجل غلطه|سجل غلطة|سجلت غلطه|سجلت غلطة|احفظ غلطه|احفظ غلطة)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (add) {
+    const body = String(add[1] || '').trim();
+    if (body.length >= 2) {
+      const parts = body.split(/\s+[—-]\s+|\s+لأن\s+|\s+علشان\s+/);
+      return { action: 'add', topic: parts[0].trim().slice(0, 120), detail: parts.slice(1).join(' — ').trim().slice(0, 200) };
+    }
+  }
+  return null;
+}
+
 // ---------- قايمة المهام المحفوظة: منطق واحد للمسارين (بند ٤١) ----------
 async function tasksCommandReply(owner, lastUserText) {
   if (!store.enabled()) return null;
@@ -1119,6 +1138,42 @@ async function tasksCommandReply(owner, lastUserText) {
     return Object.assign({}, base, {
       reply: 'شطبت: ' + picked.map((item) => '«' + item.text + '»').join('، ') +
         (left.length ? '\nالباقي ' + left.length + ' مهمة. اكتب «مهامي» تشوفهم.' : '\nخلصت كل المهام.'),
+    });
+  }
+  return null;
+}
+
+// ---------- منطق أوامر الأخطاء المتكررة (بند ٦٦) ----------
+async function mistakesCommandReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = mistakeCommandIntent(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'أخطاء', provider_name: 'تتبع الأخطاء' };
+  if (cmd.action === 'add') {
+    const saved = await store.bumpMistake(owner, cmd.topic, cmd.detail).catch(() => null);
+    if (!saved) return Object.assign({}, base, { reply: 'مش قادر أسجل الغلطة دلوقتي، جرّب تاني.' });
+    const line = saved.count > 1
+      ? 'الغلطة دي بقت متكررة ' + saved.count + ' مرات: «' + saved.topic + '»'
+      : 'سجلت الغلطة: «' + saved.topic + '»';
+    return Object.assign({}, base, {
+      reply: line + '\nعايز تمرين عليها؟ اكتب «أخطائي» وأنا أطلعلك اللي محتاج مراجعة.',
+    });
+  }
+  if (cmd.action === 'list') {
+    const items = await store.listMistakes(owner, 10).catch(() => []);
+    if (!items.length) {
+      return Object.assign({}, base, {
+        reply: 'مسجلتش غلطات لسه. اكتب «غلطت في …» بعد أي غلطة وأنا أعدّ التكرار وأقولك إيه اللي محتاج مراجعة.',
+      });
+    }
+    const lines = items.map((item, index) => {
+      const times = item.count > 1 ? ' (' + item.count + ' مرات)' : '';
+      return (index + 1) + '. ' + item.topic + times + (item.detail ? ' — ' + item.detail : '');
+    });
+    const top = items[0];
+    return Object.assign({}, base, {
+      reply: 'أكتر حاجة بتتكرر عندك:\n' + lines.join('\n') +
+        '\n\nابدأ بـ«' + top.topic + '»، ولو عايز تمرين عليها اكتب: علّمني ' + top.topic,
     });
   }
   return null;
@@ -7722,6 +7777,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   // رياضة بسيطة وتاريخ النهاردة: بنجاوب بنفسنا قبل أي بحث أو موديل، عشان مفيش فشل عام.
   const tasksReplyPlain = await tasksCommandReply(store.ownerOf(req), lastUserText);
   if (tasksReplyPlain) { const { done, ...rest } = tasksReplyPlain; return res.json(rest); }
+  const mistakesReplyPlain = await mistakesCommandReply(store.ownerOf(req), lastUserText);
+  if (mistakesReplyPlain) { const { done, ...rest } = mistakesReplyPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8084,6 +8141,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // قايمة المهام المحفوظة: بدري قبل أي فرع تاني عشان أوامر «مهامي / ضيف مهمة / خلصت ٢» توصل.
   const tasksReplyEarly = await tasksCommandReply(store.ownerOf(req), lastUserText);
   if (tasksReplyEarly) return finish(tasksReplyEarly);
+  const mistakesReplyEarly = await mistakesCommandReply(store.ownerOf(req), lastUserText);
+  if (mistakesReplyEarly) return finish(mistakesReplyEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
