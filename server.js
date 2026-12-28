@@ -5879,7 +5879,8 @@ async function runStoryJob(jobId, topic, mode) {
     const voiceUsed = [];
     const usedImages = new Set();
     // الفيديو العمودي بياخد صورة عمودية من الأول: تكبير ١٫٩× بدون قص أوضح بكتير من مربع مقصوص.
-    const storyImageSize = (job.size || 'vertical') === 'horizontal' ? 'landscape' : 'portrait';
+    // مقاس أصغر جوه الفيديو: ٥١٢×٧٦٨ كفاية للمشهد وبيقلل ذاكرة الـinstance (الخطة ٥١٢ ميجا).
+    const storyImageSize = (job.size || 'vertical') === 'horizontal' ? 'landscape' : 'portrait-small';
     const workspace = await createAssemblyWorkspace({ size: job.size || 'vertical' });
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
     const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
@@ -5907,7 +5908,9 @@ async function runStoryJob(jobId, topic, mode) {
           if (!base64) throw new Error('مفيش صورة راجعة');
           lastGeneratedImage = 'data:image/jpeg;base64,' + base64;
           // فحص الكتابة على أول مشهد بس: الباقي بياخد نفس البرومبت، والفحص بيضيّع وقت.
-          const texty = built.length === 0 ? await imageHasText(lastGeneratedImage) : false;
+          const servedBy = ((generated && generated.attempts) || []).filter((a) => a && a.ok).map((a) => a.provider).pop() || '';
+          // pollinations مش بيلتزم بمنع الكتابة، وفحص الـOCR على صوره بياكل ذاكرة الـinstance؛ بنسيب الفحص للمزوّدين التانيين.
+          const texty = built.length === 0 && servedBy !== 'pollinations' ? await imageHasText(lastGeneratedImage) : false;
           if (texty && attempt < 2) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
           if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
           imageUrl = lastGeneratedImage;
@@ -6993,6 +6996,16 @@ function discussModeInstruction(text) {
     'واسأله سؤال واحد محدد يفتح النقاش. لو الفكرة ضعيفة قول كده بصراحة ومن غير تجريح.';
 }
 
+// «بروفة العرض»: يعلّق على نص البروفة بس، وميدّعيش إنه سمع الصوت.
+function presentationPracticeInstruction(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(بروفه العرض|بروفة العرض|بروفه عرض|بروفة عرض|تدريب علي العرض|تدريب على العرض|راجع بروفتي|راجع بروفتى|اسمع بروفتي|اسمع بروفتى|pitch practice)/.test(t)) return '';
+  return 'المستخدم في وضع «بروفة العرض»: اللي بعته هو نص اللي هيقوله في عرض تقديمي. ' +
+    'ردّ بالشكل ده بالظبط وبعنوان لكل جزء: «اللي وصلني» سطرين تلخيص، وبعده «محتاج توضيح» ٢-٤ نقط من النص نفسه مع اقتباس الجزء الغامض في ٣-٥ كلمات، ' +
+    'وبعده «سؤال متوقع» سؤال واحد ممكن يتسأل في العرض. متحكمش على الصوت ولا السرعة ولا لغة الجسد لأنك قريت النص بس، وقول ده في سطر واحد في الآخر. ' +
+    'ممنوع تختلق معلومة مش في النص، وممنوع تجامل من غير سبب.';
+}
+
 // «شرح الأخطاء التقنية»: يفسّر رسالة الخطأ ويقترح حلول، من غير ما يغيّر أي حاجة.
 function errorExplainInstruction(text) {
   const t = String(text || '');
@@ -7205,6 +7218,7 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
     chartExplainInstruction(lastUserText),
     opinionsModeInstruction(lastUserText),
     reviewMyTextInstruction(lastUserText),
+    presentationPracticeInstruction(lastUserText),
     numbersAuditInstruction(lastUserText),
     receiptModeInstruction(lastUserText),
     storyModeInstruction(lastUserText),
