@@ -106,6 +106,21 @@ const PROVIDERS = [
     handles: ['image'],
   },
   {
+    // Z.ai: موديلات Flash مكتوب جنبها «Free» في صفحة أسعارهم (GLM-4.7-Flash نص،
+    // GLM-4.6V-Flash رؤية). بيتفعّل بس لما المفتاح يتحط.
+    id: 'zai',
+    name: 'Z.ai (Flash مجاني)',
+    keyEnv: 'ZAI_API_KEY',
+    capabilities: ['chat', 'vision'],
+    defaultModel: 'glm-4.7-flash',
+    modelFallbacks: ['glm-4.6v-flash'],
+    modelEnv: 'ZAI_MODEL',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    baseUrlEnv: 'ZAI_BASE_URL',
+    kind: 'openai-chat',
+    handles: ['image'],
+  },
+  {
     id: 'deepseek',
     name: 'DeepSeek',
     keyEnv: 'DEEPSEEK_API_KEY',
