@@ -5701,21 +5701,30 @@ async function runStoryJob(jobId, topic) {
     for (const scene of scenes) {
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
+      // آخر صورة اتولدت بنجاح — حتى لو فيها كتابة. بتتحفظ عشان لو المحاولات اللي بعدها
+      // فشلت ما نخرجش بمشهد من غير صورة خالص.
+      let lastGeneratedImage = '';
       try {
         for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
+          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2500));
           const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT + EMPTY_TOP;
           const generated = await generateImage(prompt);
           const raw = String((generated && generated.image) || '');
           const comma = raw.indexOf(',');
           const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
           if (!base64) throw new Error('مفيش صورة راجعة');
-          const texty = await imageHasText('data:image/jpeg;base64,' + base64);
+          lastGeneratedImage = 'data:image/jpeg;base64,' + base64;
+          const texty = await imageHasText(lastGeneratedImage);
           if (texty && attempt < 2) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
           if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
-          imageUrl = 'data:image/jpeg;base64,' + base64;
+          imageUrl = lastGeneratedImage;
         }
       } catch (error) {
         problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
+      }
+      if (!imageUrl && lastGeneratedImage) {
+        imageUrl = lastGeneratedImage;
+        problems.push('صورة ' + (built.length + 1) + ': استخدمت آخر صورة اتولدت بعد فشل المحاولات');
       }
       let audioUrl = '';
       let audioMime = '';
