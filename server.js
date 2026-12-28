@@ -5686,6 +5686,29 @@ function dataUrlBuffer(value) {
   return Buffer.from(raw.slice(comma + 1), 'base64');
 }
 
+// فيديو واحد في نفس الوقت: الخطة المجانية ٥١٢ ميجا، وتركيبين مع بعض بيرجّعوا السيرفر
+// من الأول (حصل فعلًا: الخدمة اترستارت والوظايف اختفت). الباقي بيستنى في طابور.
+const storyQueue = [];
+let storyBusy = false;
+
+function startStoryJob(jobId, topic) {
+  storyQueue.push({ jobId: jobId, topic: topic });
+  pumpStoryQueue();
+}
+
+function pumpStoryQueue() {
+  if (storyBusy) return;
+  const next = storyQueue.shift();
+  if (!next) return;
+  storyBusy = true;
+  runStoryJob(next.jobId, next.topic)
+    .catch(() => {})
+    .finally(() => {
+      storyBusy = false;
+      setTimeout(pumpStoryQueue, 500);
+    });
+}
+
 async function runStoryJob(jobId, topic) {
   const job = storyJobs.get(jobId);
   if (!job) return;
@@ -5853,7 +5876,7 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
   const videoProvider = candidatesFor(registry, 'video')[0];
   if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
   const jobId = newStoryJob();
-  runStoryJob(jobId, topic).catch(() => {});
+  startStoryJob(jobId, topic);
   res.json({ ok: true, job: jobId, status: 'queued' });
 }));
 
@@ -7014,7 +7037,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       return res.json({ reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
     const storyJobPlain = newStoryJob();
-    runStoryJob(storyJobPlain, storyTopicPlain).catch(() => {});
+    startStoryJob(storyJobPlain, storyTopicPlain);
     return res.json({
       reply: 'تمام، بجهّز فيديو عن «' + storyTopicPlain.slice(0, 80) + '»: ٣ مشاهد بصور وتعليق صوتي وكابشن. بياخد دقيقة أو دقيقتين، وهجيبهولك هنا أول ما يخلص.',
       videoJob: storyJobPlain,
@@ -7861,7 +7884,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
     }
     const storyJobStream = newStoryJob();
-    runStoryJob(storyJobStream, storyTopicStream).catch(() => {});
+    startStoryJob(storyJobStream, storyTopicStream);
     return finish({
       done: true,
       reply: 'تمام، بجهّز فيديو عن «' + storyTopicStream.slice(0, 80) + '»: ٣ مشاهد بصور وتعليق صوتي وكابشن. بياخد دقيقة أو دقيقتين، وهجيبهولك هنا أول ما يخلص.',
