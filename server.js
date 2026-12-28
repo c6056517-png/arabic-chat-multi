@@ -2199,6 +2199,21 @@ async function ocrImage(file) {
   return text;
 }
 
+// هل الصورة المولّدة فيها كتابة؟ الصور اللي فيها كلام مكسّر بتضيّع الفيديو،
+// فبنقراها بـOCR قبل ما تروح للمونتاج. لو الOCR نفسه وقع، مش بنوقف الفيديو.
+async function imageHasText(dataUrl) {
+  try {
+    const text = await ocrImage({ data: dataUrl });
+    const words = String(text || '')
+      .split(/\s+/)
+      .map((word) => word.replace(/[^\u0600-\u06FFa-zA-Z]/g, ''))
+      .filter((word) => word.length >= 4);
+    return words.length >= 2;
+  } catch (_) {
+    return false;
+  }
+}
+
 // قراية خط الإيد بتفصيل: بنقرا الصورة مرتين بإعدادات مختلفة، وأي كلمة تختلف بين
 // القرايتين بتتعلّم إنها مش واضحة (بدل ما نخمّنها أو نقول إن الخط سليم وهو مش سليم).
 async function ocrImageDetailed(file) {
@@ -5616,16 +5631,24 @@ async function runStoryJob(jobId, topic) {
     }
 
     const built = [];
+    // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
+    const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, plain empty surfaces';
     for (const scene of scenes) {
-      const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
+      const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
       try {
-        const generated = await generateImage(imagePrompt);
-        const raw = String((generated && generated.image) || '');
-        const comma = raw.indexOf(',');
-        const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
-        if (!base64) throw new Error('مفيش صورة راجعة');
-        imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+        for (let attempt = 0; attempt < 2 && !imageUrl; attempt++) {
+          const prompt = basePrompt + NO_TEXT + (attempt ? ', blank background, no poster, no book cover, no screen, no whiteboard, no sign' : '');
+          const generated = await generateImage(prompt);
+          const raw = String((generated && generated.image) || '');
+          const comma = raw.indexOf(',');
+          const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
+          if (!base64) throw new Error('مفيش صورة راجعة');
+          const texty = await imageHasText('data:image/jpeg;base64,' + base64);
+          if (texty && attempt === 0) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
+          if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
+          imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+        }
       } catch (error) {
         problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
       }
@@ -5633,11 +5656,21 @@ async function runStoryJob(jobId, topic) {
       try {
         const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
         if (narration) {
-          const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
-          const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
-          const mime = String((audio && audio.mimeType) || 'audio/wav');
-          if (!base64) throw new Error('مفيش صوت راجع من TTS');
-          audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
+          // حصة الصوت اليومية ممكن تخلص: ٣ محاولات، ولو فشلت الحالة بتقول مشهد من غير صوت.
+          let lastAudioError = null;
+          for (let attempt = 0; attempt < 3 && !audioUrl; attempt++) {
+            try {
+              const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
+              const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
+              const mime = String((audio && audio.mimeType) || 'audio/wav');
+              if (!base64) throw new Error('مفيش صوت راجع من TTS');
+              audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
+            } catch (error) {
+              lastAudioError = error;
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+          }
+          if (!audioUrl && lastAudioError) throw lastAudioError;
         }
       } catch (error) {
         problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
@@ -5653,6 +5686,9 @@ async function runStoryJob(jobId, topic) {
     job.withAudio = built.filter((scene) => scene.audioUrl).length;
     job.withImage = built.filter((scene) => scene.imageUrl).length;
     job.problems = problems.slice(0, 6);
+    if (job.withAudio < built.length) {
+      job.warning = 'مشهد من غير تعليق صوتي (' + job.withAudio + ' من ' + built.length + ') — حصة الصوت اليومية خلصت.';
+    }
   } catch (error) {
     job.status = 'failed';
     job.error = String((error && error.message) || 'فشل').slice(0, 200);
@@ -5683,6 +5719,7 @@ app.get('/api/video/story/status', asyncRoute(async (req, res) => {
   if (typeof job.withAudio === 'number') payload.withAudio = job.withAudio;
   if (typeof job.withImage === 'number') payload.withImage = job.withImage;
   if (Array.isArray(job.problems)) payload.problems = job.problems;
+  if (job.warning) payload.warning = job.warning;
   if (job.error) payload.error = job.error;
   // لو التركيب خلص، بنجيب حالة الفيديو النهائي من JSON2Video.
   if (job.status === 'rendering' && job.project) {
