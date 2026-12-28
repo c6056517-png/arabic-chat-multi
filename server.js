@@ -10684,6 +10684,43 @@ app.post('/api/file', asyncRoute(async (req, res) => {
 }));
 
 // إعادة رسم الخريطة لما المستخدم يفتح/يقفل فرع (الرسم نفسه على السيرفر).
+// حفظ الخريطة PDF: بنستقبل صورة الخريطة (نفس اللي على الشاشة) ونحطها في PDF بمقاس الصفحة.
+app.post('/api/map/pdf', asyncRoute(async (req, res) => {
+  const raw = String((req.body && req.body.image) || '');
+  const match = raw.match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return res.status(400).json({ error: 'مفيش صورة صالحة' });
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length > 8 * 1024 * 1024) return res.status(413).json({ error: 'الصورة كبيرة' });
+  const title = String((req.body && req.body.title) || 'خريطة مفاهيم').slice(0, 80);
+  try {
+    const PDFDocument = require('pdfkit');
+    const doc = new PDFDocument({ autoFirstPage: false, margin: 0, info: { Title: title } });
+    const chunks = [];
+    doc.on('data', (chunk) => chunks.push(chunk));
+    const done = new Promise((resolve, reject) => {
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+    });
+    const image = doc.openImage(buffer);
+    // الصفحة بتاخد مقاس الصورة نفسها (بالنقاط) مع هامش صغير، عشان الخريطة تطلع كاملة.
+    const pageW = Math.min(1190, Math.max(400, image.width * 0.75 + 40));
+    const pageH = Math.min(1684, Math.max(300, image.height * 0.75 + 40));
+    doc.addPage({ size: [pageW, pageH], margin: 0 });
+    const scale = Math.min((pageW - 40) / image.width, (pageH - 40) / image.height);
+    const drawW = image.width * scale;
+    const drawH = image.height * scale;
+    doc.image(buffer, (pageW - drawW) / 2, (pageH - drawH) / 2, { width: drawW, height: drawH });
+    doc.end();
+    const pdf = await done;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="map.pdf"');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(pdf);
+  } catch (error) {
+    return res.status(500).json({ error: 'مقدرتش أعمل الـPDF' });
+  }
+}));
+
 // قاموس الخريطة: معنى نقطة واحدة، من غير ما يخرج عن موضوع الخريطة.
 const mapDefineCache = new Map();
 app.post('/api/map/define', asyncRoute(async (req, res) => {

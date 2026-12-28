@@ -1256,6 +1256,60 @@
     draw(svg);
     // زرار حفظ الخريطة صورة: بنحوّل نفس الـSVG اللي شايفه لـPNG بمقاس مضاعف.
     var foot = el('div', 'map-foot');
+    function mapCanvas(kind) {
+      var node = stage.querySelector('svg');
+      if (!node) return Promise.reject(new Error('no map'));
+      var source = new XMLSerializer().serializeToString(node);
+      var w = Number(node.getAttribute('width')) || 800;
+      var h = Number(node.getAttribute('height')) || 600;
+      var scale = 2;
+      var canvas = document.createElement('canvas');
+      canvas.width = w * scale;
+      canvas.height = h * scale;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return new Promise(function (resolve, reject) {
+        var img = new Image();
+        img.onload = function () {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(kind === 'jpeg' ? canvas.toDataURL('image/jpeg', 0.92) : canvas.toDataURL('image/png'));
+        };
+        img.onerror = reject;
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
+      });
+    }
+    var pdfBtn = el('button', 'map-save', 'حفظ PDF');
+    pdfBtn.type = 'button';
+    pdfBtn.addEventListener('click', function () {
+      pdfBtn.disabled = true;
+      var label = pdfBtn.textContent;
+      pdfBtn.textContent = 'بجهّز الـPDF…';
+      mapCanvas('jpeg').then(function (dataUrl) {
+        return fetch('/api/map/pdf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: dataUrl, title: (spec && spec.title) || 'خريطة مفاهيم' })
+        });
+      }).then(function (res) {
+        if (!res.ok) throw new Error('pdf failed');
+        return res.blob();
+      }).then(function (blob) {
+        var name = ((spec && spec.title) ? String(spec.title) : 'خريطة').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 50) || 'خريطة';
+        var a = el('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name + '.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = label;
+      }).catch(function () {
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = 'مقدرتش أجهّز الـPDF';
+      });
+    });
     var saveBtn = el('button', 'map-save', 'حفظ الخريطة صورة');
     saveBtn.type = 'button';
     saveBtn.addEventListener('click', function () {
@@ -1299,6 +1353,7 @@
       }
     });
     foot.appendChild(saveBtn);
+    foot.appendChild(pdfBtn);
     // اقفل الكل / افتح الكل: نفس مسار إعادة الرسم اللي الفروع بتستخدمه.
     function applyState(next) {
       state = next.slice();
