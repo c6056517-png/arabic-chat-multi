@@ -7723,6 +7723,38 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
   }
 
+  // خريطة مفاهيم: بنجهز الفروع ونرسمها صورة.
+  const mapReq = conceptMapIntent(lastUserText);
+  if (mapReq) {
+    send({ status: 'برسم خريطة المفاهيم…' });
+    let map = null;
+    try {
+      map = await withTimeout(buildConceptMap(lastUserText, attachments), 30000, 'concept-map');
+    } catch (_) {
+      map = null;
+    }
+    if (!map) {
+      return finish({ error: 'مقدرتش أبني خريطة المفاهيم دلوقتي، جرّب تاني أو حدد الموضوع أكتر.' });
+    }
+    let mapImage = null;
+    try {
+      mapImage = 'data:image/svg+xml;base64,' + Buffer.from(conceptMapSvg(map), 'utf8').toString('base64');
+    } catch (error) {
+      mapImage = null;
+    }
+    const mapLines = ['خريطة مفاهيم: ' + map.title].concat(
+      map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
+    );
+    if (!mapImage) mapLines.push('', '(مقدرتش أطلع الصورة دلوقتي، بس دي الفروع.)');
+    return finish({
+      done: true,
+      reply: mapLines.join('\n'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+      image: mapImage || undefined,
+    });
+  }
+
   // «اقرا خط الإيد»: نص + تعليم الكلمات المش واضحة (بند ١٢).
   const handwritingImage = attachments.find((file) => file && file.kind === 'image');
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
@@ -7931,38 +7963,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
       image: imageData || undefined,
-    });
-  }
-
-  // خريطة مفاهيم: بنجهز الفروع ونرسمها صورة.
-  const mapReq = conceptMapIntent(lastUserText);
-  if (mapReq) {
-    send({ status: 'برسم خريطة المفاهيم…' });
-    let map = null;
-    try {
-      map = await withTimeout(buildConceptMap(lastUserText, attachments), 30000, 'concept-map');
-    } catch (_) {
-      map = null;
-    }
-    if (!map) {
-      return finish({ error: 'مقدرتش أبني خريطة المفاهيم دلوقتي، جرّب تاني أو حدد الموضوع أكتر.' });
-    }
-    let mapImage = null;
-    try {
-      mapImage = 'data:image/svg+xml;base64,' + Buffer.from(conceptMapSvg(map), 'utf8').toString('base64');
-    } catch (error) {
-      mapImage = null;
-    }
-    const mapLines = ['خريطة مفاهيم: ' + map.title].concat(
-      map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
-    );
-    if (!mapImage) mapLines.push('', '(مقدرتش أطلع الصورة دلوقتي، بس دي الفروع.)');
-    return finish({
-      done: true,
-      reply: mapLines.join('\n'),
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-      image: mapImage || undefined,
     });
   }
 
