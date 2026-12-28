@@ -2207,7 +2207,8 @@ async function imageHasText(dataUrl) {
     const words = String(text || '')
       .split(/\s+/)
       .map((word) => word.replace(/[^\u0600-\u06FFa-zA-Z]/g, ''))
-      .filter((word) => word.length >= 4);
+      .filter((word) => word.length >= 3);
+    // كلمتين قصيرتين كفاية: الكتابة على السبورة أو المكعبات بتطلع كلمات قصيرة.
     return words.length >= 2;
   } catch (_) {
     return false;
@@ -5669,20 +5670,24 @@ async function runStoryJob(jobId, topic) {
     const built = [];
     const voiceUsed = [];
     // الكتابة جوه الصورة أسوأ حاجة قدام الجمهور: بنطلب من غير كتابة، وبنفحص بعد التوليد.
-    const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, no lettering on objects, no letters on blocks or toys, plain empty surfaces';
+    const NO_TEXT = ', cinematic photo, no text, no letters, no words, no typography, no signage, no labels, no numbers, ' +
+      'no lettering on objects, no alphabet blocks, no scrabble tiles, no numbered blocks, ' +
+      'no whiteboard, no screen, no charts, no documents, no books, no papers, no posters, plain empty surfaces';
+    // لو الموديل مصمم يحط كتابة، بنغيّر الصورة نفسها: مقرّب من الشخص بخلفية مموّهة ومن غير أي حاجة مكتوب عليها.
+    const SAFE_PROMPT = 'cinematic photo, close-up of one person, shallow depth of field, plain blurred background, no props, no text anywhere, no letters, no signage';
     for (const scene of scenes) {
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
       try {
-        for (let attempt = 0; attempt < 2 && !imageUrl; attempt++) {
-          const prompt = basePrompt + NO_TEXT + (attempt ? ', blank background, no poster, no book cover, no screen, no whiteboard, no sign' : '');
+        for (let attempt = 0; attempt < 3 && !imageUrl; attempt++) {
+          const prompt = attempt >= 2 ? SAFE_PROMPT : basePrompt + NO_TEXT;
           const generated = await generateImage(prompt);
           const raw = String((generated && generated.image) || '');
           const comma = raw.indexOf(',');
           const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
           if (!base64) throw new Error('مفيش صورة راجعة');
           const texty = await imageHasText('data:image/jpeg;base64,' + base64);
-          if (texty && attempt === 0) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
+          if (texty && attempt < 2) { problems.push('صورة ' + (built.length + 1) + ': فيها كتابة، بجرّب تاني'); continue; }
           if (texty) problems.push('صورة ' + (built.length + 1) + ': فيها كتابة برضه');
           imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
         }
