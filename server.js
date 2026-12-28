@@ -388,6 +388,20 @@ async function classifyMessage(text) {
   };
 }
 
+// ---------- حماية وعد الصورة ----------
+// «الصور اهي» من غير ملف مرفق = كذب. وبراكيت زي [جاري توليد صورة] مش صورة.
+const IMAGE_CLAIM = /(الصور?\s*(?:اهي|اهيه|أهي|أهيه|جاهزه|جاهزة|وصلت|اتبعتت|بعتهالك)|بعتلك\s+(?:الصور|الصوره|الصورة)|هاهي\s+الصور|حقك\s+عليا[\s\S]{0,30}الصور)/;
+const IMAGE_PLACEHOLDER = /\[[^\]]{0,80}(?:توليد|صوره|صورة|صور|prompt)[^\]]{0,80}\]|\{[^}]{0,80}(?:توليد|صوره|صورة|صور)[^}]{0,80}\}/gi;
+
+function guardImageClaims(reply, hasImage) {
+  let out = String(reply || '');
+  out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (!hasImage && IMAGE_CLAIM.test(out)) {
+    return 'مفيش صورة اتبعتت في الرسالة دي، فمش هقولك إن فيه. اكتب «اعملي صورة …» وأنا أعملها وأبعتهالك على طول.';
+  }
+  return out;
+}
+
 function hardRefusal(text) {
   const raw = String(text || '');
   if (!raw.trim()) return null;
@@ -6124,6 +6138,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
       }
     } catch (_) {}
+    // وعد بصورة من غير صورة: بيتبدل بجملة صادقة، والبراكيت بتتشال من أي رد.
+    try {
+      if (event && typeof event.reply === 'string') {
+        const hasImage = Boolean(event.image || (Array.isArray(event.images) && event.images.length));
+        const guardedImage = guardImageClaims(event.reply, hasImage);
+        if (guardedImage !== event.reply) event = Object.assign({}, event, { reply: guardedImage });
+      }
+    } catch (_) {}
     // رد بيعيد كلام المستخدم حرفيًا مش إجابة: بيتبدل بسؤال توضيحي بدل ما يتبعت.
     try {
       if (event && typeof event.reply === 'string') {
@@ -6318,6 +6340,52 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
       try { console.log('[image] early dispatch failed: ' + (err && err.message)); } catch (_) {}
       return finish({ done: true, reply: 'حاولت أجهز الصورة بس التوليد فشل دلوقتي. جرّب تاني بعد شوية.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+  }
+
+  // «فين الصورة» بعد طلب صورة: بنعمل الصورة اللي طلبها قبل كده، مش بنسأله تاني.
+  if (!attachments.length && /(فين|وين|مش\s*شايف|مش\s*واصل|مفيش)\s*[\s\S]{0,14}(صور|صوره|صورة)/.test(reminders.normalize(lastUserText))) {
+    const history = (Array.isArray(req.body && req.body.messages) ? req.body.messages : [])
+      .filter((m) => m && m.role === 'user')
+      .map((m) => String(m.content || ''));
+    const previousAsk = [...history.slice(0, -1)].reverse().find((text) => /(صور|صوره|صورة|ارسم|صمم|اعمللي|حمللي)/.test(text));
+    if (previousAsk) {
+      send({ status: 'بجهز الصورة…' });
+      try {
+        const generated = await generateImage(previousAsk);
+        return finish({ done: true, reply: 'دي الصورة اللي طلبتها.', image: generated.image, provider: 'ميكي', provider_name: 'ميكي' });
+      } catch (err) {
+        try { console.log('[image] followup failed: ' + (err && err.message)); } catch (_) {}
+        return finish({ done: true, reply: 'الصورة اللي طلبتها قبل كده معرفتش أجهزها دلوقتي. قوللي تاني عايز صورة ايه بالظبط وأنا أعملها.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+    }
+  }
+
+  // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length) {
+    const plain = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: usable.slice(-20),
+        attachments: [],
+        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const plainOut = String((plain && plain.result) || '').trim();
+    if (plainOut) {
+      try { console.log('[ai] plain answer len=' + plainOut.length); } catch (_) {}
+      const chunks = plainOut.match(/\S+\s*/g) || [plainOut];
+      for (const piece of chunks) {
+        if (closed) break;
+        send({ delta: piece });
+        await new Promise((resolve) => setTimeout(resolve, 6));
+      }
+      return finish({ done: true, reply: plainOut, provider: (plain && plain.provider) || 'ميكي', provider_name: (plain && plain.providerName) || 'ميكي', model: plain && plain.model, attempts: plain && plain.attempts });
     }
   }
 
