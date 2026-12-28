@@ -4345,6 +4345,18 @@ function teachMeIntent(text) {
   return { topic: topic.slice(0, 200) };
 }
 
+// ---------- وضع التدريب على العرض (بند ٤٩): يعلّق على نص الشرح بس ----------
+function presentationPracticeIntent(text) {
+  const raw = String(text || '');
+  const t = reminders.normalize(raw);
+  if (!/(بروفه العرض|بروفة العرض|بروفه عرض|بروفة عرض|تدريب على العرض|راجع بروفتي|راجع بروفتى|اسمع بروفتي|اسمع بروفتى|اسمع شرحى للعرض|اسمع شرحي للعرض|pitch practice)/.test(t)) return null;
+  const body = raw
+    .replace(/^[\s\S]*?(?:بروفه العرض|بروفة العرض|بروفه عرض|بروفة عرض|تدريب على العرض|راجع بروفتي|راجع بروفتى|اسمع بروفتي|اسمع بروفتى|اسمع شرحى للعرض|اسمع شرحي للعرض|pitch practice)\s*[:\-]?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { text: body.slice(0, 6000) };
+}
+
 // ---------- سكريبت → قايمة مشاهد (بند ١٤) ----------
 function shotListIntent(text) {
   const raw = String(text || '');
@@ -10946,6 +10958,35 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }),
       emptyMessage: 'مش قادر أجهز الدرس دلوقتي.',
       allFailedMessage: 'مش قادر أجهز الدرس دلوقتي.',
+    }).catch(() => null);
+    const out = String((done && done.result) || '').trim();
+    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // وضع التدريب على العرض (بند ٤٩): يعلّق على النص، وميدّعيش إنه سمع الصوت.
+  const pitch = presentationPracticeIntent(lastUserText);
+  if (pitch && !attachments.length) {
+    if (pitch.text.length < 30) {
+      return finish({
+        done: true,
+        reply: 'ابعتلي نص اللي هتقوله في العرض (أو الصق السكريبت)، وأنا أقولك إيه اللي محتاج توضيح وإيه الأسئلة اللي متوقع تتسأل. أنا بقرأ النص بس، مش بسمع صوتك، فمش هحكم على السرعة ولا النبرة.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'براجع البروفة…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'نص البروفة:\n' + pitch.text }],
+        attachments: [],
+        system: 'انت مدرّب عروض تقديمية. اللي بعته المستخدم هو نص اللي هيقوله في العرض. ردّ بالعامية المصرية بالشكل ده: «اللي وصلني» سطرين تلخيص، وبعده «محتاج توضيح» ٢-٤ نقط من النص نفسه واقتبس الجزء الغامض في ٣-٥ كلمات، وبعده «سؤال متوقع» سؤال واحد ممكن يتسأل. متحكمش على الصوت ولا السرعة ولا لغة الجسد لأنك قريت النص بس، وقول ده في سطر واحد في الآخر. ممنوع تختلق معلومة مش في النص.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أراجع البروفة دلوقتي.',
+      allFailedMessage: 'مش قادر أراجع البروفة دلوقتي.',
     }).catch(() => null);
     const out = String((done && done.result) || '').trim();
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
