@@ -255,6 +255,16 @@ const PROVIDERS = [
     kind: 'cloudflare-image',
   },
   {
+    // مجاني بمفتاح مسجّل (إيميل بس، من غير كارت). الطابور للمجهول طويل جدًا،
+    // فبنستخدمه بس لما يكون فيه مفتاح، وقبل pollinations في السلسلة.
+    id: 'stable-horde',
+    name: 'Stable Horde (مجاني بمفتاح)',
+    keyEnv: 'STABLE_HORDE_KEY',
+    capabilities: ['image'],
+    kind: 'stable-horde',
+    baseUrl: 'https://stablehorde.net/api/v2',
+  },
+  {
     id: 'pollinations',
     name: 'Pollinations (مجاني)',
     keyEnv: null,
