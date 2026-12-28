@@ -3946,10 +3946,18 @@
     document.body.style.fontSize = sizes[settings.fontSize] || sizes.md;
   }
 
+  // أوقات عدم الإزعاج: المستخدم بيختار النافذة، و«on» القديمة بتتعامل كـ 23-8.
   function quietNow() {
-    if (settings.quiet !== 'on') return false;
+    var value = String(settings.quiet || 'off');
+    if (value === 'off' || !value) return false;
+    if (value === 'on') value = '23-8';
+    var match = value.match(/^(\d{1,2})-(\d{1,2})$/);
+    if (!match) return false;
+    var from = Number(match[1]);
+    var to = Number(match[2]);
     var hour = new Date().getHours();
-    return hour >= 23 || hour < 8;
+    if (from === to) return false;
+    return from < to ? (hour >= from && hour < to) : (hour >= from || hour < to);
   }
 
   var SETTINGS_SPEC = [
@@ -3966,7 +3974,7 @@
     { key: 'voicePick', label: 'اختيار الصوت', action: 'voices' },
     { section: 'التذكيرات' },
     { key: 'notif', label: 'إشعارات التذكير', options: [['on', 'مفعّلة'], ['off', 'مقفولة']] },
-    { key: 'quiet', label: 'أوقات عدم الإزعاج (١١ م – ٨ ص)', options: [['off', 'مقفولة'], ['on', 'مفعّلة']] },
+    { key: 'quiet', label: 'أوقات عدم الإزعاج', options: [['off', 'مقفولة'], ['23-8', '١١م – ٨ص'], ['22-7', '١٠م – ٧ص'], ['0-9', '١٢م – ٩ص']] },
     { section: 'البحث والملفات' },
     { key: 'sources', label: 'مصادر البحث', options: [['show', 'إظهار'], ['hide', 'إخفاء']] },
     { key: 'transcript', label: 'النسخة الأولى في تفريغ المحاضرة', options: [['full', 'كامل'], ['literal', 'حرفي'], ['key', 'المهم']] },
