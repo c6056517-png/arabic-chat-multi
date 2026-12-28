@@ -7102,7 +7102,11 @@ function chartPairsFromText(text) {
     const value = Number(match[1]);
     if (!isFinite(value)) continue;
     let label = part.slice(0, match.index).replace(/[^\u0600-\u06FFa-zA-Z\s\-]/g, ' ').trim();
-    label = label.split(/\s+/).slice(-2).join(' ');
+    // كلمات مقدمة زي «اعمل رسم بياني للمبيعات» مش جزء من اسم العمود، فبنشيلها.
+    const stopwords = ['اعمل', 'ارسم', 'رسم', 'بياني', 'رسمة', 'شكل', 'جراف', 'شارت', 'للمبيعات', 'المبيعات', 'مبيعات', 'لقيم', 'قيم', 'في', 'عن', 'من', 'على'];
+    let words = label.split(/\s+/).filter((word) => word && stopwords.indexOf(word) === -1);
+    if (!words.length) words = label.split(/\s+/);
+    label = words.slice(-3).join(' ');
     if (!label) label = '#' + (pairs.length + 1);
     if (label.length > 18) label = label.slice(0, 18);
     pairs.push({ label: label, value: value });
