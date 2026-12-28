@@ -5550,6 +5550,20 @@ app.post('/api/video', asyncRoute(async (req, res) => {
 
 // شغل فيديو المشاهد بيتم في الخلفية: الطلب بيرجع رقم شغل على طول،
 // وسؤال تاني بيقول الحالة — عشان الطلب ما يفضلش ماسك دقايق.
+// طلب فيديو من المشاهد من الكلام العادي: «اعمل فيديو عن كذا» أو «عايز فيديو عن كذا».
+// مش أي رسالة فيها كلمة فيديو: طلب سكريبت أو قائمة مشاهد مش فيديو جاهز.
+function videoStoryTopic(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!t) return '';
+  if (/(سكريبت|اسكريبت|قايمه مشاهد|قائمة مشاهد|شوت ليست|جدول تصوير|فكره فيديو|فكرة فيديو|مشاهد الفيديو|حوّل السكريبت|حول السكريبت)/.test(t)) return '';
+  const asks = /(اعمل|اعملي|عمل|جهز|جهزلي|حضر|حضرلي|سجل|طلع|عايز|محتاج|ممكن|وريني)\s*[\s\S]{0,20}(فيديو|كليب|ريلز|ريل(?![ا-ي]))/.test(t) ||
+    /^(فيديو|كليب|ريلز)\b/.test(t);
+  if (!asks) return '';
+  const match = t.match(/(?:فيديو|كليب|ريلز|ريل)\s*(?:قصير|صغير)?\s*(?:عن|على|حول|بتاع|من)\s+(.{3,200})/);
+  if (!match) return '';
+  return match[1].trim();
+}
+
 const storyJobs = new Map();
 function newStoryJob() {
   const id = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
@@ -6992,6 +7006,23 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: identityReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  // فيديو من مشاهد من الكلام العادي: بنبدأ الشغل ونرجّع رقمه، والواجهة بتسأل عن حالته.
+  const storyTopicPlain = attachments.length === 0 ? videoStoryTopic(lastUserText) : '';
+  if (storyTopicPlain) {
+    const storyProviderPlain = candidatesFor(registry, 'video')[0];
+    if (!storyProviderPlain || storyProviderPlain.kind !== 'json2video') {
+      return res.json({ reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const storyJobPlain = newStoryJob();
+    runStoryJob(storyJobPlain, storyTopicPlain).catch(() => {});
+    return res.json({
+      reply: 'تمام، بجهّز فيديو عن «' + storyTopicPlain.slice(0, 80) + '»: ٣ مشاهد بصور وتعليق صوتي وكابشن. بياخد دقيقة أو دقيقتين، وهجيبهولك هنا أول ما يخلص.',
+      videoJob: storyJobPlain,
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
+
   // إعدادات المستخدم وذاكرته: لازم يتعرفوا هنا كمان، مش في مسار الستريم بس.
   const userPrefs = (req.body && req.body.settings) || {};
   let memory = { name: '', notes: [] };
@@ -7819,6 +7850,24 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider: 'ميكي',
       provider_name: 'ميكي',
       name: 'ميكي',
+    });
+  }
+
+  // فيديو من مشاهد: نفس المسار، بس هنا الرد بيتبعت كإيفنت والواجهة بتسأل عن الحالة.
+  const storyTopicStream = attachments.length === 0 ? videoStoryTopic(lastUserText) : '';
+  if (storyTopicStream) {
+    const storyProviderStream = candidatesFor(registry, 'video')[0];
+    if (!storyProviderStream || storyProviderStream.kind !== 'json2video') {
+      return finish({ done: true, reply: 'تجهيز الفيديو محتاج مزوّد فيديو مش متاح دلوقتي — مش هقولك جاهز وأنا مش قادر.', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const storyJobStream = newStoryJob();
+    runStoryJob(storyJobStream, storyTopicStream).catch(() => {});
+    return finish({
+      done: true,
+      reply: 'تمام، بجهّز فيديو عن «' + storyTopicStream.slice(0, 80) + '»: ٣ مشاهد بصور وتعليق صوتي وكابشن. بياخد دقيقة أو دقيقتين، وهجيبهولك هنا أول ما يخلص.',
+      videoJob: storyJobStream,
+      provider: 'ميكي',
+      provider_name: 'ميكي',
     });
   }
   // تسمية: تصنيف الموديل لوحده مش كفاية (كان بيعيّن الاسم «اي» و«عفترت» من سؤال).

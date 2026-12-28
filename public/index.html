@@ -1381,6 +1381,58 @@
     return wrap;
   }
 
+  // فيديو المشاهد: السيرفر بيرجّع رقم شغل، وإحنا بنسأل عن حالته لحد ما يخلص.
+  function watchStoryVideo(node, jobId) {
+    if (!node || !node.bubble || !jobId) return;
+    var line = el('div', null, 'بجهّز الفيديو… ٣ مشاهد بصور وصوت وكابشن. بياخد دقيقة أو دقيقتين.');
+    line.style.cssText = 'font-size:12.5px;color:#9db2d6;margin-top:8px';
+    node.bubble.appendChild(line);
+    scrollDown();
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      if (tries > 60) {
+        clearInterval(timer);
+        line.textContent = 'الفيديو واخد وقت أطول من المعتاد. جرّب تطلبه تاني بعد شوية.';
+        return;
+      }
+      fetch('/api/video/story/status?job=' + encodeURIComponent(jobId))
+        .then(function (res) { return res.json(); })
+        .then(function (state) {
+          if (!state) return;
+          if (state.status === 'queued') line.textContent = 'بدأت الشغل…';
+          else if (state.status === 'running') line.textContent = 'بجهّز الصور والصوت…';
+          else if (state.status === 'rendering') line.textContent = state.stage || 'بركّب الفيديو… آخر خطوة.';
+          if (state.status === 'done' && state.url) {
+            clearInterval(timer);
+            line.remove();
+            var video = document.createElement('video');
+            video.src = state.url;
+            video.controls = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            video.style.cssText = 'width:100%;border-radius:12px;margin-top:8px';
+            node.bubble.appendChild(video);
+            if (state.warning) node.bubble.appendChild(el('div', null, state.warning));
+            var link = document.createElement('a');
+            link.className = 'filecard';
+            link.href = state.url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = '⬇️ نزّل الفيديو';
+            node.row.appendChild(link);
+            scrollDown();
+            return;
+          }
+          if (state.status === 'failed') {
+            clearInterval(timer);
+            line.textContent = 'الفيديو ما طلعش: ' + (state.error || 'حصل خطأ') + '.';
+          }
+        })
+        .catch(function () {});
+    }, 5000);
+  }
+
   function addBubble(role, text, opts) {
     var options = opts || {};
     var row = el('div', 'row ' + (role === 'user' ? 'me' : 'bot') + (options.error ? ' error' : ''));
@@ -2511,6 +2563,7 @@
         });
       }
       finishStreaming(node, 'ميكي');
+      if (data.videoJob) watchStoryVideo(node, data.videoJob);
       if (data.file && data.file.data) {
         var fileUrl = 'data:' + (data.file.mimeType || 'application/octet-stream') + ';base64,' + data.file.data;
         var card = document.createElement('a');
@@ -2593,6 +2646,7 @@
               node.bubble.appendChild(plainPic);
             }
             finishStreaming(node, 'ميكي');
+            if (plainData.videoJob) watchStoryVideo(node, plainData.videoJob);
             addSources(node.row, plainData.sources);
             if (plainData.reaction && lastUserRow && lastUserRow.isConnected) {
               lastUserRow.appendChild(el('span', 'react', plainData.reaction));
