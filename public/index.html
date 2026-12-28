@@ -1384,20 +1384,39 @@
   // فيديو المشاهد: السيرفر بيرجّع رقم شغل، وإحنا بنسأل عن حالته لحد ما يخلص.
   function watchStoryVideo(node, jobId) {
     if (!node || !node.bubble || !jobId) return;
+    var meRows = document.querySelectorAll('.row.me .bubble');
+    var topic = meRows.length ? meRows[meRows.length - 1].textContent.trim() : '';
     var line = el('div', null, 'بجهّز الفيديو… ٣ مشاهد بصور وصوت وكابشن. بياخد دقيقة أو دقيقتين.');
     line.style.cssText = 'font-size:12.5px;color:#9db2d6;margin-top:8px';
     node.bubble.appendChild(line);
     scrollDown();
     var tries = 0;
+    function giveUp(message) {
+      clearInterval(timer);
+      line.textContent = message;
+      if (node.bubble.querySelector('.story-retry')) return;
+      var again = el('button', 'story-retry', 'جرّب تاني');
+      again.style.cssText = 'margin-top:8px;font-size:12.5px;padding:6px 12px;border-radius:10px;border:1px solid #3b5b8c;background:#1c2b45;color:#cfe0ff;cursor:pointer';
+      again.addEventListener('click', function () {
+        again.remove();
+        if (topic) send(topic);
+      });
+      node.bubble.appendChild(again);
+    }
     var timer = setInterval(function () {
       tries += 1;
-      if (tries > 60) {
-        clearInterval(timer);
-        line.textContent = 'الفيديو واخد وقت أطول من المعتاد. جرّب تطلبه تاني بعد شوية.';
+      if (tries > 75) {
+        giveUp('الفيديو واخد وقت أطول من المعتاد. جرّب تطلبه تاني.');
         return;
       }
       fetch('/api/video/story/status?job=' + encodeURIComponent(jobId))
-        .then(function (res) { return res.json(); })
+        .then(function (res) {
+          if (!res.ok) {
+            giveUp('الشغل ده ضاع (السيرفر عمل restart غالبًا). ابعت الطلب تاني.');
+            return null;
+          }
+          return res.json();
+        })
         .then(function (state) {
           if (!state) return;
           if (state.status === 'queued') line.textContent = 'بدأت الشغل…';
@@ -1425,8 +1444,7 @@
             return;
           }
           if (state.status === 'failed') {
-            clearInterval(timer);
-            line.textContent = 'الفيديو ما طلعش: ' + (state.error || 'حصل خطأ') + '.';
+            giveUp('الفيديو ما طلعش: ' + (state.error || 'حصل خطأ') + '.');
           }
         })
         .catch(function () {});

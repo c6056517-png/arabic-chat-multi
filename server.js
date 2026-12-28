@@ -5710,14 +5710,14 @@ function pumpStoryQueue() {
   const next = storyQueue.shift();
   if (!next) return;
   storyBusy = true;
-  // سقف زمني: وظيفة عدّت ٦ دقايق بتتقفل برسالة واضحة بدل ما تفضل «شغالة» للأبد.
+  // سقف زمني: وظيفة عدّت ٥ دقايق بتتقفل برسالة واضحة بدل ما تفضل «شغالة» للأبد.
   setTimeout(() => {
     const job = storyJobs.get(next.jobId);
-    if (job && (job.status === 'running' || job.status === 'queued')) {
+    if (job && (job.status === 'running' || job.status === 'queued' || job.status === 'rendering')) {
       job.status = 'failed';
-      job.error = 'الفيديو خد أكتر من ٦ دقايق — اتقفل بدل ما يفضل معلّق. جرّب تاني.';
+      job.error = 'الفيديو خد أكتر من ٥ دقايق — اتقفل بدل ما يفضل معلّق. جرّب تاني.';
     }
-  }, 360000).unref();
+  }, 300000).unref();
   runStoryJob(next.jobId, next.topic)
     .catch(() => {})
     .finally(() => {
