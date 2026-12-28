@@ -5551,10 +5551,23 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
 
   // ٢) لكل مشهد: صورة من Pollinations (رابط عام) + تعليق صوتي مرفوع على JSON2Video.
   const built = [];
+  const problems = [];
   for (const scene of scenes) {
     const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
-    const imageUrl = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(imagePrompt) +
-      '?width=1080&height=1920&nologo=true&seed=' + Math.floor(Math.random() * 100000);
+    let imageUrl = '';
+    // الصور بتتولّد عندنا وبتترفع كملف: الروابط الخارجية (Pollinations) رجّعت 402
+    // لما JSON2Video راح ينزّلها، فالاعتماد على رابط برّه مش مضمون.
+    try {
+      const generated = await generateImage(imagePrompt);
+      const raw = String((generated && generated.image) || '');
+      const comma = raw.indexOf(',');
+      const base64 = comma >= 0 ? raw.slice(comma + 1) : '';
+      if (base64) {
+        imageUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.jpg', 'image/jpeg');
+      }
+    } catch (error) {
+      problems.push('صورة ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
+    }
     let audioUrl = '';
     try {
       const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
@@ -5562,13 +5575,13 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
         const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
         const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
         const mime = String((audio && audio.mimeType) || 'audio/wav');
-        if (base64) {
-          audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
-        }
+        if (!base64) throw new Error('مفيش صوت راجع من TTS');
+        audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
       }
     } catch (error) {
-      audioUrl = '';
+      problems.push('صوت ' + (built.length + 1) + ': ' + String((error && error.message) || '').slice(0, 120));
     }
+    if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
     built.push({
       imageUrl: imageUrl,
       audioUrl: audioUrl,
@@ -5577,7 +5590,14 @@ app.post('/api/video/story', asyncRoute(async (req, res) => {
     });
   }
   const created = await adapters.json2videoStory(videoProvider, { scenes: built });
-  res.json({ ok: true, project: created.project, scenes: built.length, withAudio: built.filter((s) => s.audioUrl).length });
+  res.json({
+    ok: true,
+    project: created.project,
+    scenes: built.length,
+    withAudio: built.filter((s) => s.audioUrl).length,
+    withImage: built.filter((s) => s.imageUrl).length,
+    problems: problems.slice(0, 6),
+  });
 }));
 
 // حالة فيديو JSON2Video: بيسأل لوحده عشان الطلب ما يعلقش دقايق.
