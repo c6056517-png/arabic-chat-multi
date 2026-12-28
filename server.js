@@ -460,7 +460,7 @@ function projectCommand(text) {
   m = raw.match(/(?:أفكار|افكار)\s+(?:مشروع|المشروع)\s+([^\n:：]{2,40})\s*$/);
   if (m) return { action: 'ideas', name: m[1].trim() };
   m = raw.match(/(?:خلي|خلّي|اعمل|علم)\s+(?:ال)?فكرة\s+(\d{1,3})\s+(?:في\s+)?(?:مشروع|المشروع)\s+(.+?)\s+(جديدة|جديده|قيد\s*الكتابة|قيد\s*الكتابه|جاهزة|جاهزه|خلصت)\s*[.؟!]*$/);
-  if (m) return { action: 'set-idea-status', index: Number(m[1]), name: m[3].trim(), status: m[4].trim() };
+  if (m) return { action: 'set-idea-status', index: Number(m[1]), name: m[2].trim(), status: m[3].trim() };
   m = raw.match(/(?:ضيف|أضف|اضف|حط|ارفع)\s+(?:الملف|الصورة|الصوره|ده|دي|دى)\s*(?:ده|دي|دى)?\s*(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع|في|على)\s+([^:：\n]{2,40})/);
   if (m) return { action: 'add-file', name: m[1].trim() };
   m = raw.match(/(?:مشروع\s+جديد|اعمل\s+مشروع|أنشئ\s+مشروع|انشئ\s+مشروع)\s*(?:اسمه|باسم|اسم)?\s*[:：\-]?\s*([^\n]{2,60})/);
