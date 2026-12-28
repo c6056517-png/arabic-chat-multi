@@ -5522,6 +5522,64 @@ app.post('/api/video', asyncRoute(async (req, res) => {
   res.json(Object.assign({ ok: true }, result));
 }));
 
+// فيديو من مشاهد: صورة + كابشن + تعليق صوتي لكل مشهد.
+app.post('/api/video/story', asyncRoute(async (req, res) => {
+  const topic = String((req.body && req.body.topic) || '').trim();
+  if (!topic) throw new ApiError(400, 'اكتب موضوع الفيديو.');
+  const videoProvider = candidatesFor(registry, 'video')[0];
+  if (!videoProvider || videoProvider.kind !== 'json2video') throw new ApiError(503, 'مفيش مزوّد فيديو');
+
+  // ١) المشاهد من الموديل: كابشن قصير + تعليق + وصف صورة بالإنجليزي.
+  const plan = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: 'الموضوع: ' + topic }],
+      attachments: [],
+      system: 'اعمل ٣ مشاهد لفيديو قصير بالعربي. رد بـ JSON بس: ' +
+        '{"scenes":[{"caption":"كابشن قصير جدًا بالعربي (٥ كلمات كحد أقصى)","narration":"جملة تعليق صوتي واحدة بالعربي","imagePrompt":"English image prompt, cinematic, no text"}]} ' +
+        '٣ مشاهد بالظبط، كل مشهد ٥-٧ ثواني، والكلام متسلسل زي حكاية. من غير أي كلام تاني.',
+      signal: new AbortController().signal,
+    }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  const parsed = parseJsonObject(String((plan && plan.result) || ''));
+  const scenes = parsed && Array.isArray(parsed.scenes) ? parsed.scenes.slice(0, 3) : [];
+  if (!scenes.length) throw new ApiError(502, 'مقدرتش أجهّز مشاهد الفيديو دلوقتي.');
+
+  // ٢) لكل مشهد: صورة من Pollinations (رابط عام) + تعليق صوتي مرفوع على JSON2Video.
+  const built = [];
+  for (const scene of scenes) {
+    const imagePrompt = String(scene.imagePrompt || topic).slice(0, 300);
+    const imageUrl = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(imagePrompt) +
+      '?width=1080&height=1920&nologo=true&seed=' + Math.floor(Math.random() * 100000);
+    let audioUrl = '';
+    try {
+      const narration = String(scene.narration || scene.caption || '').trim().slice(0, 300);
+      if (narration) {
+        const audio = await adapters.tts(registry.find((p) => p.id === 'gemini-tts' && p.configured) || {}, { text: narration });
+        const base64 = String((audio && (audio.data || audio.base64 || audio.audio)) || '');
+        const mime = String((audio && audio.mimeType) || 'audio/wav');
+        if (base64) {
+          audioUrl = await adapters.json2videoUpload(videoProvider, Buffer.from(base64, 'base64'), 'scene-' + built.length + '.wav', mime);
+        }
+      }
+    } catch (error) {
+      audioUrl = '';
+    }
+    built.push({
+      imageUrl: imageUrl,
+      audioUrl: audioUrl,
+      caption: String(scene.caption || '').slice(0, 80),
+      duration: 6,
+    });
+  }
+  const created = await adapters.json2videoStory(videoProvider, { scenes: built });
+  res.json({ ok: true, project: created.project, scenes: built.length, withAudio: built.filter((s) => s.audioUrl).length });
+}));
+
 // حالة فيديو JSON2Video: بيسأل لوحده عشان الطلب ما يعلقش دقايق.
 app.get('/api/video/status', asyncRoute(async (req, res) => {
   const project = String((req.query && req.query.project) || '').trim();
