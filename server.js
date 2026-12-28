@@ -10990,6 +10990,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }).catch(() => null);
     const out = String((done && done.result) || '').trim();
     if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+    // لو المسار المخصوص فشل منعملش سقوط صامت على الشات العام: الرد العام بيبان كأنه بروفة وهو مش كده.
+    return finish({
+      done: true,
+      reply: 'مش قادر أراجع البروفة دلوقتي (المزوّدين مش رادين). جرّب تاني بعد شوية، ولو استمرت المشكلة ابعتلي النص وأنا أحاول تاني.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // ترجمة مع الحفاظ على التنسيق (بند ٤): ملف مرفق أو نص منسّق.
