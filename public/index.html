@@ -1835,6 +1835,34 @@
     } catch (error) { /* التخزين ممكن يكون ممتلئ */ }
   }
 
+  function retryKey() { return 'miki_retry_files'; }
+  function saveRetryFiles(files) {
+    try {
+      if (!files || !files.length) { localStorage.removeItem(retryKey()); return; }
+      var blob = JSON.stringify(files);
+      if (blob.length > 3500000) return;
+      localStorage.setItem(retryKey(), blob);
+    } catch (error) { /* مساحة التخزين */ }
+  }
+  function clearRetryFiles() {
+    try { localStorage.removeItem(retryKey()); } catch (error) { /* خلاص */ }
+  }
+  function loadRetryFiles() {
+    try {
+      var raw = localStorage.getItem(retryKey());
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      localStorage.removeItem(retryKey());
+      if (Array.isArray(saved) && saved.length && !pending.length) {
+        pending = saved.slice(0, 3).filter(function (item) { return item && item.data; });
+        if (pending.length) {
+          renderFiles();
+          toast('رجّعت الملفات اللي كانت مرفوعة قبل ما الصفحة تقفل — ابعتها تاني.');
+        }
+      }
+    } catch (error) { /* خلاص */ }
+  }
+
   function loadPending() {
     try {
       var raw = localStorage.getItem(pendingKey());
@@ -2750,6 +2778,11 @@
         }
         if (node && node.row.isConnected) node.row.remove();
         // فشل عابر: رسالة واضحة + زرار إعادة محاولة بدل «جرّب تاني» المبهمة.
+        if (item && item.files && item.files.length) {
+          pending = item.files.slice(0, 3);
+          savePending();
+          renderFiles();
+        }
         var errRow = addBubble('assistant', 'مقدرتش أرد على الرسالة دي دلوقتي — مش عطل فيك. جرّب تاني، ولو حصل كذا مرة قوللي.', { error: true });
         try {
           var retryBtn = el('button', 'retry', 'جرّب تاني');
@@ -2839,6 +2872,7 @@
         ? { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), mapSvg: mapItem.mapSvg, map: mapItem.map, mapCollapsed: [], timeline: timelineItem || undefined }
         : { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), timeline: timelineItem || undefined });
       save();
+      clearRetryFiles();
     } catch (err) {
       // المستخدم وقّف الرد بنفسه: بنسيب اللي اتكتب، من غير ما نجرب طريق تاني.
       if ((err && err.name === 'AbortError') || stoppedByUser) {
@@ -3175,6 +3209,8 @@
     input.value = '';
     pending = [];
     savePending();
+    // بند ١٨: بنسيب نسخة من الملفات لحد ما الرد ينجح — لو الصفحة قفلت أو الطلب فشل، الملف مايتوهش.
+    saveRetryFiles(files);
     renderFiles();
     autoGrow();
 
@@ -3923,6 +3959,7 @@
 
   render();
   loadPending();
+  loadRetryFiles();
   renderFiles();
   bootAuth();
   loadConversations()
