@@ -8441,7 +8441,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) {}
     // رد بيعيد كلام المستخدم حرفيًا مش إجابة: بيتبدل بسؤال توضيحي بدل ما يتبعت.
     try {
-      if (event && typeof event.reply === 'string') {
+      if (event && !event.file && typeof event.reply === 'string') {
         const lastUser = Array.isArray(req.body && req.body.messages)
           ? ((req.body.messages.filter((m) => m && m.role === 'user').slice(-1)[0] || {}).content || '')
           : '';
