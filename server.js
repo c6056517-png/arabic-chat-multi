@@ -12041,4 +12041,3 @@ try {
 } catch (error) {
   console.warn('[wa] mount failed: ' + String((error && error.message) || error));
 }
-// تحقق: إعادة تشغيل في نص الفيديو (تشغيل تجربة الاستكمال)
