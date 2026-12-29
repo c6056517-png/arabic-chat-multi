@@ -8702,6 +8702,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let briefTrail = '';
 
   const finish = async (event) => {
+    // تشخيص مؤقت: بنسجل سطر اللي نادى finish عشان نعرف أي فرع اللي رد فعلًا.
+    try {
+      const stack = String(new Error().stack || '').split('\n');
+      const site = stack.find((row) => /server\.js:\d+/.test(row) && !/finish/.test(row)) || '';
+      const lineNo = (site.match(/server\.js:(\d+)/) || [])[1] || '?';
+      console.log('[finish] at=' + lineNo + ' reply=' + String((event && event.reply) || '').slice(0, 40).replace(/\s+/g, ' '));
+    } catch (_) {}
     try { if (watchdog) clearTimeout(watchdog); } catch (_) {}
     try { if (heartbeat) clearInterval(heartbeat); } catch (_) {}
     // أي إطار خارج لازم يكون فيه done:true، وإلا الشاشة تفضل على «بيكتب…» للأبد.
