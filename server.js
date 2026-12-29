@@ -7842,11 +7842,10 @@ app.get('/api/ideas/diag', async (req, res) => {
     const vector = provider ? await adapters.cloudflareEmbedding(provider, String(req.query.q || 'اختبار البحث الدلالي')) : null;
     out.dim = Array.isArray(vector) ? vector.length : 0;
   } catch (error) { out.err = String((error && error.message) || error).slice(0, 120); }
-  try {
-    const owner = String(req.query.owner || 'f5554167f1146771daf783884403faaf');
-    out.pool = (await store.listVideoIdeasWithEmbeddings(owner, 500)).length;
-    out.total = (await store.listVideoIdeas(owner, 30)).length;
-  } catch (_) {}
+  const owner = String(req.query.owner || 'f5554167f1146771daf783884403faaf');
+  try { out.pool = (await store.listVideoIdeasWithEmbeddings(owner, 500)).length; } catch (error) { out.errPool = String((error && error.message) || error).slice(0, 120); }
+  try { out.total = (await store.listVideoIdeas(owner, 30)).length; } catch (error) { out.errList = String((error && error.message) || error).slice(0, 120); }
+  try { out.sample = (await store.listVideoIdeas(owner, 3)).map((row) => row.body.slice(0, 24)); } catch (_) {}
   res.json(out);
 });
 
