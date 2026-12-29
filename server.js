@@ -9635,10 +9635,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       const visionProvider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
       if (visionProvider && adapters.cloudflareVision) {
         const imageB64 = String(handwritingImage.data || '').split(',').pop();
-        visionText = await adapters.cloudflareVision(visionProvider, {
-          imageBase64: imageB64,
-          prompt: 'Transcribe the handwritten Arabic text in this image exactly as written. Put every word you are not fully sure about between ⟪ and ⟫. Only the text, no translation and no explanation.',
-        }).catch(() => '');
+        // مهلة قصيرة: لو الرؤية مش هتجاوب بسرعة، منخليش المستخدم يستنى — بنرجع لـOCR على طول.
+        visionText = await Promise.race([
+          adapters.cloudflareVision(visionProvider, {
+            imageBase64: imageB64,
+            prompt: 'Transcribe the handwritten Arabic text in this image exactly as written. Put every word you are not fully sure about between ⟪ and ⟫. Only the text, no translation and no explanation.',
+          }),
+          new Promise((resolve) => setTimeout(() => resolve(''), 12000)),
+        ]).catch(() => '');
         visionText = String(visionText || '').trim();
       }
     } catch (_) { visionText = ''; }
