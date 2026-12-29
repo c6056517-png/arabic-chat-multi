@@ -5715,6 +5715,12 @@ async function sourcedAnswer(text) {
 
 // ---------- البحث في الويب ----------
 // فهرس FreeSerp مجاني من غير مفتاح، وبعدين جيميناي بيقرا أهم لينكين ويجاوب منهم.
+// «البحث التلقائي: مقفول» في الإعدادات: منروحش للنت من نفسنا.
+function autoSearchOn(req) {
+  const prefs = (req && req.body && req.body.settings) || {};
+  return String(prefs.autoSearch || 'on') !== 'off';
+}
+
 function wantsWebSearch(text) {
   const t = reminders.normalize(String(text || ''));
   // سؤال عن ميكي نفسه أو عن الشات: مش بحث في النت.
@@ -8310,7 +8316,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
 
-  if (!attachments.length && wantsWebSearch(lastUserText)) {
+  if (!attachments.length && autoSearchOn(req) && wantsWebSearch(lastUserText)) {
     const web = await answerFromWebSafe(lastUserText);
     return res.json({ reply: web.reply, sources: Array.isArray(web.sources) ? web.sources : [], provider: 'web', provider_name: 'ميكي' });
   }
@@ -11823,7 +11829,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) { /* نكمّل عادي */ }
   }
 
-  if (!attachments.length && wantsWebSearch(lastUserText)) {
+  if (!attachments.length && autoSearchOn(req) && wantsWebSearch(lastUserText)) {
     // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
     const sourced = await sourcedAnswer(lastUserText).catch(() => null);
     if (sourced && sourced.reply) {
