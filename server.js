@@ -4134,6 +4134,26 @@ function hostQuality(url) {
   return 1;
 }
 
+// بديل لما الصفحات مش بتتقرا: بنعرض مقتطفات نتائج البحث نفسها مع لينكاتها، ونقول إنها مقتطفات.
+function snippetAnswerFromResults(found, searchQuery) {
+  const withSnippet = (Array.isArray(found) ? found : []).filter((item) => String(item.snippet || '').trim().length >= 40).slice(0, 3);
+  if (!withSnippet.length) return null;
+  const lines = ['دي نتايج البحث عن «' + searchQuery + '»:'];
+  withSnippet.forEach((item, index) => {
+    lines.push('');
+    lines.push((index + 1) + '. ' + String(item.title || item.domain || item.url));
+    lines.push('   ' + String(item.snippet || '').replace(/\s+/g, ' ').slice(0, 260));
+    lines.push('   ' + item.url);
+  });
+  lines.push('');
+  lines.push('دي مقتطفات من المصادر نفسها — مفتحتش الصفحات كاملة، فلو محتاج تفاصيل أدق قوللي أفتح واحدة بعينها.');
+  return {
+    reply: lines.join('\n'),
+    sources: withSnippet.map((item) => ({ title: item.title || item.domain || item.url, url: item.url })),
+    opened: withSnippet.map((item) => ({ url: item.url, title: item.title, ok: false, error: 'اتقرأ المقتطف بس' })),
+  };
+}
+
 async function searchAndAnswer(question, options) {
   const opts = options || {};
   const started = Date.now();
@@ -4180,23 +4200,8 @@ async function searchAndAnswer(question, options) {
   // مفيش صفحة اتقرت؟ مش معناها مفيش نتايج — الفهرس رجّع نتايج بمقتطفات.
   // بنجاوب من المقتطفات نفسها ونقول إن ده من نتائج البحث، بدل «ملقتش» وده مش حقيقي.
   if (!pages.length) {
-    const withSnippet = found.filter((item) => String(item.snippet || '').trim().length >= 40).slice(0, 3);
-    if (withSnippet.length) {
-      const lines = ['دي نتايج البحث عن «' + searchQuery + '»:'];
-      withSnippet.forEach((item, index) => {
-        lines.push('');
-        lines.push((index + 1) + '. ' + String(item.title || item.domain || item.url));
-        lines.push('   ' + String(item.snippet || '').replace(/\s+/g, ' ').slice(0, 260));
-        lines.push('   ' + item.url);
-      });
-      lines.push('');
-      lines.push('دي مقتطفات من المصادر نفسها — مفتحتش الصفحات كاملة، فلو محتاج تفاصيل أدق قوللي أفتح واحدة بعينها.');
-      return {
-        reply: lines.join('\n'),
-        sources: withSnippet.map((item) => ({ title: item.title || item.domain || item.url, url: item.url })),
-        opened: withSnippet.map((item) => ({ url: item.url, title: item.title, ok: false, error: 'اتقرأ المقتطف بس' })),
-      };
-    }
+    const snippetOnly = snippetAnswerFromResults(found, searchQuery);
+    if (snippetOnly) return snippetOnly;
   }
 
   // فلتر الموضوع: سؤال قصير وواضح، لو مفيش صفحة واحدة فيها كلمة من كلماته تبقى الصفحات مش عن الموضوع.
@@ -4209,6 +4214,10 @@ async function searchAndAnswer(question, options) {
   if (pages.length && topicWords.length) {
     const matched = pages.filter((page) => topicWords.some((word) => (String(page.title || '') + ' ' + String(page.text || '')).indexOf(word) > -1));
     if (!matched.length) {
+      // مفيش صفحة عن الموضوع: قبل ما نجاوب من معرفتنا، بنجرب مقتطفات نتائج البحث
+      // (ممكن تكون عن الموضوع حتى لو الصفحات نفسها مش بتتقرا).
+      const topicSnippets = snippetAnswerFromResults(found, searchQuery);
+      if (topicSnippets) return topicSnippets;
       // مفيش صفحة عن الموضوع: بدل «ملقتش» الجافة، بنجاوب من معرفتنا ونقول
       // بصراحة إن ده مش من مصدر متحقق — المستخدم محتاج إجابة مش اعتذار.
       let knowledge = '';
