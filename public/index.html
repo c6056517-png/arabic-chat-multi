@@ -1835,6 +1835,17 @@
     } catch (error) { /* التخزين ممكن يكون ممتلئ */ }
   }
 
+  // السيرفر المجاني بينام بعد ربع ساعة سكون، وأول طلب بعد النوم بياخد وقت.
+  // بنصحّيه بدري (أول ما الصفحة تفتح، وأول ما المستخدم يبدأ يكتب) بدل ما يستنى الرد.
+  var warmedAt = 0;
+  function warmUpEarly() {
+    if (Date.now() - warmedAt < 120000) return;
+    warmedAt = Date.now();
+    try {
+      fetch('/api/health', { cache: 'no-store' }).catch(function () {});
+    } catch (error) { /* خلاص */ }
+  }
+
   function retryKey() { return 'miki_retry_files'; }
   function saveRetryFiles(files) {
     try {
@@ -3833,6 +3844,8 @@
   });
 
   input.addEventListener('input', autoGrow);
+  // أول ما المستخدم يكتب، بنصحّي السيرفر في الخلفية — عشان بحلول ما يبعت، يكون صحي.
+  input.addEventListener('input', warmUpEarly);
   input.addEventListener('keydown', function (event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
