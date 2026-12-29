@@ -5742,6 +5742,47 @@ function stepsLine(opened) {
   return '\n\n' + lines.join('\n');
 }
 
+// ---------- خط زمني تفاعلي (بند ٦٩) ----------
+function timelineIntent(text) {
+  const t = reminders.normalize(String(text || ''));
+  if (!/(خط زمني|خط زمنى|تايم لاين|timeline)/.test(t)) return null;
+  if (t.length > 220) return null;
+  const raw = String(text || '');
+  const match = raw.match(/(?:عن|حول|ل)\s+(.{3,90})$/);
+  const topic = (match ? match[1] : raw).replace(/خط زمني|خط زمنى|تايم لاين|timeline|اعمل|اعملي|لي/g, ' ').replace(/\s+/g, ' ').trim();
+  return { topic: topic.slice(0, 90) || 'الموضوع' };
+}
+
+async function buildTimeline(topic) {
+  const outcome = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: [{ role: 'user', content: 'اعمل خط زمني عن: ' + topic }],
+        attachments: [],
+        system:
+          'رد بـ JSON بس بالشكل ده: {"title":"عنوان قصير","events":[{"date":"1950","title":"عنوان الحدث","detail":"سطرين شرح"}]}. ' +
+          'من ٤ لـ٨ أحداث مرتبة زمنيًا، كل تاريخ مختصر (سنة أو سنة-شهر)، وممنوع تخترع أحداث مش معروفة. من غير أي كلام تاني.',
+      }),
+    emptyMessage: '',
+    allFailedMessage: '',
+  }).catch(() => null);
+  const parsed = parseJsonObject(outcome && outcome.result);
+  if (!parsed || !Array.isArray(parsed.events)) return null;
+  const events = parsed.events
+    .filter((ev) => ev && (ev.title || ev.detail))
+    .slice(0, 10)
+    .map((ev) => ({
+      date: String(ev.date || '').slice(0, 24),
+      title: String(ev.title || '').slice(0, 120),
+      detail: String(ev.detail || '').slice(0, 400),
+    }));
+  if (!events.length) return null;
+  return { title: String(parsed.title || topic).slice(0, 120), events: events };
+}
+
 // «البحث التلقائي: مقفول» في الإعدادات: منروحش للنت من نفسنا.
 function autoSearchOn(req) {
   const prefs = (req && req.body && req.body.settings) || {};
@@ -8728,6 +8769,22 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   const privacyEarly = privacyIntent(lastUserText);
   if (privacyEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, privacyEarly));
+
+  // خط زمني تفاعلي: بيانات منظمة، والواجهة بترسمها كارت.
+  const timelineEarly = attachments.length ? null : timelineIntent(lastUserText);
+  if (timelineEarly) {
+    try { send({ status: 'بجهز الخط الزمني…' }); } catch (_) {}
+    const tl = await buildTimeline(timelineEarly.topic);
+    if (tl) {
+      return finish({
+        done: true,
+        reply: 'الخط الزمني عن «' + tl.title + '» — دوس على أي حدث تشوف تفاصيله.',
+        timeline: tl,
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+  }
 
   // طلب ملف (إكسل/وورد/PDF/CSV): الملف بيتبني فعلًا قبل أي كلام.
   const fileAskEarly = await fileAskReply(lastUserText, { onStatus: (label) => { try { send({ status: label }); } catch (_) {} } });
