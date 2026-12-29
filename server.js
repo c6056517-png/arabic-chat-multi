@@ -11855,7 +11855,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         send({ delta: piece });
         await new Promise((resolve) => setTimeout(resolve, 8));
       }
-      return finish({ done: true, reply: sourced.reply, sources: normalizeSources([sourced.source]), provider: 'web', provider_name: 'ميكي' });
+      const sourcedSteps = stepsLine([{ ok: true, url: (sourced.source && (sourced.source.url || sourced.source)) || '' }]);
+      return finish({ done: true, reply: String(sourced.reply) + sourcedSteps, sources: normalizeSources([sourced.source]), provider: 'web', provider_name: 'ميكي' });
     }
     // بند ٤٣: نقول قبل ما نستخدم أداة خارجية إيه هي وإيه اللي هيتبعت لها.
     send({ status: 'هستخدم البحث في النت: هيتبعت لمزوّد البحث نص سؤالك بس — من غير ملفات ولا بيانات حسابك.' });
