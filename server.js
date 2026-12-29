@@ -7663,7 +7663,18 @@ function buildBarChartSvg(pairs) {
     bars + '</svg>';
 }
 
-function systemPromptFor(prefs, memory, country, lastUserText) {
+// «صحح الحل من صورة» (بند ٣٩): يشرح الغلط خطوة بخطوة، مش بس الإجابة النهائية.
+function solutionReviewInstruction(text, hasImage) {
+  const t = reminders.normalize(String(text || ''));
+  const wants = /(?:صحح|صحّح|صححلي|صححلى|فين الغلط|إيه الغلط|ايه الغلط|راجع الحل|راجع حلي|غلطت فين|صحح المسأله|صحح المسألة|صحح الحل)/.test(t);
+  if (!wants || !hasImage) return '';
+  return 'المستخدم باعت صورة حل مسألة وعايز يعرف غلطه فين. ' +
+    'امشي خطوة بخطوة على الحل اللي في الصورة: قول كل خطوة عملها صح، وبعدها أول خطوة فيها غلط وليه غلط، وبعدها التصحيح. ' +
+    'لو مش قادر تقرا جزء من الصورة قول كده صريح ومتخمّنش. ممنوع تكتفي بالإجابة النهائية، وممنوع تختلق خطوات مش مكتوبة. ' +
+    'في الآخر قول «الخلاصة» في سطر واحد.';
+}
+
+function systemPromptFor(prefs, memory, country, lastUserText, hasImage) {
   // لهجة الرسالة الحالية أقوى من إعداد الواجهة، وإعداد الواجهة أقوى من لهجة البلد.
   const detected = detectDialectFromText(lastUserText);
   prefs = Object.assign({}, prefs && typeof prefs === 'object' ? prefs : {}, {
@@ -7691,6 +7702,7 @@ function systemPromptFor(prefs, memory, country, lastUserText) {
     chartExplainInstruction(lastUserText),
     opinionsModeInstruction(lastUserText),
     reviewMyTextInstruction(lastUserText),
+    solutionReviewInstruction(lastUserText, Boolean(hasImage)),
     presentationPracticeInstruction(lastUserText),
     numbersAuditInstruction(lastUserText),
     receiptModeInstruction(lastUserText),
@@ -8153,7 +8165,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText, attachments.some((file) => file && (file.kind === 'image' || /^image\//.test(String(file.mime || file.mimeType || ''))))),
       }),
     emptyMessage: attachments.length
       ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
@@ -10240,7 +10252,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
             },
           ],
           attachments: [],
-          system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+          system: systemPromptFor(userPrefs, memory, userCountry, lastUserText, attachments.some((file) => file && (file.kind === 'image' || /^image\//.test(String(file.mime || file.mimeType || ''))))),
         }),
       emptyMessage: 'مش قادر أكمّل دلوقتي، جرّب تاني.',
       allFailedMessage: 'مش قادر أكمّل دلوقتي، جرّب تاني.',
@@ -11907,7 +11919,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       adapters.chat(provider, {
         messages: usable.slice(-20),
         attachments,
-        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText),
+        system: systemPromptFor(userPrefs, memory, userCountry, lastUserText, attachments.some((file) => file && (file.kind === 'image' || /^image\//.test(String(file.mime || file.mimeType || ''))))),
         signal: workController.signal,
       }),
     emptyMessage: attachments.length
