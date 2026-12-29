@@ -9431,6 +9431,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     }
     if (plainOut) {
+      // بند ٣٣: أي رد مقارنة لازم يقول عمل إيه — المقارنة دي من معرفتي، مش من مصدر.
+      try {
+        const askedCompareHere = /(قارن|مقارنه|مقارنة|اراء|آراء|وجهات نظر)/.test(reminders.normalize(lastUserText));
+        if (askedCompareHere && !/اللي عملته/.test(plainOut)) {
+          plainOut = plainOut + '\n\nاللي عملته: قارنت الآراء دي من معرفتي، من غير بحث في النت — لو عايز مصادر أو أرقام قوللي «ابحث».';
+        }
+      } catch (_) {}
       try { console.log('[ai] plain answer len=' + plainOut.length); } catch (_) {}
       const chunks = plainOut.match(/\S+\s*/g) || [plainOut];
       for (const piece of chunks) {
