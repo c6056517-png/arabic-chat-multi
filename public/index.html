@@ -2107,6 +2107,7 @@
 
   window.addEventListener('online', renderConnection);
   window.addEventListener('offline', renderConnection);
+  window.addEventListener('online', function () { if (typeof queue !== 'undefined' && queue.length) { try { drain(); } catch (e) {} } });
 
   // السيرفر المجاني بينام بعد فترة خمول، وأول طلب بياخد وقت لحد ما يصحى.
   // فبندي مهلة طويلة (٩٠ ثانية) ونحاول تاني مرة واحدة لو الاتصال قطع.
@@ -3178,7 +3179,22 @@
     autoGrow();
 
     queue.push({ message: message, files: files, quote: quote });
+    // بند ٣٧: من غير نت بنقول الحقيقة — إيه اللي شغال على الجهاز وإيه اللي محتاج اتصال — والرسالة بتتبعت لوحدها أول ما النت يرجع.
+    if (navigator.onLine === false) { showOfflineNote(); return; }
     drain();
+  }
+
+  var offlineNoteShown = false;
+  function showOfflineNote() {
+    if (offlineNoteShown) return;
+    offlineNoteShown = true;
+    var note = addBubble('assistant', [
+      'مفيش نت دلوقتي، فالرسالة دي مستنية ومش هتتبعت لحد ما الاتصال يرجع — وأول ما يرجع هتبعت لوحدها من غير ما تعيد كتابتها.',
+      '',
+      'اللي شغال على جهازك من غير نت: المحادثات المحفوظة عندك (بتفتح وتتقري)، والآلة الحاسبة، وبايثون لو كان اتحمّل قبل كده.',
+      'اللي محتاج اتصال: أي رد جديد مني، والصور، والفيديو، والبحث في النت، وقراءة الملفات الجديدة، والملفات اللي بتتولّد.'
+    ].join('\n'));
+    return note;
   }
 
   // ---------- تسجيل الدخول بجوجل ----------
