@@ -1074,6 +1074,24 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- أرشيف أفكار الفيديو (بند ٥٠) ----------
+function videoIdeasCommand(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  if (/^(افكار الفيديو|افكاري|افكار فيديوهاتي|ارشيف الافكار|شوف افكار الفيديو)$/.test(t.trim())) return { action: 'list' };
+  const search = /^(?:دور في افكاري عن|دور في أفكاري عن|ابحث في افكاري عن|فكرة فيديو عن|هات فكرة فيديو عن|عندي فكرة فيديو عن)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (search) {
+    const q = String(search[1] || '').trim();
+    if (q.length >= 2) return { action: 'search', query: q.slice(0, 120) };
+  }
+  const save = /^(?:احفظ فكرة فيديو|احفظ فكرة|سجل فكرة فيديو|سجل فكرة)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (save) {
+    const body = String(save[1] || '').trim();
+    if (body.length >= 8) return { action: 'save', body: body.slice(0, 2000) };
+  }
+  return null;
+}
+
 // ---------- نسخ السكريبت (بند ٥٢) ----------
 // «احفظ نسخة: …» / «نسخي» / «رجّع نسخة ٢» / «قارن نسخة ١ و٢»
 function scriptVersionCommand(text) {
@@ -1160,6 +1178,39 @@ async function tasksCommandReply(owner, lastUserText) {
     });
   }
   return null;
+}
+
+// ---------- منطق أوامر أفكار الفيديو (بند ٥٠) ----------
+async function videoIdeasReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = videoIdeasCommand(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'أفكار', provider_name: 'أرشيف الأفكار' };
+  if (cmd.action === 'save') {
+    const saved = await store.saveVideoIdea(owner, cmd.body).catch(() => null);
+    if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ الفكرة دلوقتي، جرّب تاني.' });
+    const all = await store.listVideoIdeas(owner, 30).catch(() => []);
+    return Object.assign({}, base, {
+      reply: 'حفظت الفكرة (' + all.length + ' فكرة في الأرشيف). تدوّر على حاجة فيها بعدين اكتب: «دور في أفكاري عن …».',
+    });
+  }
+  if (cmd.action === 'list') {
+    const items = await store.listVideoIdeas(owner, 10).catch(() => []);
+    if (!items.length) return Object.assign({}, base, { reply: 'الأرشيف فاضي. اكتب «احفظ فكرة فيديو: …» وأنا أسجلها.' });
+    return Object.assign({}, base, {
+      reply: 'أفكار الفيديو (' + items.length + '):\n' + items.map((item, index) => (index + 1) + '. ' + item.body.replace(/\s+/g, ' ').slice(0, 90)).join('\n'),
+    });
+  }
+  const words = String(cmd.query || '').split(/\s+/).filter((word) => word.length >= 3);
+  const hits = await store.searchVideoIdeas(owner, words, 8).catch(() => []);
+  if (!hits.length) {
+    return Object.assign({}, base, {
+      reply: 'مالقيتش فكرة في الأرشيف فيها «' + cmd.query + '». لو عايز تسجلها اكتب: «احفظ فكرة فيديو: …».',
+    });
+  }
+  return Object.assign({}, base, {
+    reply: 'لقيت ' + hits.length + ' فكرة فيها «' + cmd.query + '»:\n' + hits.map((item, index) => (index + 1) + '. ' + item.body.replace(/\s+/g, ' ').slice(0, 100)).join('\n'),
+  });
 }
 
 // ---------- منطق أوامر نسخ السكريبت (بند ٥٢) ----------
@@ -7885,6 +7936,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (mistakesReplyPlain) { const { done, ...rest } = mistakesReplyPlain; return res.json(rest); }
   const scriptReplyPlain = await scriptVersionReply(store.ownerOf(req), lastUserText);
   if (scriptReplyPlain) { const { done, ...rest } = scriptReplyPlain; return res.json(rest); }
+  const ideasReplyPlain = await videoIdeasReply(store.ownerOf(req), lastUserText);
+  if (ideasReplyPlain) { const { done, ...rest } = ideasReplyPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8253,6 +8306,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (mistakesReplyEarly) return finish(mistakesReplyEarly);
   const scriptReplyEarly = await scriptVersionReply(store.ownerOf(req), lastUserText);
   if (scriptReplyEarly) return finish(scriptReplyEarly);
+  const ideasReplyEarly = await videoIdeasReply(store.ownerOf(req), lastUserText);
+  if (ideasReplyEarly) return finish(ideasReplyEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
