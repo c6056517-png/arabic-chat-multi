@@ -2947,6 +2947,8 @@ function handwritingReply(ocr) {
   if (ocr.unclear.length) {
     lines.push('', 'الكلمات اللي بين ⟪ ⟫ مش متأكد منها في خط الإيد — راجعها بنفسك، مش هخمّنها:');
     lines.push(ocr.unclear.map((item) => '«' + item + '»').join(' — '));
+  } else if (ocr.via === 'vision') {
+    lines.push('', 'قريت الخط بموديل رؤية، ومفيش كلمة شكّيت فيها. راجع النص بنفسك لو فيه أسماء أو أرقام مهمة.');
   } else if (ocr.checked) {
     lines.push('', 'قريت الورقة مرتين والقرايتين اتفقوا على كل كلمة. لو النص فيه حتت غريبة، ارفع صورة أوضح وأنا أعيد القراية.');
   } else {
@@ -9626,6 +9628,30 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const handwritingImage = attachments.find((file) => file && file.kind === 'image');
   if (handwritingImage && handwritingReadIntent(lastUserText)) {
     send({ status: 'بقرا خط الإيد وأعلّم الكلمات المش واضحة…' });
+    // مسار مجاني للرؤية (Cloudflare، نفس الحصة) — بيقرا الخط أحسن من OCR العادي،
+    // ولو رجّع كلام مش متماسك بنرميه ونرجع لـOCR بدل ما نعرض خربطة.
+    let visionText = '';
+    try {
+      const visionProvider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
+      if (visionProvider && adapters.cloudflareVision) {
+        const imageB64 = String(handwritingImage.data || '').split(',').pop();
+        visionText = await adapters.cloudflareVision(visionProvider, {
+          imageBase64: imageB64,
+          prompt: 'Transcribe the handwritten Arabic text in this image exactly as written. Put every word you are not fully sure about between ⟪ and ⟫. Only the text, no translation and no explanation.',
+        }).catch(() => '');
+        visionText = String(visionText || '').trim();
+      }
+    } catch (_) { visionText = ''; }
+    const visionOk = Boolean(visionText) && visionText.length >= 20 && /[\u0600-\u06FF]/.test(visionText) && !ocrLooksLikeGibberish(visionText);
+    if (visionOk) {
+      const visionMarks = [];
+      const visionMarked = visionText.replace(/⟪\s*([^⟫]{1,40})\s*⟫/g, (whole, word) => {
+        const clean = String(word || '').trim();
+        if (clean) visionMarks.push(clean);
+        return '⟪' + clean + '⟫';
+      });
+      return finish({ done: true, reply: handwritingReply({ text: visionMarked, unclear: visionMarks, quality: 1, checked: true, via: 'vision' }), provider: 'ميكي', provider_name: 'ميكي' });
+    }
     const ocr = await ocrImageDetailed(handwritingImage).catch(() => null);
     if (!ocr || !sourceCheck.looksReadable(ocr.text) || ocr.text.length < 20 || (ocr.quality || 0) < 0.4) {
       return finish({ done: true, reply: UNREADABLE_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
