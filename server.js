@@ -175,8 +175,8 @@ function withStoreTimeout(promise, ms, label) {
     new Promise((resolve) => setTimeout(() => {
       console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
       storeTimeoutStreak += 1;
-      if (storeTimeoutStreak >= 3) {
-        storeBreakerUntil = Date.now() + 30000;
+      if (storeTimeoutStreak >= 5) {
+        storeBreakerUntil = Date.now() + 15000;
         storeTimeoutStreak = 0;
         console.warn('[store] breaker open for 30s');
       }
@@ -8542,10 +8542,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 5000, 'addMessage(user)');
-      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 5000, 'addMessage(assistant)');
+      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 15000, 'addMessage(user)');
+      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 15000, 'addMessage(assistant)');
       if (!convId) return;
-      const list = await withStoreTimeout(store.listConversations(owner), 2000, 'listConversations');
+      const list = await withStoreTimeout(store.listConversations(owner), 8000, 'listConversations');
       const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
       if (current && (!current.title || current.title === 'محادثة جديدة')) {
         await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
@@ -11176,7 +11176,23 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       label: reminderIntent.label,
       nowMs: req.body && req.body.nowMs,
     });
-    store.saveReminder(store.ownerOf(req), item).catch(() => {});
+    // ممنوع نوعد بتذكير مش محفوظ: بنستنى الحفظ فعلًا، ولو فشل بنقول الحقيقة.
+    let reminderSaved = false;
+    try {
+      const saveResult = await store.saveReminder(store.ownerOf(req), item);
+      reminderSaved = saveResult !== false;
+    } catch (error) {
+      reminderSaved = false;
+    }
+    if (!reminderSaved) {
+      try { console.log('[reminder] الحفظ فشل — مش هقول إنه اتسجل'); } catch (_) {}
+      return finish({
+        done: true,
+        reply: 'معلش، مقدرتش أحفظ التذكير ده على السيرفر دلوقتي — فمش هقولك إنه اتسجل وهو مش متسجل. جرّب تاني بعد لحظة، وأنا هحفظه.',
+        provider: 'reminders',
+        provider_name: 'التذكيرات',
+      });
+    }
     return finish({
       done: true,
       reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.',
