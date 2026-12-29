@@ -2,7 +2,8 @@ name: keepalive
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # كل ١٠ دقايق: أقل من حد النوم (١٥ دقيقة) وفي حدود دقايق Actions المجانية
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -17,7 +18,7 @@ jobs:
       - name: ping micky
         run: |
           for i in 1 2 3; do
-            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 50 https://arabic-chat-multi.onrender.com/api/health || echo 000)
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 50 https://miki-arabic.onrender.com/api/warm || echo 000)
             echo "try $i -> $code"
             [ "$code" = "200" ] && exit 0
             sleep 15
