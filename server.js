@@ -1074,6 +1074,20 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- تعديل فروع الخريطة (بند ٦١) ----------
+function mapEditCommand(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const latin = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const show = /(?:اعرض|وريني|فتح)\s*(?:خريطه|خريطة)\s*(\d{1,2})/.exec(latin(t));
+  if (show) return { action: 'show', n: Number(show[1]) };
+  const color = /(?:لون|لوّن)\s*(?:فرع|الفرع)?\s*(.+?)\s*(?:بـ|ب)?\s*(احمر|أحمر|ازرق|أزرق|اخضر|أخضر|اصفر|أصفر|برتقالي|بنفسجي)\s*$/.exec(t);
+  if (color) return { action: 'color', target: String(color[1] || '').trim(), value: String(color[2] || '').trim() };
+  const note = /(?:ضيف ملاحظه على|ضيف ملاحظة على|ملاحظه على|ملاحظة على)\s*(.+?)\s*[:\-]\s*([\s\S]+)$/.exec(raw);
+  if (note) return { action: 'note', target: String(note[1] || '').trim(), value: String(note[2] || '').trim().slice(0, 300) };
+  return null;
+}
+
 // ---------- دمج خرائط المحاضرات (بند ٧٤) ----------
 function lectureMapsCommand(text) {
   const raw = String(text || '').trim();
@@ -1197,6 +1211,47 @@ async function tasksCommandReply(owner, lastUserText) {
     });
   }
   return null;
+}
+
+// ---------- منطق تعديل فروع الخريطة (بند ٦١) ----------
+async function mapEditReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = mapEditCommand(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'خرائط', provider_name: 'خرائط المحاضرات' };
+  const maps = await store.listLectureMaps(owner, 30).catch(() => []);
+  if (!maps.length) {
+    return Object.assign({}, base, { reply: 'مفيش خرائط محفوظة. اكتب «احفظ خريطة: …» الأول وبعدين نلوّن الفروع ونضيف ملاحظات.' });
+  }
+  if (cmd.action === 'show') {
+    const map = maps[cmd.n - 1];
+    if (!map) return Object.assign({}, base, { reply: 'مفيش خريطة بالرقم ده. اكتب «خرائطي» تشوف الأرقام.' });
+    const edits = await store.listMapEdits(owner, map.id).catch(() => []);
+    const lines = String(map.body).split(/\n/).filter((line) => line.trim());
+    const rendered = lines.map((line) => {
+      const marks = edits.filter((edit) => line.indexOf(edit.target) !== -1 || edit.target.indexOf(line.trim().slice(0, 20)) !== -1);
+      const tags = marks.map((edit) => edit.kind === 'color' ? '[لون: ' + edit.value + ']' : '[ملاحظة: ' + edit.value + ']').join(' ');
+      return '• ' + line.trim() + (tags ? ' ' + tags : '');
+    });
+    return Object.assign({}, base, {
+      reply: 'خريطة ' + cmd.n + ' — ' + map.title + ':\n' + rendered.join('\n') +
+        (edits.length ? '' : '\n\nلسه مفيش ألوان ولا ملاحظات على الفروع دي.'),
+    });
+  }
+  // تعديل على آخر خريطة محفوظة
+  const map = maps[maps.length - 1];
+  const line = String(map.body).split(/\n/).find((row) => row.indexOf(cmd.target) !== -1);
+  if (!line) {
+    return Object.assign({}, base, {
+      reply: 'مالقيتش فرع فيه «' + cmd.target + '» في خريطة «' + map.title + '». اكتب «اعرض خريطة ' + maps.length + '» تشوف الفروع زي ما هي.',
+    });
+  }
+  const saved = await store.saveMapEdit(owner, map.id, cmd.action === 'color' ? 'color' : 'note', line.trim(), cmd.value).catch(() => null);
+  if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ التعديل دلوقتي، جرّب تاني.' });
+  return Object.assign({}, base, {
+    reply: (cmd.action === 'color' ? 'لوّنت الفرع ' : 'ضفت ملاحظة على ') + '«' + line.trim().slice(0, 60) + '»' +
+      (cmd.action === 'color' ? ' بـ' + cmd.value : '') + ' في خريطة «' + map.title + '». اكتب «اعرض خريطة ' + maps.length + '» تشوفها.',
+  });
 }
 
 // ---------- منطق أوامر خرائط المحاضرات (بند ٧٤) ----------
@@ -8007,6 +8062,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (ideasReplyPlain) { const { done, ...rest } = ideasReplyPlain; return res.json(rest); }
   const mapsReplyPlain = await lectureMapsReply(store.ownerOf(req), lastUserText);
   if (mapsReplyPlain) { const { done, ...rest } = mapsReplyPlain; return res.json(rest); }
+  const mapEditPlain = await mapEditReply(store.ownerOf(req), lastUserText);
+  if (mapEditPlain) { const { done, ...rest } = mapEditPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8379,6 +8436,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (ideasReplyEarly) return finish(ideasReplyEarly);
   const mapsReplyEarly = await lectureMapsReply(store.ownerOf(req), lastUserText);
   if (mapsReplyEarly) return finish(mapsReplyEarly);
+  const mapEditEarly = await mapEditReply(store.ownerOf(req), lastUserText);
+  if (mapEditEarly) return finish(mapEditEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
