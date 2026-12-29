@@ -1074,6 +1074,25 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- نسخ السكريبت (بند ٥٢) ----------
+// «احفظ نسخة: …» / «نسخي» / «رجّع نسخة ٢» / «قارن نسخة ١ و٢»
+function scriptVersionCommand(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const latin = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (/^(نسخي|النسخ بتاعتي|نسخ السكريبت|فهرس النسخ)$/.test(t.trim())) return { action: 'list' };
+  const restore = /(?:رجّع|ارجع ل|استرجع)\s*(?:نسخه|نسخة)\s*(\d{1,2})/.exec(latin(t));
+  if (restore) return { action: 'restore', n: Number(restore[1]) };
+  const compare = /(?:قارن)\s*(?:نسخه|نسخة)\s*(\d{1,2})\s*(?:و|مع)\s*(\d{1,2})/.exec(latin(t));
+  if (compare) return { action: 'compare', a: Number(compare[1]), b: Number(compare[2]) };
+  const save = /^(?:احفظ نسخه|احفظ نسخة|احفظ السكريبت ده|احفظ النص ده)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (save) {
+    const body = String(save[1] || '').trim();
+    if (body.length >= 10) return { action: 'save', body: body.slice(0, 8000), title: body.split(/\n/)[0].slice(0, 60) };
+  }
+  return null;
+}
+
 // ---------- تتبع الأخطاء المتكررة (بند ٦٦) ----------
 // «غلطت في التكامل» / «أخطائي» — بنعدّ التكرار عشان نعرف إيه اللي محتاج تمرين.
 function mistakeCommandIntent(text) {
@@ -1139,6 +1158,59 @@ async function tasksCommandReply(owner, lastUserText) {
       reply: 'شطبت: ' + picked.map((item) => '«' + item.text + '»').join('، ') +
         (left.length ? '\nالباقي ' + left.length + ' مهمة. اكتب «مهامي» تشوفهم.' : '\nخلصت كل المهام.'),
     });
+  }
+  return null;
+}
+
+// ---------- منطق أوامر نسخ السكريبت (بند ٥٢) ----------
+async function scriptVersionReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = scriptVersionCommand(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'نسخ', provider_name: 'نسخ السكريبت' };
+  if (cmd.action === 'save') {
+    const saved = await store.saveScriptVersion(owner, cmd.title, cmd.body).catch(() => null);
+    if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ النسخة دلوقتي، جرّب تاني.' });
+    const all = await store.listScriptVersions(owner, 30).catch(() => []);
+    return Object.assign({}, base, {
+      reply: 'حفظت النسخة رقم ' + all.length + ' (' + cmd.body.length + ' حرف). اكتب «نسخي» تشوف كل النسخ، أو «قارن نسخة ١ و٢».',
+    });
+  }
+  if (cmd.action === 'list') {
+    const items = await store.listScriptVersions(owner, 10).catch(() => []);
+    if (!items.length) {
+      return Object.assign({}, base, { reply: 'مفيش نسخ محفوظة. اكتب «احفظ نسخة: …» وأنا أسجلها بالترتيب.' });
+    }
+    const lines = items.slice().reverse().map((item, index) => {
+      const when = new Date(item.createdAt).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+      return (index + 1) + '. ' + (item.title || '(بدون عنوان)').slice(0, 40) + ' — ' + item.body.length + ' حرف — ' + when;
+    });
+    return Object.assign({}, base, { reply: 'نسخك (الأحدث في الآخر):\n' + lines.join('\n') + '\n\n«رجّع نسخة ٢» يرجّعها، و«قارن نسخة ١ و٢» يوريك الفرق.' });
+  }
+  const items = (await store.listScriptVersions(owner, 30).catch(() => [])).slice().reverse();
+  if (cmd.action === 'restore') {
+    const picked = items[cmd.n - 1];
+    if (!picked) return Object.assign({}, base, { reply: 'مفيش نسخة بالرقم ده. اكتب «نسخي» تشوف الأرقام.' });
+    return Object.assign({}, base, {
+      reply: 'دي النسخة ' + cmd.n + ' زي ما كانت:\n\n' + picked.body.slice(0, 2000),
+    });
+  }
+  if (cmd.action === 'compare') {
+    const one = items[cmd.a - 1];
+    const two = items[cmd.b - 1];
+    if (!one || !two) return Object.assign({}, base, { reply: 'مفيش نسخة بالرقم ده. اكتب «نسخي» تشوف الأرقام.' });
+    const aLines = String(one.body).split(/\n/);
+    const bLines = String(two.body).split(/\n/);
+    const max = Math.max(aLines.length, bLines.length);
+    const diff = [];
+    for (let i = 0; i < max; i += 1) {
+      if ((aLines[i] || '') !== (bLines[i] || '')) {
+        diff.push('سطر ' + (i + 1) + ':\n- ' + (aLines[i] || '(فاضي)').slice(0, 120) + '\n+ ' + (bLines[i] || '(فاضي)').slice(0, 120));
+        if (diff.length >= 6) break;
+      }
+    }
+    if (!diff.length) return Object.assign({}, base, { reply: 'النسختين ' + cmd.a + ' و' + cmd.b + ' متطابقتين.' });
+    return Object.assign({}, base, { reply: 'الفرق بين نسخة ' + cmd.a + ' ونسخة ' + cmd.b + ' (' + diff.length + ' سطر مختلف على الأقل):\n' + diff.join('\n') });
   }
   return null;
 }
@@ -7811,6 +7883,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (tasksReplyPlain) { const { done, ...rest } = tasksReplyPlain; return res.json(rest); }
   const mistakesReplyPlain = await mistakesCommandReply(store.ownerOf(req), lastUserText);
   if (mistakesReplyPlain) { const { done, ...rest } = mistakesReplyPlain; return res.json(rest); }
+  const scriptReplyPlain = await scriptVersionReply(store.ownerOf(req), lastUserText);
+  if (scriptReplyPlain) { const { done, ...rest } = scriptReplyPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8177,6 +8251,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (tasksReplyEarly) return finish(tasksReplyEarly);
   const mistakesReplyEarly = await mistakesCommandReply(store.ownerOf(req), lastUserText);
   if (mistakesReplyEarly) return finish(mistakesReplyEarly);
+  const scriptReplyEarly = await scriptVersionReply(store.ownerOf(req), lastUserText);
+  if (scriptReplyEarly) return finish(scriptReplyEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
