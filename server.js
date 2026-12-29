@@ -4165,6 +4165,28 @@ async function searchAndAnswer(question, options) {
   }
   pages.splice(opts.maxPages || 2);
 
+  // مفيش صفحة اتقرت؟ مش معناها مفيش نتايج — الفهرس رجّع نتايج بمقتطفات.
+  // بنجاوب من المقتطفات نفسها ونقول إن ده من نتائج البحث، بدل «ملقتش» وده مش حقيقي.
+  if (!pages.length) {
+    const withSnippet = found.filter((item) => String(item.snippet || '').trim().length >= 40).slice(0, 3);
+    if (withSnippet.length) {
+      const lines = ['دي نتايج البحث عن «' + searchQuery + '»:'];
+      withSnippet.forEach((item, index) => {
+        lines.push('');
+        lines.push((index + 1) + '. ' + String(item.title || item.domain || item.url));
+        lines.push('   ' + String(item.snippet || '').replace(/\s+/g, ' ').slice(0, 260));
+        lines.push('   ' + item.url);
+      });
+      lines.push('');
+      lines.push('دي مقتطفات من المصادر نفسها — مفتحتش الصفحات كاملة، فلو محتاج تفاصيل أدق قوللي أفتح واحدة بعينها.');
+      return {
+        reply: lines.join('\n'),
+        sources: withSnippet.map((item) => ({ title: item.title || item.domain || item.url, url: item.url })),
+        opened: withSnippet.map((item) => ({ url: item.url, title: item.title, ok: false, error: 'اتقرأ المقتطف بس' })),
+      };
+    }
+  }
+
   // فلتر الموضوع: سؤال قصير وواضح، لو مفيش صفحة واحدة فيها كلمة من كلماته تبقى الصفحات مش عن الموضوع.
   const topicWords = cleanSearchQuery(question)
     .replace(/[؟?.,،!:؛;]/g, ' ')
