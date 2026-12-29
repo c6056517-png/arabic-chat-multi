@@ -960,6 +960,42 @@ function detectFileIntent(text) {
   return { format: format, title: title || 'ملف من ميكي' };
 }
 
+// طلب ملف: المحتوى بيتكتب، والملف بيتبني فعلًا. مفيش «الملف جاهز» من غير ملف مرفق.
+async function fileAskReply(text) {
+  const intent = detectFileIntent(text);
+  if (!intent) return null;
+  const written = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) =>
+      adapters.chat(provider, {
+        messages: [
+          { role: 'user', content: String(text || '').slice(0, 1500) },
+          {
+            role: 'user',
+            content: 'اكتب محتوى الملف كامل: عناوين بـ #، نقاط بـ -، وأي جدول بخطوط | بين الأعمدة. من غير أي كلام تمهيدي ومن غير ```.',
+          },
+        ],
+        attachments: [],
+        system: 'انت بتكتب محتوى ملف جاهز للعرض. رد بالمحتوى نفسه بس، بدون مقدمات ولا شرح.',
+      }),
+    emptyMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
+    allFailedMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
+  }).catch(() => null);
+  if (!written || !written.result) return { reply: 'مش قادر أجهز الملف دلوقتي، جرّب تاني.' };
+  try {
+    const built = await files.build({ title: intent.title, text: written.result, format: intent.format });
+    return {
+      reply: 'جهزت الملف: ' + built.name,
+      file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
+    };
+  } catch (error) {
+    try { console.log('[files] فشل بناء الملف: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
+    return { reply: 'حصلت مشكلة وأنا بجهز الملف، جرّب تاني.' };
+  }
+}
+
 // جدول تقدم تفاعلي أو شرايط تقدم.
 const PROGRESS_WORDS = /(جدول|شريط|شرايط|بار|تقدم|متابعة|خطة|خطه|روتين)/;
 const CHECK_WORDS = /(جدول|جدول تقدم|مهام|مهمة|مهمه|دواير|دائرة|تشيك|checklist|مذاكرة)/;
@@ -8010,6 +8046,10 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: identityReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  // طلب ملف: نفس المسار المشترك، عشان الـAPI ما يقولش «جاهز» من غير ملف.
+  const fileAskJson = await fileAskReply(lastUserText);
+  if (fileAskJson) return res.json(Object.assign({ provider: 'ميكي', provider_name: 'ميكي' }, fileAskJson));
+
   // فيديو من مشاهد من الكلام العادي: بنبدأ الشغل ونرجّع رقمه، والواجهة بتسأل عن حالته.
   const storyTopicPlain = attachments.length === 0 ? videoStoryTopic(lastUserText) : '';
   if (storyTopicPlain) {
@@ -8576,6 +8616,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (mapEditEarly) return finish(mapEditEarly);
   const previewEarly = await previewReply(store.ownerOf(req), lastUserText);
   if (previewEarly) return finish(previewEarly);
+
+  // طلب ملف (إكسل/وورد/PDF/CSV): الملف بيتبني فعلًا قبل أي كلام.
+  const fileAskEarly = await fileAskReply(lastUserText);
+  if (fileAskEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, fileAskEarly));
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
