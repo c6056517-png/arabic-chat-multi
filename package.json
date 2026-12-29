@@ -8,6 +8,7 @@
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
     "test": "node test/run-tests.js",
+    "smoke": "node scripts/smoke.js",
     "postinstall": "node scripts/fetch-font.js && node scripts/install-edge-tts.js"
   },
   "engines": {

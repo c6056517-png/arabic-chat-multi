@@ -175,14 +175,26 @@ function withStoreTimeout(promise, ms, label) {
     new Promise((resolve) => setTimeout(() => {
       console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
       storeTimeoutStreak += 1;
-      if (storeTimeoutStreak >= 5) {
-        storeBreakerUntil = Date.now() + 15000;
+      if (storeTimeoutStreak >= 6) {
+        storeBreakerUntil = Date.now() + 8000;
         storeTimeoutStreak = 0;
         console.warn('[store] breaker open for 30s');
       }
       resolve(null);
     }, limit)),
   ]);
+}
+
+// كتابة على قاعدة البيانات بمحاولتين: قاعدة الفري تير بتتلكع، ومحاولة واحدة معناها
+// إن تذكير أو رسالة تتوه من غير سبب. العمليات دي كلها idempotent (upsert) فإعادة المحاولة آمنة.
+async function storeWriteWithRetry(makeCall, label, timeoutMs) {
+  const limit = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 12000;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await withStoreTimeout(makeCall(), limit, label + (attempt ? ' retry' : ''));
+    if (result !== null) return result;
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+  return null;
 }
 
 function sanitizeReply(text) {
@@ -8691,8 +8703,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await withStoreTimeout(store.addMessage(owner, 'user', lastUserText, convId || null), 15000, 'addMessage(user)');
-      await withStoreTimeout(store.addMessage(owner, 'assistant', String(reply), convId || null), 15000, 'addMessage(assistant)');
+      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', 15000);
+      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', 15000);
       if (!convId) return;
       const list = await withStoreTimeout(store.listConversations(owner), 8000, 'listConversations');
       const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
