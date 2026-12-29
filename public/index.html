@@ -1143,6 +1143,8 @@
       var nodes = [];
       while (walker.nextNode()) nodes.push(walker.currentNode);
       nodes.forEach(function (node) {
+        // نص الـSVG (خريطة المفاهيم) مينفعش يتحوّل لسبانات: بيختفي من الرسمة خالص.
+        if (node.parentNode && node.parentNode.closest && node.parentNode.closest('svg')) return;
         var value = node.nodeValue || '';
         if (!value || !value.trim()) return;
         var frag = document.createDocumentFragment();
