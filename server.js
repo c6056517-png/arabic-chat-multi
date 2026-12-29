@@ -5715,6 +5715,20 @@ async function sourcedAnswer(text) {
 
 // ---------- البحث في الويب ----------
 // فهرس FreeSerp مجاني من غير مفتاح، وبعدين جيميناي بيقرا أهم لينكين ويجاوب منهم.
+// بند ٣٣: نقول للمستخدم إيه اللي اتعمل فعلًا، وإيه اللي فشل، من غير تزيين.
+function stepsLine(opened) {
+  const list = Array.isArray(opened) ? opened : [];
+  if (!list.length) return '';
+  const ok = list.filter((item) => item && item.ok);
+  const failed = list.filter((item) => item && !item.ok);
+  const lines = ['اللي عملته:'];
+  lines.push('• فتحت ' + list.length + ' صفحة' + (ok.length ? ' وقريت ' + ok.length + ' منهم' : ''));
+  if (failed.length) {
+    lines.push('• ' + failed.length + ' صفحة مش نافعة (محتوى قليل أو مش متاحة) — مش بنيت عليها');
+  }
+  return '\n\n' + lines.join('\n');
+}
+
 // «البحث التلقائي: مقفول» في الإعدادات: منروحش للنت من نفسنا.
 function autoSearchOn(req) {
   const prefs = (req && req.body && req.body.settings) || {};
@@ -11870,7 +11884,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       send({ delta: piece });
       await new Promise((resolve) => setTimeout(resolve, 12));
     }
-    return finish({ done: true, reply: web.reply, sources: Array.isArray(web.sources) ? web.sources : [], provider: 'web', provider_name: 'ميكي' });
+    return finish({ done: true, reply: String(web.reply) + stepsLine(web.opened), sources: Array.isArray(web.sources) ? web.sources : [], provider: 'web', provider_name: 'ميكي' });
     }
   }
 
