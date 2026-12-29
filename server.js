@@ -8418,16 +8418,21 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const userPrefs = (req.body && req.body.settings) || {};
   let memory = { name: '', notes: [] };
   mark('after-parse');
-  if (store.enabled()) {
-    memory = await store.getMemory(store.ownerOf(req)).catch((error) => {
-      console.warn('[store] getMemory failed:', error && error.message);
-      return { name: '', notes: [] };
-    });
-  }
-
-  // بلد المستخدم: منه بنطلع لهجته الافتراضية في البرومبت.
+  // الذاكرة والبروفايل بيتقروا مع بعض وبسقف وقت: الاتنين قبل الموديل،
+  // وأي تأخير فيهم كان بيتحسب على أول رد للمستخدم.
   let userCountry = '';
-  if (req.mikiUser && req.mikiUser.sub) {
+  if (store.enabled()) {
+    const [loadedMemory, profile] = await Promise.all([
+      withStoreTimeout(store.getMemory(store.ownerOf(req)), 1500, 'getMemory(chat)')
+        .then((value) => value || { name: '', notes: [] })
+        .catch(() => ({ name: '', notes: [] })),
+      req.mikiUser && req.mikiUser.sub
+        ? withStoreTimeout(store.getUser(req.mikiUser.sub), 1500, 'getUser(chat)').catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    memory = loadedMemory;
+    userCountry = (profile && profile.country) || '';
+  } else if (req.mikiUser && req.mikiUser.sub) {
     const profile = await store.getUser(req.mikiUser.sub).catch(() => null);
     userCountry = (profile && profile.country) || '';
   }
