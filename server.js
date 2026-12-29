@@ -1369,6 +1369,34 @@ async function lectureMapsReply(owner, lastUserText) {
   return Object.assign({}, base, { reply: out });
 }
 
+// ---------- بحث دلالي اختياري (بند ٥٠) ----------
+// الصور ليها الأولوية على الحصة: لو Cloudflare خلص، البحث بيرجع للكلمات فورًا ومن غير أي رسالة.
+function cosineScore(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return -1;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  if (!na || !nb) return -1;
+  return dot / (Math.sqrt(na) * Math.sqrt(nb));
+}
+
+async function embedTextSafe(text) {
+  try {
+    if (adapters.cloudflareQuotaExhausted && adapters.cloudflareQuotaExhausted()) return null;
+    const provider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
+    if (!provider) return null;
+    const vector = await adapters.cloudflareEmbedding(provider, text);
+    return Array.isArray(vector) && vector.length ? vector : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---------- منطق أوامر أفكار الفيديو (بند ٥٠) ----------
 async function videoIdeasReply(owner, lastUserText) {
   if (!store.enabled()) return null;
@@ -1376,7 +1404,9 @@ async function videoIdeasReply(owner, lastUserText) {
   if (!cmd) return null;
   const base = { done: true, provider: 'أفكار', provider_name: 'أرشيف الأفكار' };
   if (cmd.action === 'save') {
-    const saved = await store.saveVideoIdea(owner, cmd.body).catch(() => null);
+    // الفهرسة الدلالية بتحصل في الخلفية: لو فشلت الفكرة بتتحفظ عادي والبحث بيرجع للكلمات.
+    const vector = await embedTextSafe(cmd.body);
+    const saved = await store.saveVideoIdea(owner, cmd.body, vector).catch(() => null);
     if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ الفكرة دلوقتي، جرّب تاني.' });
     const all = await store.listVideoIdeas(owner, 30).catch(() => []);
     return Object.assign({}, base, {
@@ -1391,7 +1421,18 @@ async function videoIdeasReply(owner, lastUserText) {
     });
   }
   const words = String(cmd.query || '').split(/\s+/).filter((word) => word.length >= 3);
-  const hits = await store.searchVideoIdeas(owner, words, 8).catch(() => []);
+  let hits = [];
+  const queryVector = await embedTextSafe(cmd.query);
+  if (queryVector) {
+    const pool = await store.listVideoIdeasWithEmbeddings(owner, 500).catch(() => []);
+    hits = pool
+      .map((row) => ({ id: row.id, body: row.body, score: cosineScore(queryVector, row.embedding) }))
+      .filter((row) => row.score >= 0.45)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8);
+  }
+  // fallback صامت: مفيش أي رسالة للمستخدم إن البحث الدلالي وقع أو الحصة خلصت.
+  if (!hits.length) hits = await store.searchVideoIdeas(owner, words, 8).catch(() => []);
   if (!hits.length) {
     return Object.assign({}, base, {
       reply: 'مالقيتش فكرة في الأرشيف فيها «' + cmd.query + '». لو عايز تسجلها اكتب: «احفظ فكرة فيديو: …».',
