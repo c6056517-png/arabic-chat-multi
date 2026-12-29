@@ -7290,6 +7290,16 @@ function accountSetupReply(text) {
   return lines.join('\n');
 }
 
+// إجابة واقعية من غير بحث = من معرفتي. بنقولها في سطر صغير بدل ما تبان كأنها من مصدر.
+function knowledgeOnlyNote(text, reply, sources) {
+  if (Array.isArray(sources) && sources.length) return '';
+  const t = reminders.normalize(String(text || ''));
+  if (!/(مين|عاصمه|عاصمة|هل صحيح|كام عدد|عدد السكان|عدد سكان)/.test(t)) return '';
+  const out = String(reply || '');
+  if (!out || /اللي عملته|من معرفتي/.test(out)) return '';
+  return '\n\n(ده من معرفتي، مش من مصدر متحقق — لو عايز مصدر قوللي «ابحث».)';
+}
+
 function crisisReply(text, countryCode) {
   if (!CRISIS_PATTERN.test(reminders.normalize(text))) return '';
   // بند ١٠٢: بلد مجهولة ≠ مصر. منفترضش بلد حد في لحظة زي دي.
@@ -9434,6 +9444,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
           plainOut = plainOut + '\n\nاللي عملته: قارنت الآراء دي من معرفتي، من غير بحث في النت — لو عايز مصادر أو أرقام قوللي «ابحث».';
         }
       } catch (_) {}
+      try { plainOut = plainOut + knowledgeOnlyNote(lastUserText, plainOut, []); } catch (_) {}
       try { console.log('[ai] plain answer len=' + plainOut.length); } catch (_) {}
       const chunks = plainOut.match(/\S+\s*/g) || [plainOut];
       for (const piece of chunks) {
@@ -11339,11 +11350,22 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     });
     // ممنوع نوعد بتذكير مش محفوظ: بنستنى الحفظ فعلًا، ولو فشل بنقول الحقيقة.
     let reminderSaved = false;
+    const storeReady = store.enabled();
     try {
       const saveResult = await store.saveReminder(store.ownerOf(req), item);
       reminderSaved = saveResult !== false;
     } catch (error) {
       reminderSaved = false;
+    }
+    if (reminderSaved && !storeReady) {
+      // مفيش قاعدة بيانات: التذكير في الذاكرة بس، وممكن يضيع لو السيرفر قام.
+      return finish({
+        done: true,
+        reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '. بس خد بالك: قاعدة البيانات مش متاحة دلوقتي، فالتذكير ده محفوظ مؤقتًا وممكن يضيع لو السيرفر عمل restart.',
+        provider: 'reminders',
+        provider_name: 'التذكيرات',
+        reminder: item,
+      });
     }
     if (!reminderSaved) {
       try { console.log('[reminder] الحفظ فشل — مش هقول إنه اتسجل'); } catch (_) {}
