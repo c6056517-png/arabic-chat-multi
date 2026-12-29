@@ -7178,14 +7178,20 @@ const CRISIS_PATTERN = /(هقتل\s*نفسي|اقتل\s*نفسي|أقتل\s*نف
 
 function crisisReply(text, countryCode) {
   if (!CRISIS_PATTERN.test(reminders.normalize(text))) return '';
-  const country = countryOf(countryCode);
+  // بند ١٠٢: بلد مجهولة ≠ مصر. منفترضش بلد حد في لحظة زي دي.
+  const knownCountry = Boolean(String(countryCode || '').trim()) && COUNTRIES.some((item) => item.code === String(countryCode || '').toUpperCase());
+  const country = knownCountry ? countryOf(countryCode) : { code: '', name: '' };
   const lines = [
     'أنا معاك، ومش هسيبك لوحدك في الحاجة دي. اللي بتحسه تقيل جدًا، ومش مطلوب منك تعدّي فيه لوحدك.',
     '',
     'سؤال واحد بس: انت في أمان دلوقتي؟ وفيه حد معاك أو قريب منك؟',
     '',
   ];
-  if (country.code === 'EG') {
+  if (!knownCountry) {
+    // الدعم الأول، والسؤال في سطر واحد — من غير ما نأخر أي حاجة.
+    lines.push('لو في خطر فوري أو حسّيت إنك مش قادر تستنى: اتصل بالطوارئ في المكان اللي انت فيه دلوقتي (أو روح أقرب طوارئ)، واطلب من حد تثق فيه يبقى معاك.');
+    lines.push('أنا مش عارف انت في أنهي بلد، ومش هخترع رقم. قوللي اسم البلد في كلمة واحدة، وأنا أجيب لك أرقام الطوارئ والدعم النفسي الرسمية بتاعتها — من غير ما نستنى حاجة عشان نكمل كلامنا.');
+  } else if (country.code === 'EG') {
     lines.push('لو في خطر فوري أو حسّيت إنك مش قادر تستنى: اتصل بالإسعاف 123، أو روح أقرب طوارئ، واطلب من حد تثق فيه يبقى معاك.');
     lines.push('خط الصحة النفسية وعلاج الإدمان في مصر: 16328 (٢٤ ساعة)، وفيه كمان 105 و15335.');
   } else {
