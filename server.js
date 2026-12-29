@@ -1074,6 +1074,24 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- معاينة التعديل قبل التطبيق (بند ٨٤) ----------
+// الفكرة: أي تعديل على نص محفوظ بيتعرض الأول، ومبيتحفظش غير لما المستخدم يقول «طبّق».
+const pendingPreviews = new Map();
+const PREVIEW_TTL = 15 * 60 * 1000;
+
+function previewCommand(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  if (/^(?:طبّق|طبق|طبق التعديل|وافق على التعديل|طبق التعديل)$/.test(t.trim())) return { action: 'apply' };
+  if (/^(?:الغ التعديل|الغاء التعديل|بلاش التعديل|سيبها زي ما هي)$/.test(t.trim())) return { action: 'cancel' };
+  const edit = /^(?:عدل السكريبت|عدّل السكريبت|عدل النص|عدّل النص|عدل النسخه|عدّل النسخة)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (edit) {
+    const instructions = String(edit[1] || '').trim();
+    if (instructions.length >= 5) return { action: 'preview', instructions: instructions.slice(0, 400) };
+  }
+  return null;
+}
+
 // ---------- تعديل فروع الخريطة (بند ٦١) ----------
 function mapEditCommand(text) {
   const raw = String(text || '').trim();
@@ -1211,6 +1229,50 @@ async function tasksCommandReply(owner, lastUserText) {
     });
   }
   return null;
+}
+
+// ---------- منطق معاينة التعديل (بند ٨٤) ----------
+async function previewReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = previewCommand(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'معاينة', provider_name: 'معاينة قبل التطبيق' };
+  const pending = pendingPreviews.get(owner);
+  const fresh = pending && Date.now() - pending.at < PREVIEW_TTL ? pending : null;
+  if (cmd.action === 'cancel') {
+    pendingPreviews.delete(owner);
+    return Object.assign({}, base, { reply: fresh ? 'لغيت التعديل، النص القديم زي ما هو.' : 'مفيش تعديل معلّق عندي عشان ألغيه.' });
+  }
+  if (cmd.action === 'apply') {
+    if (!fresh) return Object.assign({}, base, { reply: 'مفيش تعديل معلّق. اكتب «عدّل السكريبت: …» الأول وأنا أوريك الشكل قبل التطبيق.' });
+    const saved = await store.saveScriptVersion(owner, 'تعديل مطبق', fresh.text).catch(() => null);
+    pendingPreviews.delete(owner);
+    if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ التعديل دلوقتي، جرّب تاني.' });
+    return Object.assign({}, base, { reply: 'طبّقت التعديل وحفظته كنسخة جديدة (' + fresh.text.length + ' حرف). اكتب «نسخي» تشوف النسخ.' });
+  }
+  const versions = await store.listScriptVersions(owner, 1).catch(() => []);
+  const latest = versions[0];
+  if (!latest) return Object.assign({}, base, { reply: 'مفيش نسخة سكريبت محفوظة أعدّلها. اكتب «احفظ نسخة: …» الأول.' });
+  const proposed = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{ role: 'user', content: 'النص الحالي:\n' + latest.body.slice(0, 3000) + '\n\nالتعديل المطلوب: ' + cmd.instructions }],
+      attachments: [],
+      system: 'طبّق التعديل المطلوب على النص ورجّع النص المعدّل بس، من غير أي شرح أو مقدمة. حافظ على اللغة والأسلوب، ولو التعديل مش واضح ارجّع النص زي ما هو.',
+      signal: new AbortController().signal,
+    }),
+    emptyMessage: 'مش قادر أجهز التعديل دلوقتي.',
+    allFailedMessage: 'مش قادر أجهز التعديل دلوقتي.',
+  }).catch(() => null);
+  const out = String((proposed && proposed.result) || '').trim();
+  if (!out) return Object.assign({}, base, { reply: 'مش قادر أجهز التعديل دلوقتي (المزوّدين مش رادين). جرّب تاني بعد شوية.' });
+  pendingPreviews.set(owner, { text: out.slice(0, 6000), at: Date.now() });
+  return Object.assign({}, base, {
+    reply: 'دي معاينة التعديل — لسه **مش** محفوظ:\n\n' + out.slice(0, 1200) +
+      '\n\nلو عاجبك اكتب «طبّق» وأنا أحفظه كنسخة جديدة، أو «الغ التعديل» وأنا أسيبه زي ما هو.',
+  });
 }
 
 // ---------- منطق تعديل فروع الخريطة (بند ٦١) ----------
@@ -8069,6 +8131,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (mapsReplyPlain) { const { done, ...rest } = mapsReplyPlain; return res.json(rest); }
   const mapEditPlain = await mapEditReply(store.ownerOf(req), lastUserText);
   if (mapEditPlain) { const { done, ...rest } = mapEditPlain; return res.json(rest); }
+  const previewPlain = await previewReply(store.ownerOf(req), lastUserText);
+  if (previewPlain) { const { done, ...rest } = previewPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8443,6 +8507,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (mapsReplyEarly) return finish(mapsReplyEarly);
   const mapEditEarly = await mapEditReply(store.ownerOf(req), lastUserText);
   if (mapEditEarly) return finish(mapEditEarly);
+  const previewEarly = await previewReply(store.ownerOf(req), lastUserText);
+  if (previewEarly) return finish(previewEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
