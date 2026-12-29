@@ -11841,6 +11841,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
       return finish({ done: true, reply: sourced.reply, sources: normalizeSources([sourced.source]), provider: 'web', provider_name: 'ميكي' });
     }
+    // بند ٤٣: نقول قبل ما نستخدم أداة خارجية إيه هي وإيه اللي هيتبعت لها.
+    send({ status: 'هستخدم البحث في النت: هيتبعت لمزوّد البحث نص سؤالك بس — من غير ملفات ولا بيانات حسابك.' });
     send({ status: 'بدور وبفتح الصفحات وبقراها…' });
     const web = await answerFromWebSafe(lastUserText);
     // البحث ملقاش حاجة؟ مانقفلش الباب: بنسيب باقي الرسالة للموديل بدل رد فاضي.
