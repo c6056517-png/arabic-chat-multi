@@ -2787,9 +2787,66 @@
     });
   }
 
+  // ---------- تشغيل بايثون في المتصفح (بند ٥١) ----------
+  // Pyodide = بايثون كامل بالـWebAssembly جوّه التاب. مفيش سيرفر ولا بيئة معزولة نعملها.
+  var pyodideReady = null;
+  var PYODIDE_BASES = [
+    'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/',
+    'https://cdn.jsdelivr.net/pyodide/v0.27.0/full/'
+  ];
+  function loadPyodideFrom(base) {
+    return new Promise(function (resolve, reject) {
+      if (window.loadPyodide) { resolve(window.loadPyodide({ indexURL: base })); return; }
+      var script = document.createElement('script');
+      script.src = base + 'pyodide.js';
+      script.onload = function () {
+        if (!window.loadPyodide) { reject(new Error('pyodide مش متاح')); return; }
+        resolve(window.loadPyodide({ indexURL: base }));
+      };
+      script.onerror = function () { reject(new Error('مش قادر أحمّل بايثون')); };
+      document.head.appendChild(script);
+    });
+  }
+  function loadPyodideOnce() {
+    if (pyodideReady) return pyodideReady;
+    pyodideReady = loadPyodideFrom(PYODIDE_BASES[0]).catch(function () { return loadPyodideFrom(PYODIDE_BASES[1]); });
+    return pyodideReady;
+  }
+
+  function pythonCommand(text) {
+    var match = String(text || '').match(/^(?:شغل بايثون|شغّل بايثون|نفذ بايثون|نفّذ بايثون|جرب بايثون|جرّب بايثون)\s*[:\-]?\s*([\s\S]+)$/);
+    if (!match) return '';
+    var code = String(match[1] || '').trim();
+    return code.length >= 3 ? code.slice(0, 4000) : '';
+  }
+
+  async function runPythonInline(code) {
+    addBubble('user', 'شغّل بايثون:\n' + code);
+    var row = addBubble('assistant', 'بشغّل الكود في المتصفح…');
+    var bubble = row.querySelector('.bubble') || row;
+    var out = '';
+    try {
+      var py = await loadPyodideOnce();
+      py.setStdout({ batched: function (line) { out += line + '\n'; } });
+      py.setStderr({ batched: function (line) { out += line + '\n'; } });
+      var result = await py.runPythonAsync(code);
+      if (result !== undefined && result !== null && String(result).length) out += String(result) + '\n';
+      if (!out.trim()) out = '(الكود اشتغل من غير أي مخرجات)';
+      bubble.textContent = 'النتيجة:\n' + out.trim().slice(0, 2000);
+    } catch (error) {
+      var message = String((error && error.message) || error);
+      bubble.textContent = 'الكود وقف بخطأ:\n' + (out.trim() ? out.trim() + '\n---\n' : '') + message.slice(0, 800);
+    }
+    return true;
+  }
+
   function send(text) {
     var clean = String(text || '').trim();
     if (!clean && pending.length === 0) return;
+
+    // بند ٥١: تشغيل بايثون بيحصل في المتصفح نفسه، مش على السيرفر.
+    var pyCode = pythonCommand(clean);
+    if (pyCode) { runPythonInline(pyCode); return; }
 
     // «انا هسميك جمعه» / «اسمك كذا»: بنحفظ الاسم مع المستخدم ويفضل بعد الريفريش.
     // «اسمك» لوحدها مش أمر تسمية: «اسمك ايه» كان بيخلي الاسم «ايه». صيغة الأمر بس.
