@@ -12520,6 +12520,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   const split = splitReaction(outcome.result);
+  // بند ٣٣: وضع المقارنة لازم يقول عمل إيه — المقارنة دي من معرفتي، مش من مصدر.
+  try {
+    const askedCompare = /(قارن|مقارنه|مقارنة|اراء|آراء|وجهات نظر|الراى والراى التانى)/.test(reminders.normalize(lastUserText));
+    if (askedCompare && !explicitSearchAsk && split && typeof split.reply === 'string' && split.reply.trim() && !/اللي عملته/.test(split.reply)) {
+      split.reply = split.reply + '\n\nاللي عملته: قارنت الآراء دي من معرفتي، من غير بحث في النت — لو عايز مصادر أو أرقام قوللي «ابحث».';
+    }
+  } catch (_) {}
 
   if (looksLikeImageRequest(lastUserText)) {
     send({ status: 'بجهز الصورة…' });
