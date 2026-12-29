@@ -511,6 +511,7 @@
 
   <form id="form">
     <button class="tool" id="attach" type="button" aria-label="ارفع صورة أو PDF" title="صورة أو PDF">📎</button>
+    <button class="tool" id="folder" type="button" aria-label="اقرا فولدر من جهازك" title="فولدر من جهازك">📁</button>
     <button class="tool" id="shortcutAdd" type="button" aria-label="احفظ النص كاختصار" title="احفظ اختصار">⭐</button>
     <textarea id="input" rows="1" placeholder="اسأل عن أي شيء" autocomplete="off"></textarea>
     <button class="tool" id="mic" type="button" aria-label="حوّل تسجيل صوتي لنص" title="تسجيل صوتي">🎙</button>
@@ -2755,6 +2756,9 @@
   // اختصارات مخصصة: زرار لأمر متكرر، بيتحفظ على الجهاز بس.
   var SHORTCUT_KEY = 'miki.shortcuts';
   document.addEventListener('DOMContentLoaded', function () {
+    var folderBtn = document.getElementById('folder');
+    if (folderBtn) folderBtn.addEventListener('click', function () { readLocalFolder(); });
+
     var addBtn = document.getElementById('shortcutAdd');
     if (addBtn) {
       addBtn.addEventListener('click', function () {
@@ -2893,6 +2897,64 @@
       bubble.textContent = bubble.textContent.trim().slice(0, 1200);
     }
     return true;
+  }
+
+  // بند ٧٦: فولدر من جهاز المستخدم. القراءة بتحصل في المتصفح، والملفات مش بتترفع ولا بتخرج من الجهاز.
+  async function walkFolder(dir, prefix, depth, out) {
+    if (depth > 3 || out.length >= 300) return;
+    for await (var entry of dir.values()) {
+      if (out.length >= 300) return;
+      if (entry.kind === 'file') {
+        var file = null;
+        try { file = await entry.getFile(); } catch (e) { file = { size: 0, type: '' }; }
+        out.push({ path: prefix + entry.name, size: file.size || 0, type: file.type || '' });
+      } else if (entry.kind === 'directory') {
+        await walkFolder(entry, prefix + entry.name + '/', depth + 1, out);
+      }
+    }
+  }
+
+  function folderSummary(name, files) {
+    if (!files.length) return 'الفولدر «' + name + '» فاضي أو مفيش فيه ملفات أقدر اقراها.';
+    var total = 0;
+    var byKind = {};
+    for (var i = 0; i < files.length; i++) {
+      total += files[i].size;
+      var dot = files[i].path.lastIndexOf('.');
+      var ext = dot > -1 ? files[i].path.slice(dot + 1).toLowerCase() : 'بدون امتداد';
+      byKind[ext] = (byKind[ext] || 0) + 1;
+    }
+    var kinds = Object.keys(byKind).sort(function (a, b) { return byKind[b] - byKind[a]; }).slice(0, 8)
+      .map(function (k) { return k + ': ' + byKind[k]; }).join('، ');
+    var size = total > 1024 * 1024 ? (total / (1024 * 1024)).toFixed(1) + ' ميجا' : Math.max(1, Math.round(total / 1024)) + ' كيلو';
+    var names = files.slice(0, 12).map(function (f) { return '• ' + f.path; }).join('\n');
+    return 'الفولدر «' + name + '» فيه ' + files.length + ' ملف (' + size + ').\n' + kinds + '\n' + names +
+      (files.length > 12 ? '\n… وفيه ' + (files.length - 12) + ' ملف كمان.' : '') +
+      '\n\nالملفات دي على جهازك بس، مفيش حاجة اترفعت.';
+  }
+
+  async function readLocalFolder() {
+    if (!window.showDirectoryPicker) {
+      addBubble('assistant', 'المتصفح ده مش بيدعم قراءة فولدر من الجهاز. جرّب Chrome أو Edge على الكمبيوتر.');
+      return;
+    }
+    var dir = null;
+    try {
+      dir = await window.showDirectoryPicker({ mode: 'read' });
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      addBubble('assistant', 'مش قادر أفتح الفولدر ده. جرّب تختار فولدر تاني.');
+      return;
+    }
+    var row = addBubble('assistant', 'بقرا الفولدر…');
+    var bubble = row.querySelector('.bubble') || row;
+    try {
+      var files = [];
+      await walkFolder(dir, '', 0, files);
+      bubble.textContent = folderSummary(dir.name || 'الفولدر', files);
+    } catch (error) {
+      bubble.textContent = 'حصلت مشكلة وأنا بقرا الفولدر. جرّب تاني.';
+    }
   }
 
   function send(text) {
