@@ -7305,11 +7305,14 @@ function accountSetupReply(text) {
 // إجابة واقعية من غير بحث = من معرفتي. بنقولها في سطر صغير بدل ما تبان كأنها من مصدر.
 function knowledgeOnlyNote(text, reply, sources) {
   if (Array.isArray(sources) && sources.length) return '';
-  const t = reminders.normalize(String(text || ''));
-  if (!/(مين|عاصمه|عاصمة|هل صحيح|كام عدد|عدد السكان|عدد سكان)/.test(t)) return '';
   const out = String(reply || '');
-  if (!out || /اللي عملته|من معرفتي/.test(out)) return '';
-  return '\n\n(ده من معرفتي، مش من مصدر متحقق — لو عايز مصدر قوللي «ابحث».)';
+  // الردود القصيرة (تحية، تأكيد، سؤال توضيح) مش محتاجة مصدر.
+  if (!out || out.length < 140) return '';
+  if (/من معرفتي|اللي عملته|المصدر:|مش هخمّن|مش متأكد|معلش/.test(out)) return '';
+  const t = reminders.normalize(String(text || '')).replace(/[؟?!.،\s]/g, '');
+  if (!t) return '';
+  if (/^(ازيك|إزيك|هاي|هلا|اهلا|السلام|سلام|صباح|مساء|شكرا|تمام|ماشي|يلا|عامل|اخبارك|تصبح|باي)/.test(t)) return '';
+  return '\n\n(ده من معرفتي، مش من بحث — لو عايز مصدر قوللي «ابحث».)';
 }
 
 function crisisReply(text, countryCode) {
@@ -12568,6 +12571,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   const split = splitReaction(outcome.result);
+  // بند ٥: مفيش مصدر؟ بنقول إن الرد من معرفتنا — عشان مايتبالش كأنه معلومة مؤكدة.
+  try {
+    const note = knowledgeOnlyNote(lastUserText, split.reply, []);
+    if (note) split.reply = String(split.reply || '') + note;
+  } catch (_) {}
   // بند ٣٣: وضع المقارنة لازم يقول عمل إيه — المقارنة دي من معرفتي، مش من مصدر.
   try {
     const askedCompare = /(قارن|مقارنه|مقارنة|اراء|آراء|وجهات نظر|الراى والراى التانى)/.test(reminders.normalize(lastUserText));
