@@ -6913,36 +6913,53 @@ app.post('/api/backup/restore', asyncRoute(async (req, res) => {
   }
   const restoreOwner = store.ownerOf(req);
   let tables = 0;
+  let failed = 0;
   for (const table of (body.progress || []).slice(0, 300)) {
     if (!table || !table.id || !Array.isArray(table.items)) continue;
-    await store.saveProgress(restoreOwner, {
-      id: String(table.id),
-      conversationId: table.conversationId || null,
-      kind: table.kind || 'checklist',
-      title: String(table.title || ''),
-      items: table.items,
-    }).catch(() => {});
-    tables += 1;
+    // بنعدّ اللي اتحفظ فعلًا — مش اللي حاولنا نحفظه.
+    try {
+      await store.saveProgress(restoreOwner, {
+        id: String(table.id),
+        conversationId: table.conversationId || null,
+        kind: table.kind || 'checklist',
+        title: String(table.title || ''),
+        items: table.items,
+      });
+      tables += 1;
+    } catch (error) {
+      failed += 1;
+    }
   }
   let terms = 0;
   for (const row of (body.dictionary || []).slice(0, 500)) {
     if (!row || !row.term) continue;
-    await store.saveDictionaryTerm(restoreOwner, row.term, row.definition || '').catch(() => {});
-    terms += 1;
+    try {
+      await store.saveDictionaryTerm(restoreOwner, row.term, row.definition || '');
+      terms += 1;
+    } catch (error) {
+      failed += 1;
+    }
   }
   let reminders = 0;
   for (const item of (body.reminders || []).slice(0, 300)) {
     if (!item || !item.text || !item.dueAt) continue;
     const id = String(item.id || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-    await store.saveReminder(restoreOwner, { id: id, text: String(item.text).slice(0, 300), dueAt: Number(item.dueAt) || Date.now() }).catch(() => {});
-    reminders += 1;
+    try {
+      await store.saveReminder(restoreOwner, { id: id, text: String(item.text).slice(0, 300), dueAt: Number(item.dueAt) || Date.now() });
+      reminders += 1;
+    } catch (error) {
+      failed += 1;
+    }
   }
   res.json({
-    ok: true,
+    ok: failed === 0,
     progress: tables,
     terms: terms,
     reminders: reminders,
-    note: 'رجّعت ' + tables + ' جدول و' + terms + ' مصطلح و' + reminders + ' تذكير لحسابك.',
+    failed: failed,
+    note: failed === 0
+      ? 'رجّعت ' + tables + ' جدول و' + terms + ' مصطلح و' + reminders + ' تذكير لحسابك.'
+      : 'رجّعت ' + tables + ' جدول و' + terms + ' مصطلح و' + reminders + ' تذكير، و' + failed + ' حاجة مقدرتش أحفظها. جرّب الاسترجاع تاني.',
   });
 }));
 
