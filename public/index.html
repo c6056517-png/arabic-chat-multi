@@ -3567,6 +3567,12 @@
       }
       var url = 'data:' + (data.mimeType || 'audio/mpeg') + ';base64,' + data.audio;
       var audio = addVoiceNote(url);
+      // بند ٢١: سرعة القراءة من الإعدادات.
+      try {
+        var rates = { slow: 0.8, normal: 1, fast: 1.3 };
+        audio.playbackRate = rates[settings.voiceSpeed] || 1;
+        audio.defaultPlaybackRate = audio.playbackRate;
+      } catch (error) { /* المتصفح ممكن يرفض */ }
       audio.play().catch(function () { /* التشغيل التلقائي ممكن يتمنع */ });
     } catch (err) {
       toast('مقدرتش أعمل الصوت.');
@@ -3772,6 +3778,7 @@
     brevity: 'short',
     tone: 'friendly',
     autoVoice: 'off',
+    voiceSpeed: 'normal',
     sources: 'show',
     transcript: 'full',
     notif: 'on',
@@ -4175,6 +4182,7 @@
     { section: 'الصوت' },
     { key: 'autoVoice', label: 'الرد الصوتي التلقائي', options: [['off', 'مقفول'], ['on', 'شغال']] },
     { key: 'voicePick', label: 'اختيار الصوت', action: 'voices' },
+    { key: 'voiceSpeed', label: 'سرعة الصوت', options: [['slow', 'بطيء'], ['normal', 'عادي'], ['fast', 'سريع']] },
     { section: 'التذكيرات' },
     { key: 'notif', label: 'إشعارات التذكير', options: [['on', 'مفعّلة'], ['off', 'مقفولة']] },
     { key: 'quiet', label: 'أوقات عدم الإزعاج', options: [['off', 'مقفولة'], ['23-8', '١١م – ٨ص'], ['22-7', '١٠م – ٧ص'], ['0-9', '١٢م – ٩ص']] },
