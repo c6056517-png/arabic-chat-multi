@@ -2849,6 +2849,18 @@
     return code.length >= 3 ? code.slice(0, 4000) : '';
   }
 
+  // سطر بايثون واضح من غير كلمة «شغّل بايثون»: برضه بيتنفّذ، عشان الخطأ يطلع NameError مش كلام.
+  function barePython(text) {
+    var clean = String(text || '').trim();
+    if (!clean || clean.length > 400) return '';
+    if (/[\u0600-\u06FF]/.test(clean)) return '';
+    if (clean.split('\n').length > 6) return '';
+    var looks = /^(?:print|len|sum|min|max|abs|sorted|range|int|str|float|list|dict|set|tuple|type|isinstance)\s*\(/.test(clean)
+      || /^[A-Za-z_]\w*\s*=[^=]/.test(clean)
+      || /^(?:def|class|import|from|for|while|if|try|with)\s/.test(clean);
+    return looks ? clean.slice(0, 4000) : '';
+  }
+
   async function runPythonInline(code) {
     addBubble('user', 'شغّل بايثون:\n' + code);
     var row = addBubble('assistant', 'بشغّل الكود في المتصفح…');
@@ -2888,7 +2900,7 @@
     if (!clean && pending.length === 0) return;
 
     // بند ٥١: تشغيل بايثون بيحصل في المتصفح نفسه، مش على السيرفر.
-    var pyCode = pythonCommand(clean);
+    var pyCode = pythonCommand(clean) || barePython(clean);
     if (pyCode) { runPythonInline(pyCode); return; }
 
     // «انا هسميك جمعه» / «اسمك كذا»: بنحفظ الاسم مع المستخدم ويفضل بعد الريفريش.
