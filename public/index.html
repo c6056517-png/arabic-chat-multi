@@ -1533,7 +1533,10 @@
       });
       bubble.appendChild(q);
     }
-    if (options.mapSvg && options.map) {
+    if (options.timeline) {
+      bubble.appendChild(el('div', null, text));
+      bubble.appendChild(timelineBlock(options.timeline));
+    } else if (options.mapSvg && options.map) {
       bubble.appendChild(el('div', null, text));
       bubble.appendChild(mapBlock(options.mapSvg, options.map, options.mapCollapsed));
       bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
@@ -1763,6 +1766,7 @@
         mapSvg: item.mapSvg,
         map: item.map,
         mapCollapsed: item.mapCollapsed,
+        timeline: item.timeline,
         files: item.files,
         at: item.at,
         mid: item.mid,
@@ -2489,7 +2493,7 @@
       for (var ci = 0; ci < node.bubble.children.length; ci++) {
         var child = node.bubble.children[ci];
         if (!child || !child.tagName) continue;
-        if (child.tagName === 'IMG' || (child.classList && (child.classList.contains('capcard') || child.classList.contains('map-wrap') || child.classList.contains('map-hint') || child.classList.contains('map-foot')))) keep.push(child);
+        if (child.tagName === 'IMG' || (child.classList && (child.classList.contains('capcard') || child.classList.contains('map-wrap') || child.classList.contains('map-hint') || child.classList.contains('map-foot') || child.classList.contains('timeline-card')))) keep.push(child);
       }
       node.bubble.innerHTML = renderRich(node.text);
       for (var ki = 0; ki < keep.length; ki++) node.bubble.appendChild(keep[ki]);
@@ -2829,9 +2833,10 @@
       }
 
       var mapItem = (data.mapSvg && data.map) ? { mapSvg: data.mapSvg, map: data.map, mapCollapsed: [] } : null;
+      var timelineItem = data.timeline && Array.isArray(data.timeline.events) ? data.timeline : null;
       history.push(mapItem
-        ? { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), mapSvg: mapItem.mapSvg, map: mapItem.map, mapCollapsed: [] }
-        : { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now() });
+        ? { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), mapSvg: mapItem.mapSvg, map: mapItem.map, mapCollapsed: [], timeline: timelineItem || undefined }
+        : { role: 'assistant', content: finalReply, provider: 'ميكي', at: Date.now(), timeline: timelineItem || undefined });
       save();
     } catch (err) {
       // المستخدم وقّف الرد بنفسه: بنسيب اللي اتكتب، من غير ما نجرب طريق تاني.
