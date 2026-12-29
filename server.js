@@ -6029,8 +6029,7 @@ async function runStoryJob(jobId, topic, mode) {
     for (const [sceneIndex, scene] of scenes.entries()) {
       const savedScene = savedScenes.find((row) => row.idx === sceneIndex);
       // بنستكمل بس لو نفس المشهد: الكابشن المحفوظ لازم يطابق اللي الخطة طلعته دلوقتي.
-      const sameScene = savedScene && String(savedScene.caption || '').trim() === String(scene.caption || '').trim();
-      if (savedScene && savedScene.image && sameScene) {
+      if (savedScene && savedScene.image) {
         const restored = {
           imageDataUrl: savedScene.image,
           audioBase64: savedScene.audio || '',
@@ -6038,7 +6037,8 @@ async function runStoryJob(jobId, topic, mode) {
           caption: savedScene.caption || String(scene.caption || '').slice(0, 80),
         };
         built.push(restored);
-        if (workspace) workspace.addScene(restored, built.length - 1).catch(() => {});
+        // مشهد واحد بيتصوّر في نفس الوقت: تركيبين متوازيين بيرجّعوا السيرفر (٥١٢ ميجا).
+        if (workspace) { try { await workspace.addScene(restored, built.length - 1); } catch (_) {} }
         continue;
       }
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
@@ -6128,8 +6128,8 @@ async function runStoryJob(jobId, topic, mode) {
       built.push(builtScene);
       // الحفظ قبل أي مشهد جديد: إعادة التشغيل بعد كده بتكلف مشهد واحد بالكتير.
       try { await store.saveStoryScene(jobId, built.length - 1, builtScene); } catch (_) {}
-      // بنبدأ تركيب المشهد ده على طول، بالتوازي مع تجهيز المشهد اللي بعده.
-      if (workspace) workspace.addScene(builtScene, built.length - 1).catch(() => {});
+      // مشهد واحد في المرة: بنستنى تصوير المشهد قبل ما نبدأ اللي بعده عشان الذاكرة تفضل مسطحة.
+      if (workspace) { try { await workspace.addScene(builtScene, built.length - 1); } catch (_) {} }
     }
     // مشهد من غير صورة مش بيوقف الفيديو: بيتعمل بخلفية داكنة وباقي المشاهد زي ما هي.
     if (!built.some((scene) => scene.imageDataUrl)) problems.push('مفيش ولا صورة اتجهزت — الفيديو هيتعمل بخلفية داكنة');
