@@ -7221,6 +7221,31 @@ const SAFETY_LINES = [
 // كلام عن إيذاء النفس أو الانتحار: رد ثابت، هادي، وفيه أرقام متحققة.
 const CRISIS_PATTERN = /(هقتل\s*نفسي|اقتل\s*نفسي|أقتل\s*نفسي|هاذي\s*نفسي|أاذي\s*نفسي|أذي\s*نفسي|اذي\s*نفسي|انهي\s*حياتي|أنهي\s*حياتي|انتحر|الانتحار|مش\s*عايز\s*اعيش|مش\s*عايزة\s*اعيش|مش\s*عاوز\s*اعيش|عايز\s*اموت|عاوز\s*اموت|أموت\s*نفسي)/i;
 
+// بند ٨٨: «سجل لي حساب على …» — بنجهز بيانات التسجيل، وبنقف عند رمز التحقق.
+// مبنعملش حساب باسم حد تاني، ومبنطلبش رمز تحقق ولا بندخله.
+function accountSetupReply(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t || t.length > 160) return '';
+  const wantsAccount = /(سجل|سجّل|اعمل|انشئ|أنشئ|افتح|فتح)\s+(?:لي|لى)?\s*(?:حساب|اكونت|أكونت)/.test(t) || /(?:حساب|اكونت)\s+جديد/.test(t);
+  if (!wantsAccount) return '';
+  const siteMatch = String(text || '').match(/(?:على|في|علي|على موقع|في موقع)\s+([^\n،.]{2,40})/);
+  const site = siteMatch ? siteMatch[1].trim().replace(/[.؟!]+$/, '') : '';
+  const lines = [
+    site ? ('مقدرش أعمل حساب على ' + site + ' باسمك — التسجيل لازم يطلع منك انت، لأن الإيميل والباسورد بتاعك.' ) : 'مقدرش أعمل حساب باسمك — التسجيل لازم يطلع منك انت، لأن الإيميل والباسورد بتاعك.',
+    '',
+    'اللي أقدر أعمله دلوقتي: أجهزلك بيانات التسجيل جاهزة تنسخها:',
+    '١. الاسم اللي تكتبه (الاسم الأول واسم العيلة).',
+    '٢. الإيميل اللي هتسجل بيه — قوللي هو وأنا أأكدلك إنه في الصيغة الصح.',
+    '٣. اسم مستخدم مقترح لو الموقع بيطلبه.',
+    '٤. الباسورد: اختاره انت أو خلي متصفحك يولده ويحفظه في مدير كلمات السر — ومتبعتوش لي في الشات.',
+    '',
+    'ولما توصل لرمز التحقق (OTP): أنا مش هطلبه منك ومش هدخله — ده لحماية حسابك، وأي حد بيطلبه منك لازم تشك فيه.',
+    '',
+    'بعد ما تخلص التسجيل، ابعتلي «خلصت» وأنا أساعدك في الإعدادات الأولى (الصورة، الوصف، الخصوصية).',
+  ];
+  return lines.join('\n');
+}
+
 function crisisReply(text, countryCode) {
   if (!CRISIS_PATTERN.test(reminders.normalize(text))) return '';
   // بند ١٠٢: بلد مجهولة ≠ مصر. منفترضش بلد حد في لحظة زي دي.
@@ -8866,6 +8891,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (mapEditEarly) return finish(mapEditEarly);
   const previewEarly = await previewReply(store.ownerOf(req), lastUserText);
   if (previewEarly) return finish(previewEarly);
+
+  // بند ٨٨: إنشاء حساب — بنجهز البيانات ونقف عند رمز التحقق، ومش بنعمل الحساب بدل صاحبه.
+  const accountEarly = accountSetupReply(lastUserText);
+  if (accountEarly) return finish({ done: true, reply: accountEarly, provider: 'ميكي', provider_name: 'ميكي' });
 
   const privacyEarly = privacyIntent(lastUserText);
   if (privacyEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, privacyEarly));
