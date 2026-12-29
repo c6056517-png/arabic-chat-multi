@@ -9722,7 +9722,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         ]).catch(() => '');
         visionText = String(visionText || '').trim();
       }
-    } catch (_) { visionText = ''; }
+    } catch (error) {
+      try { console.log('[vision] فشل: ' + String((error && error.message) || error).slice(0, 160)); } catch (_) {}
+      visionText = '';
+    }
+    try { console.log('[vision] len=' + String(visionText || '').length + ' head=' + String(visionText || '').slice(0, 60).replace(/\s+/g, ' ')); } catch (_) {}
     const visionOk = Boolean(visionText) && visionText.length >= 20 && /[\u0600-\u06FF]/.test(visionText) && !ocrLooksLikeGibberish(visionText);
     if (visionOk) {
       const visionMarks = [];
