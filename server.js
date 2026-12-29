@@ -8776,6 +8776,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const privacyEarly = privacyIntent(lastUserText);
   if (privacyEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, privacyEarly));
 
+  // بند ١٠٢: لو الرسالة فيها خطر على النفس، الدعم الأول — والسؤال عن البلد لو مش معروف، من غير ما نأخر حد.
+  let countryForCrisis = '';
+  try {
+    if (req.mikiUser && req.mikiUser.sub) {
+      const crisisProfile = await store.getUser(req.mikiUser.sub).catch(() => null);
+      countryForCrisis = (crisisProfile && crisisProfile.country) || '';
+    }
+  } catch (_) {}
+  const crisisEarly = crisisReply(lastUserText, countryForCrisis);
+  if (crisisEarly) return finish({ done: true, reply: crisisEarly, provider: 'ميكي', provider_name: 'ميكي' });
+
   // خط زمني تفاعلي: بيانات منظمة، والواجهة بترسمها كارت.
   const timelineEarly = attachments.length ? null : timelineIntent(lastUserText);
   if (timelineEarly) {
