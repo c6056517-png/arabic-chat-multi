@@ -6739,7 +6739,8 @@ app.post('/api/explain', asyncRoute(async (req, res) => {
   const term = String((req.body && req.body.term) || '').trim().slice(0, 60);
   const context = String((req.body && req.body.context) || '').slice(0, 400);
   if (!term) throw new ApiError(400, 'اكتب المصطلح.');
-  const outcome = await runWithFallback({
+  // سقف ١٢ ثانية: الكلمة المضغوطة ما تفضلش «بتفكر» للأبد لو المزوّد اتأخر.
+  const outcome = await Promise.race([runWithFallback({
     registry,
     capability: 'chat',
     attachments: [],
@@ -6761,7 +6762,7 @@ app.post('/api/explain', asyncRoute(async (req, res) => {
       }),
     emptyMessage: '',
     allFailedMessage: '',
-  }).catch(() => null);
+  }).catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), 12000))]);
   const parsed = parseJsonObject(outcome && outcome.result) || {};
   const isTerm = parsed.isTerm === true || parsed.isTerm === 'true';
   const explanation = String(parsed.explanation || '')
