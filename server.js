@@ -11843,7 +11843,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // وضع مقارنة آراء (بند ٣٨).
   const views = compareViewsIntent(lastUserText);
-  if (views && !attachments.length) {
+  // بند ٣٣: لو طلب البحث صريح («ابحث وقارن»)، البحث بيكسب — عشان يشتغل فعلًا ويعرض خطواته.
+  const explicitSearchAsk = /(ابحث|دور لي|دور على|دورلي|دور في النت|دور في الويب|هات من النت)/.test(reminders.normalize(lastUserText));
+  if (views && !attachments.length && !explicitSearchAsk) {
     send({ status: 'بجمع الآراء…' });
     const done = await runWithFallback({
       registry,
@@ -11859,7 +11861,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       allFailedMessage: 'مش قادر أجمع الآراء دلوقتي.',
     }).catch(() => null);
     const out = String((done && done.result) || '').trim();
-    if (out) return finish({ done: true, reply: out, provider: 'ميكي', provider_name: 'ميكي' });
+    if (out) {
+      // بند ٣٣: نقول عملنا إيه — مقارنة من غير بحث، مش مصدر.
+      const withSteps = out + '\n\nاللي عملته: قارنت الآراء دي من معرفتي، من غير بحث في النت — لو عايز مصادر أو أرقام قوللي «ابحث».';
+      return finish({ done: true, reply: withSteps, provider: 'ميكي', provider_name: 'ميكي' });
+    }
   }
 
   // مولّد تمارين بايثون (بند ٢٥).
