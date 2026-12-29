@@ -11351,11 +11351,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     // ممنوع نوعد بتذكير مش محفوظ: بنستنى الحفظ فعلًا، ولو فشل بنقول الحقيقة.
     let reminderSaved = false;
     const storeReady = store.enabled();
-    try {
-      const saveResult = await store.saveReminder(store.ownerOf(req), item);
-      reminderSaved = saveResult !== false;
-    } catch (error) {
-      reminderSaved = false;
+    // محاولتين: قاعدة الفري تير بتتلكع، ومحاولة واحدة بتضيّع التذكير من غير داعي.
+    for (let attempt = 0; attempt < 2 && !reminderSaved; attempt += 1) {
+      try {
+        const saveResult = await store.saveReminder(store.ownerOf(req), item);
+        reminderSaved = saveResult !== false;
+      } catch (error) {
+        reminderSaved = false;
+      }
+      if (!reminderSaved && attempt === 0) await new Promise((resolve) => setTimeout(resolve, 600));
     }
     if (reminderSaved && !storeReady) {
       // مفيش قاعدة بيانات: التذكير في الذاكرة بس، وممكن يضيع لو السيرفر قام.
