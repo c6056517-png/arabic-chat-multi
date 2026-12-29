@@ -11831,6 +11831,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   if (!attachments.length && autoSearchOn(req) && wantsWebSearch(lastUserText)) {
     // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
+    // بند ٤٣: نعلن الأداة والبيانات قبل ما نستخدمها، حتى في المسار السريع.
+    send({ status: 'هستخدم البحث في النت: هيتبعت لمزوّد البحث نص سؤالك بس — من غير ملفات ولا بيانات حسابك.' });
     const sourced = await sourcedAnswer(lastUserText).catch(() => null);
     if (sourced && sourced.reply) {
       const piecesS = String(sourced.reply).match(/\S+\s*/g) || [String(sourced.reply)];
