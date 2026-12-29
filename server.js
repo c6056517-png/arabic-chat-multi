@@ -174,6 +174,7 @@ function withStoreTimeout(promise, ms, label) {
     }),
     new Promise((resolve) => setTimeout(() => {
       console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
+      try { if (typeof store.logDbBlockers === 'function') store.logDbBlockers(label); } catch (_) {}
       storeTimeoutStreak += 1;
       if (storeTimeoutStreak >= 6) {
         storeBreakerUntil = Date.now() + 8000;
