@@ -6019,7 +6019,28 @@ async function runStoryJob(jobId, topic, mode) {
     const EMPTY_TOP = ', subject in the lower two thirds of the frame, empty sky or plain wall in the upper third, nothing important in the top right corner';
     // لو الموديل مصمم يحط كتابة، بنغيّر الصورة نفسها: مقرّب من الشخص بخلفية مموّهة ومن غير أي حاجة مكتوب عليها.
     const SAFE_PROMPT = 'cinematic photo, close-up of one person in the lower two thirds of the frame, empty blurred background in the upper third, shallow depth of field, plain background, no props, no text anywhere, no letters, no signage';
-    for (const scene of scenes) {
+    // استكمال بعد إعادة تشغيل: المشاهد اللي خلصت بتتقري من قاعدة البيانات بدل ما تتولد تاني.
+    let savedScenes = [];
+    try { savedScenes = await store.listStoryScenes(jobId); } catch (_) { savedScenes = []; }
+    if (savedScenes.length) {
+      job.resumed = savedScenes.length;
+      try { console.log('[video-story] استكمال: ' + savedScenes.length + ' مشهد محفوظ'); } catch (_) {}
+    }
+    for (const [sceneIndex, scene] of scenes.entries()) {
+      const savedScene = savedScenes.find((row) => row.idx === sceneIndex);
+      // بنستكمل بس لو نفس المشهد: الكابشن المحفوظ لازم يطابق اللي الخطة طلعته دلوقتي.
+      const sameScene = savedScene && String(savedScene.caption || '').trim() === String(scene.caption || '').trim();
+      if (savedScene && savedScene.image && sameScene) {
+        const restored = {
+          imageDataUrl: savedScene.image,
+          audioBase64: savedScene.audio || '',
+          audioMime: savedScene.audioMime || 'audio/mpeg',
+          caption: savedScene.caption || String(scene.caption || '').slice(0, 80),
+        };
+        built.push(restored);
+        if (workspace) workspace.addScene(restored, built.length - 1).catch(() => {});
+        continue;
+      }
       const basePrompt = String(scene.imagePrompt || topic).slice(0, 240);
       let imageUrl = '';
       // آخر صورة اتولدت بنجاح — حتى لو فيها كتابة. بتتحفظ عشان لو المحاولات اللي بعدها
@@ -6105,6 +6126,8 @@ async function runStoryJob(jobId, topic, mode) {
       if (problems.length) { try { console.log('[video-story] ' + problems[problems.length - 1]); } catch (_) {} }
       const builtScene = { imageDataUrl: imageUrl, audioBase64: audioUrl, audioMime: audioMime, caption: String(scene.caption || '').slice(0, 80) };
       built.push(builtScene);
+      // الحفظ قبل أي مشهد جديد: إعادة التشغيل بعد كده بتكلف مشهد واحد بالكتير.
+      try { await store.saveStoryScene(jobId, built.length - 1, builtScene); } catch (_) {}
       // بنبدأ تركيب المشهد ده على طول، بالتوازي مع تجهيز المشهد اللي بعده.
       if (workspace) workspace.addScene(builtScene, built.length - 1).catch(() => {});
     }
@@ -6132,6 +6155,7 @@ async function runStoryJob(jobId, topic, mode) {
       job.size = assembled.size;
       job.status = 'done';
       job.url = '/api/video/story/file?job=' + encodeURIComponent(jobId);
+      store.clearStoryScenes(jobId).catch(() => {});
       setTimeout(() => { fs.promises.rm(outFile, { force: true }).catch(() => {}); }, 30 * 60 * 1000).unref();
       workspace.cleanup();
       return;
