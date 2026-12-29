@@ -1505,6 +1505,7 @@
       speak.type = 'button';
       speak.addEventListener('click', function () { speakText(text, speak); });
       meta.appendChild(speak);
+      meta.appendChild(copyButton(text));
       row.appendChild(meta);
     }
 
@@ -1517,6 +1518,33 @@
     log.appendChild(row);
     scrollDown();
     return row;
+  }
+
+  function copyButton(text) {
+    var btn = el('button', null, '📋 انسخ');
+    btn.type = 'button';
+    btn.addEventListener('click', function () {
+      var done = function () { btn.textContent = '✓ اتنسخ'; setTimeout(function () { btn.textContent = '📋 انسخ'; }, 1500); };
+      var fallback = function () {
+        try {
+          var area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', 'readonly');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          var ok = document.execCommand('copy');
+          document.body.removeChild(area);
+          if (ok) done();
+          else btn.textContent = '✗ مش قادر';
+        } catch (e) { btn.textContent = '✗ مش قادر'; }
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else { fallback(); }
+    });
+    return btn;
   }
 
   function addTyping() {
@@ -2308,6 +2336,7 @@
     speak.type = 'button';
     speak.addEventListener('click', function () { speakText(node.text, speak); });
     meta.appendChild(speak);
+    meta.appendChild(copyButton(node.text));
     node.row.appendChild(meta);
     scrollDown();
   }
