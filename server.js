@@ -1392,7 +1392,8 @@ async function embedTextSafe(text) {
     if (!provider) return null;
     const vector = await adapters.cloudflareEmbedding(provider, text);
     return Array.isArray(vector) && vector.length ? vector : null;
-  } catch (_) {
+  } catch (error) {
+    try { console.log('[ideas] الدلالي وقع: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
     return null;
   }
 }
@@ -1440,7 +1441,9 @@ async function videoIdeasReply(owner, lastUserText) {
       .filter((row) => row.score >= 0.32)
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
-    try { console.log('[ideas] semantic hits=' + hits.length + ' top=' + (hits[0] ? hits[0].score.toFixed(3) : 'none')); } catch (_) {}
+    try {
+      console.log('[ideas] دلالي: متجه=' + queryVector.length + ' متاح=' + pool.length + ' نتايج=' + hits.length + ' أعلى=' + (hits[0] ? hits[0].score.toFixed(3) : 'لا'));
+    } catch (_) {}
   }
   // fallback صامت: مفيش أي رسالة للمستخدم إن البحث الدلالي وقع أو الحصة خلصت.
   if (!hits.length) hits = await store.searchVideoIdeas(owner, words, 8).catch(() => []);
@@ -7830,23 +7833,6 @@ function ttsEngineReady(engine) {
 // كم صورة مدفوعة اتولدت النهاردة وكم السقف — عشان التكلفة تفضل مرئية.
 app.get('/api/video/story/busy', (_req, res) => {
   res.json({ busy: storyIsBusy(), queue: storyQueue.length, running: storyJobs.size });
-});
-
-// تشخيص البحث الدلالي: أرقام وأسماء أخطاء بس، مفيش أي مفاتيح ولا نصوص.
-app.get('/api/ideas/diag', async (req, res) => {
-  const out = { quotaOut: Boolean(adapters.cloudflareQuotaExhausted && adapters.cloudflareQuotaExhausted()), provider: false, hasKey: false, hasAccount: false, dim: 0, err: '', pool: 0 };
-  try {
-    const provider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
-    out.provider = Boolean(provider);
-    if (provider) { out.hasKey = Boolean(provider.key); out.hasAccount = Boolean(provider.accountId); }
-    const vector = provider ? await adapters.cloudflareEmbedding(provider, String(req.query.q || 'اختبار البحث الدلالي')) : null;
-    out.dim = Array.isArray(vector) ? vector.length : 0;
-  } catch (error) { out.err = String((error && error.message) || error).slice(0, 120); }
-  const owner = String(req.query.owner || 'f5554167f1146771daf783884403faaf');
-  try { out.pool = (await store.listVideoIdeasWithEmbeddings(owner, 500)).length; } catch (error) { out.errPool = String((error && error.message) || error).slice(0, 120); }
-  try { out.total = (await store.listVideoIdeas(owner, 30)).length; } catch (error) { out.errList = String((error && error.message) || error).slice(0, 120); }
-  try { out.sample = (await store.listVideoIdeas(owner, 3)).map((row) => row.body.slice(0, 24)); } catch (_) {}
-  res.json(out);
 });
 
 app.get('/api/image/usage', (_req, res) => {
