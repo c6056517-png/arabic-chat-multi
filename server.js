@@ -7832,6 +7832,24 @@ app.get('/api/video/story/busy', (_req, res) => {
   res.json({ busy: storyIsBusy(), queue: storyQueue.length, running: storyJobs.size });
 });
 
+// تشخيص البحث الدلالي: أرقام وأسماء أخطاء بس، مفيش أي مفاتيح ولا نصوص.
+app.get('/api/ideas/diag', async (req, res) => {
+  const out = { quotaOut: Boolean(adapters.cloudflareQuotaExhausted && adapters.cloudflareQuotaExhausted()), provider: false, hasKey: false, hasAccount: false, dim: 0, err: '', pool: 0 };
+  try {
+    const provider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
+    out.provider = Boolean(provider);
+    if (provider) { out.hasKey = Boolean(provider.key); out.hasAccount = Boolean(provider.accountId); }
+    const vector = provider ? await adapters.cloudflareEmbedding(provider, String(req.query.q || 'اختبار البحث الدلالي')) : null;
+    out.dim = Array.isArray(vector) ? vector.length : 0;
+  } catch (error) { out.err = String((error && error.message) || error).slice(0, 120); }
+  try {
+    const owner = String(req.query.owner || 'f5554167f1146771daf783884403faaf');
+    out.pool = (await store.listVideoIdeasWithEmbeddings(owner, 500)).length;
+    out.total = (await store.listVideoIdeas(owner, 30)).length;
+  } catch (_) {}
+  res.json(out);
+});
+
 app.get('/api/image/usage', (_req, res) => {
   const usage = paidImageToday();
   res.json({
