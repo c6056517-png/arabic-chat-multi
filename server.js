@@ -11944,7 +11944,20 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (!attachments.length && autoSearchOn(req) && wantsWebSearch(lastUserText)) {
     // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
     // بند ٤٣: نعلن الأداة والبيانات قبل ما نستخدمها، حتى في المسار السريع.
-    if (!consentRec.granted) {
+    // الموافقة بتتقرا من المحادثة نفسها كمان، عشان تفضل شغالة لو السيرفر عمل restart.
+    let consentGranted = Boolean(consentRec.granted);
+    if (!consentGranted) {
+      for (let ci = 1; ci < usable.length; ci++) {
+        const prevMsg = usable[ci - 1];
+        const curMsg = usable[ci];
+        if (!prevMsg || !curMsg) continue;
+        if (prevMsg.role !== 'assistant' || !/قبل ما أدوّر في النت/.test(String(prevMsg.content || ''))) continue;
+        if (curMsg.role !== 'user') continue;
+        const cN = reminders.normalize(String(curMsg.content || '')).replace(/[\s!.,?؟،]+$/g, '').trim();
+        if (/^(ايوه|أيوه|ايوة|أيوة|اه|أه|تمام|موافق|موافقه|ماشي|يلا|نعم|اكمل|أكمل|كمل|كمّل|اكيد|أكيد|طبعا|ok|okay|yes)$/i.test(cN)) { consentGranted = true; break; }
+      }
+    }
+    if (!consentGranted) {
       webConsent.set(consentKey, { granted: false, pending: true, query: lastUserText });
       return finish({
         done: true,
