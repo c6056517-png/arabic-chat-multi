@@ -381,7 +381,8 @@ function buildRegistry(env = process.env) {
       key,
       accountId,
       configured: (needsKey ? Boolean(key) : true) && flagOn && (!provider.accountIdEnv || Boolean(accountId)),
-      model: readEnv(env, provider.modelEnv, provider.defaultModel),
+      model: usableModel(readEnv(env, provider.modelEnv, provider.defaultModel), provider.defaultModel),
+      modelFallbacks: (Array.isArray(provider.modelFallbacks) ? provider.modelFallbacks : []).filter((name) => !isRetiredModel(name)),
       imageModel: provider.imageModel
         ? readEnv(env, provider.imageModelEnv, provider.imageModel)
         : null,
@@ -394,6 +395,21 @@ function buildRegistry(env = process.env) {
 }
 
 // حالة كل قدرة: شغالة ولا مقفولة، ومين المزوّدين المتاحين ليها.
+// موديلات اتشالت من المزوّد: لو الإعداد القديم لسه بيشاور على واحد منها، بنرجع
+// للافتراضي الجديد بدل ما الشات كله يقع بـ410. (حصل فعلًا: infire-llama-3.1-8b اتشال.)
+const RETIRED_MODELS = ['infire', 'deprecated'];
+function isRetiredModel(name) {
+  const value = String(name || '').toLowerCase();
+  if (!value) return false;
+  return RETIRED_MODELS.some((marker) => value.indexOf(marker) > -1);
+}
+
+function usableModel(configured, fallbackDefault) {
+  const chosen = String(configured || '').trim();
+  if (!chosen || isRetiredModel(chosen)) return fallbackDefault;
+  return chosen;
+}
+
 function capabilityStatus(registry, { edgeTts = false } = {}) {
   return CAPABILITIES.map((capability) => {
     const usable = registry.filter((provider) => {
