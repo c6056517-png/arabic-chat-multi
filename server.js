@@ -8598,6 +8598,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (event && Array.isArray(event.sources)) {
       try { event = Object.assign({}, event, { sources: normalizeSources(event.sources) }); } catch (_) {}
     }
+    // بند ٣٣: أي رد مبني على بحث يقول «اللي عملته» بسطور قصيرة، من أي مسار جه.
+    try {
+      if (event && !event.error && typeof event.reply === 'string' && Array.isArray(event.sources) && event.sources.length && !/اللي عملته/.test(event.reply)) {
+        const count = event.sources.length;
+        const trail = '\n\nاللي عملته:\n• دوّرت على النت واعتمدت على ' + count + (count === 1 ? ' مصدر' : ' مصادر') + '\n• الرد مبني على اللي فيهم، ومفيش حاجة من دماغي';
+        event = Object.assign({}, event, { reply: event.reply.trimEnd() + trail });
+      }
+    } catch (_) {}
     // لو الرد جه بعد ما حرس الوقت ضرب أو المستخدم قفل: ميتشحتش وميتحفظش.
     // قبل كده كان بيتحفظ في السجل من غير ما حد يشوفه، والحصة كانت بتتصرف عليه.
     let abandoned = false;
