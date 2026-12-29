@@ -2846,7 +2846,9 @@
         where = 'السطر ' + lineNumber + ': ' + codeLine.trim();
       }
       var printed = out.trim() ? out.trim() + '\n---\n' : '';
-      bubble.textContent = 'الكود وقف بخطأ:\n' + exceptionLine + (where ? '\n' + where : '') + '\n\n' + printed + trace.slice(0, 6).join('\n');
+      // بنشيل سطور Pyodide الداخلية عشان الطالب يشوف خطأه هو بس.
+      var useful = trace.filter(function (line) { return line.indexOf('_pyodide/') === -1 && line.indexOf('await CodeRunner') === -1 && line.indexOf('coroutine = eval') === -1; }).slice(0, 6);
+      bubble.textContent = 'الكود وقف بخطأ:\n' + exceptionLine + (where ? '\n' + where : '') + '\n\n' + printed + useful.join('\n');
       bubble.textContent = bubble.textContent.trim().slice(0, 1200);
     }
     return true;
