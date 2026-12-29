@@ -6960,6 +6960,14 @@ function salutationReply(text, savedName) {
 // ممنوع ادعاء إن المستخدم بعت صفحات/ملفات لو مفيش مرفق فعلي.
 const CLAIM_SENT = /(الصفحات|الروابط|الملفات|المستندات)\s+(?:اللي|التي|إللي|الي)\s+(?:بعتها|بعتّها|بعتهم|ارسلتها|أرسلتها|ارسالتها|رفعتها|رفعتهم|وصلتني)/;
 
+// ممنوع يقول «من دلوقتي اسمي X» لو محدش أمره بتسمية صريحة — ده اللي خلّى «اسمك اي» تتحول لتسمية.
+function guardIdentityClaims(reply, renamed) {
+  const text = String(reply || '');
+  if (renamed) return text;
+  if (!/من\s+دلوقتي\s+اسم[يى]\s+\S+/.test(text)) return text;
+  return 'أنا ميكي. اسمي مش بيتغير غير لو قلت لي صراحة «خلي اسمك كذا».';
+}
+
 function guardSourceClaims(reply, hadAttachments) {
   const text = String(reply || '');
   if (hadAttachments) return text;
@@ -7944,6 +7952,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       if (event && typeof event.reply === 'string') {
         const guarded = guardSourceClaims(event.reply, attachments.length > 0);
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
+        const guardedName = guardIdentityClaims(event.reply, Boolean(event && event.name));
+        if (guardedName !== event.reply) event = Object.assign({}, event, { reply: guardedName, name: undefined });
       }
     } catch (_) {}
     // وعد بصورة من غير صورة: بيتبدل بجملة صادقة، والبراكيت بتتشال من أي رد.

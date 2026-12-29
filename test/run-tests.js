@@ -8,7 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const MOCK_PORT = 4599;
+const MOCK_PORT = Number(process.env.MOCK_PORT || (4600 + Math.floor(Math.random() * 200)));
 const MOCK = 'http://127.0.0.1:' + MOCK_PORT;
 
 const KEYS = {
@@ -36,7 +36,12 @@ const MOCK_URLS = {
 
 const results = [];
 
+const ONLY = String(process.env.TEST_GREP || '').trim();
+
 function check(name, fn) {
+  if (ONLY && name.indexOf(ONLY) === -1) {
+    return Promise.resolve();
+  }
   return Promise.resolve()
     .then(fn)
     .then(() => {
