@@ -8715,8 +8715,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', 15000);
-      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', 15000);
+      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', 6000);
+      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', 6000);
       if (!convId) return;
       const list = await withStoreTimeout(store.listConversations(owner), 8000, 'listConversations');
       const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
@@ -8725,7 +8725,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       }
     })();
     // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
-    return withStoreTimeout(save, 25000, 'saveHistory').catch((error) => {
+    return withStoreTimeout(save, 20000, 'saveHistory').catch((error) => {
       try {
         console.log('[store] saveHistory FAILED owner=' + String(owner).slice(0, 24) +
           ' conv=' + String(convId || '-').slice(0, 24) +
