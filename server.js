@@ -2103,6 +2103,15 @@ function conceptMapSvg(map, collapsed) {
     name: String((branch && branch.name) || '').slice(0, 40),
     children: (Array.isArray(branch && branch.children) ? branch.children : []).slice(0, 4).map((child) => String(child || '').slice(0, 60)),
   }));
+  // مفيش صندوق فاضي: أي اسم من غير حروف بياخد أول نقطة تحته أو كلمة واضحة.
+  const hasLetters = (value) => /[\u0600-\u06FFA-Za-z]/.test(String(value || ''));
+  branches.forEach((branch) => {
+    if (!hasLetters(branch.name)) {
+      const firstChild = (branch.children || []).find((child) => hasLetters(child));
+      branch.name = firstChild ? String(firstChild).slice(0, 40) : 'فرع';
+    }
+    branch.children = (branch.children || []).filter((child) => hasLetters(child));
+  });
   if (!branches.length) branches.push({ name: 'الفكرة', children: [] });
   // الفروع المقفولة بتتشال نقطها من الرسمة، فالارتفاع بيتحسب على اللي ظاهر بس.
   branches.forEach((branch, index) => {
@@ -2228,12 +2237,15 @@ async function buildConceptMap(text, attachments) {
       return {
         title: String(parsed.title || 'خريطة مفاهيم').slice(0, 120),
         branches: branches
-          .filter((b) => b && (b.name || b.title))
+          .filter((b) => b && (b.name || b.title || (Array.isArray(b.children) && b.children.length)))
           .slice(0, 6)
-          .map((b) => ({
-            name: String(b.name || b.title).slice(0, 60),
-            children: (Array.isArray(b.children) ? b.children : []).slice(0, 4).map((c) => String(c).slice(0, 90)),
-          })),
+          .map((b) => {
+            const kids = (Array.isArray(b.children) ? b.children : []).map((c) => String(c || '').trim()).filter((c) => /[\u0600-\u06FFA-Za-z]/.test(c)).slice(0, 4);
+            let name = String(b.name || b.title || '').trim();
+            // اسم من غير حروف (زي «—») مش اسم: بنستخدم أول نقطة بدل ما نطلع صندوق فاضي.
+            if (!/[\u0600-\u06FFA-Za-z]/.test(name)) name = kids[0] || 'فرع';
+            return { name: name.slice(0, 60), children: kids.map((c) => c.slice(0, 90)) };
+          }),
       };
     }
     await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
