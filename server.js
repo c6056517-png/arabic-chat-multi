@@ -2916,7 +2916,29 @@ function handwritingReadIntent(text) {
   return /(اقرا|اقرأ|فرغ|فرّغ|استخرج|اكتب|حول|حوّل)/.test(t) && /(الصوره|الصورة|الورقه|الورقة|صوره|صورة|الخط|المكتوب|النص)/.test(t);
 }
 
+// بند ٣٨: «القرايتين اتفقوا» مش دليل إن القراية صح — لو الموديل رجّع خربطة في المرتين،
+// بنقول الحقيقة بدل ما نعرض خربطة كأنها قراية. بنقيس شكل النص: كلمات عربية متماسكة،
+// ومن غير أرقام أو حروف لاتينية مدسوسة وسط الكلام.
+function ocrLooksLikeGibberish(text) {
+  const all = String(text || '').split(/\s+/).filter(Boolean);
+  if (all.length < 8) return false;
+  const arabic = all.filter((word) => /[\u0600-\u06FF]/.test(word));
+  if (arabic.length < 8) return true;
+  const solid = arabic.filter((word) => /^[\u0600-\u06FF]{3,}$/.test(word));
+  const ratio = solid.length / arabic.length;
+  const digitTokens = all.filter((word) => /\d/.test(word)).length / all.length;
+  const mixed = all.filter((word) => /[\u0600-\u06FF]/.test(word) && /[a-zA-Z]/.test(word)).length / all.length;
+  return ratio < 0.55 || digitTokens > 0.08 || mixed > 0.05;
+}
+
 function handwritingReply(ocr) {
+  if (ocrLooksLikeGibberish(ocr.text)) {
+    return [
+      'الخط ده صعب على القراية الآلية، ومش هعرض عليك كلام مش متماسك كأنه قراية — ده مش هيفيدك.',
+      '',
+      'اللي أقدر أعمله: ابعت صورة أقرب للنص أو بإضاءة أحسن (أو PDF أصلي لو موجود)، أو اكتب السطور الواضحة هنا وأنا أكمّلها معاك.'
+    ].join('\n');
+  }
   let marked = ocr.text;
   ocr.unclear.forEach((item) => {
     marked = marked.split(item).join('⟪' + item + '⟫');
