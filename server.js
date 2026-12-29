@@ -1238,19 +1238,24 @@ async function mapEditReply(owner, lastUserText) {
         (edits.length ? '' : '\n\nلسه مفيش ألوان ولا ملاحظات على الفروع دي.'),
     });
   }
-  // تعديل على آخر خريطة محفوظة
-  const map = maps[maps.length - 1];
-  const line = String(map.body).split(/\n/).find((row) => row.indexOf(cmd.target) !== -1);
-  if (!line) {
+  // بندور على الفرع في كل الخرائط (الأحدث الأول)، والمقارنة بالتطبيع عشان ة/ه وى/ي.
+  const wanted = reminders.normalize(String(cmd.target || ''));
+  let map = null;
+  let line = '';
+  for (let i = maps.length - 1; i >= 0 && !line; i -= 1) {
+    const candidate = String(maps[i].body).split(/\n/).find((row) => reminders.normalize(row).indexOf(wanted) !== -1);
+    if (candidate) { map = maps[i]; line = candidate; }
+  }
+  if (!line || !map) {
     return Object.assign({}, base, {
-      reply: 'مالقيتش فرع فيه «' + cmd.target + '» في خريطة «' + map.title + '». اكتب «اعرض خريطة ' + maps.length + '» تشوف الفروع زي ما هي.',
+      reply: 'مالقيتش فرع فيه «' + cmd.target + '» في أي خريطة محفوظة. اكتب «خرائطي» تشوف الخرائط، أو «اعرض خريطة ١» تشوف الفروع زي ما هي.',
     });
   }
   const saved = await store.saveMapEdit(owner, map.id, cmd.action === 'color' ? 'color' : 'note', line.trim(), cmd.value).catch(() => null);
   if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ التعديل دلوقتي، جرّب تاني.' });
   return Object.assign({}, base, {
     reply: (cmd.action === 'color' ? 'لوّنت الفرع ' : 'ضفت ملاحظة على ') + '«' + line.trim().slice(0, 60) + '»' +
-      (cmd.action === 'color' ? ' بـ' + cmd.value : '') + ' في خريطة «' + map.title + '». اكتب «اعرض خريطة ' + maps.length + '» تشوفها.',
+      (cmd.action === 'color' ? ' بـ' + cmd.value : '') + ' في خريطة «' + map.title + '». اكتب «اعرض خريطة ' + (maps.indexOf(map) + 1) + '» تشوفها.',
   });
 }
 
