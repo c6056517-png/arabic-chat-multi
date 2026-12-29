@@ -1508,6 +1508,7 @@
       meta.appendChild(speak);
       meta.appendChild(copyButton(text));
       meta.appendChild(saveButton(text));
+      meta.appendChild(shareButton(text));
       row.appendChild(meta);
     }
 
@@ -1570,6 +1571,37 @@
       } catch (error) {
         btn.textContent = '✗ مش قادر';
       }
+    });
+    return btn;
+  }
+
+  // بند ١١: مشاركة أي رد. على الموبايل بيفتح قايمة المشاركة، وعلى الديسكتوب بينسخ النص ويقول كده.
+  function shareButton(text) {
+    var btn = el('button', null, '↗ شارك');
+    btn.type = 'button';
+    btn.addEventListener('click', function () {
+      var done = function (label) {
+        btn.textContent = label;
+        setTimeout(function () { btn.textContent = '↗ شارك'; }, 1600);
+      };
+      var copyFallback = function () {
+        try {
+          var area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', 'readonly');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand('copy');
+          document.body.removeChild(area);
+          toast('المشاركة مش متاحة هنا — نسخت الرد، الصقه في أي مكان.');
+          done('✓ اتنسخ');
+        } catch (error) { done('✗ مش قادر'); }
+      };
+      if (navigator.share) {
+        navigator.share({ text: String(text).slice(0, 1500) }).then(function () { done('✓ اتبعت'); }, function () { copyFallback(); });
+      } else { copyFallback(); }
     });
     return btn;
   }
@@ -2367,6 +2399,7 @@
     meta.appendChild(speak);
     meta.appendChild(copyButton(node.text));
     meta.appendChild(saveButton(node.text));
+    meta.appendChild(shareButton(node.text));
     node.row.appendChild(meta);
     scrollDown();
   }
