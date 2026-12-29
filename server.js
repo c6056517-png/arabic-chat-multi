@@ -935,6 +935,20 @@ function researchReportIntent(text) {
   return { topic: topic };
 }
 
+// سؤال «فين بياناتي وإيه اللي بيتبعت»: رد صادق من الواقع، مش من تخمين الموديل.
+function privacyIntent(text) {
+  const t = reminders.normalize(text);
+  if (!/(فين بتتخزن|فين بتتحفظ|بيتخزن فين|بيتبعت للخدمات|بيتبعت لمين|بياناتي بتروح فين|خصوصيه بياناتي|سياسه الخصوصيه)/.test(t)) return null;
+  return {
+    reply:
+      'بصراحة كده:\n' +
+      '• كلام المحادثات بيتخزن في قاعدة بيانات على السيرفر اللي شغال عليه ميكي، عشان تقدر ترجع له بعدين.\n' +
+      '• الملفات والصور اللي بترفعها بتتبعت لمزوّد الذكاء الاصطناعي اللي بيفهمها (Google أو Cloudflare حسب المتاح) وقت الطلب بس، وده اللي بيخلي الرد ممكن أصلًا.\n' +
+      '• مفيش بيع بيانات ولا إرسال لأي جهة تانية.\n' +
+      '• تقدر تنزّل نسخة من بياناتك، وتقدر تمسح الذاكرة أو المحادثات في أي وقت — والمسح بيسأل تأكيد قبل ما ينفّذ.',
+  };
+}
+
 function detectFileIntent(text) {
   const raw = String(text || '');
   const t = reminders.normalize(raw);
@@ -1194,6 +1208,8 @@ function videoIdeasCommand(text) {
   const raw = String(text || '').trim();
   const t = reminders.normalize(raw);
   if (/^(افكار الفيديو|افكاري|افكار فيديوهاتي|ارشيف الافكار|شوف افكار الفيديو)$/.test(t.trim())) return { action: 'list' };
+  // «عندي فكرة فيديو عن X، اعمل سكريبت» ده طلب شغل مش بحث في الأرشيف.
+  if (/(اعمل|اعملي|اكتب|اكتبلي|جهز|جهزلي|حضر|سكريبت|اسكريبت|عنوان|وصف|راجع)/.test(t)) return null;
   const search = /^(?:دور في افكاري عن|دور في أفكاري عن|ابحث في افكاري عن|فكرة فيديو عن|هات فكرة فيديو عن|عندي فكرة فيديو عن)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
   if (search) {
     const q = String(search[1] || '').trim();
@@ -8074,6 +8090,9 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: identityReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  const privacyJson = privacyIntent(lastUserText);
+  if (privacyJson) return res.json(Object.assign({ provider: 'ميكي', provider_name: 'ميكي' }, privacyJson));
+
   // طلب ملف: نفس المسار المشترك، عشان الـAPI ما يقولش «جاهز» من غير ملف.
   const fileAskJson = await fileAskReply(lastUserText);
   if (fileAskJson) return res.json(Object.assign({ provider: 'ميكي', provider_name: 'ميكي' }, fileAskJson));
@@ -8644,6 +8663,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (mapEditEarly) return finish(mapEditEarly);
   const previewEarly = await previewReply(store.ownerOf(req), lastUserText);
   if (previewEarly) return finish(previewEarly);
+
+  const privacyEarly = privacyIntent(lastUserText);
+  if (privacyEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, privacyEarly));
 
   // طلب ملف (إكسل/وورد/PDF/CSV): الملف بيتبني فعلًا قبل أي كلام.
   const fileAskEarly = await fileAskReply(lastUserText, { onStatus: (label) => { try { send({ status: label }); } catch (_) {} } });
