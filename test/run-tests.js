@@ -389,6 +389,34 @@ async function main() {
     }
   });
 
+  // انحدار: المستخدم سأل «اسمك اي» فميكي حوّلها لأمر تسمية وسمّى نفسه «اي».
+  await check('انحدار: «اسمك اي» سؤال عن الاسم مش تسمية', async () => {
+    const text = 'اسمك اي';
+    await control({ reset: true, replies: { gemini: 'أنا ميكي.' } });
+    try {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(/ميكي/.test(reply), 'الرد مش فيه اسم ميكي: ' + reply.slice(0, 120));
+      assert.ok(!/من دلوقتي اسمي/.test(reply), 'الرد حوّل السؤال لتسمية: ' + reply.slice(0, 120));
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
+  // انحدار: «احا علي الغباء بقا» ردّت برسالة تذكيرات جاهزة بدل ما تتعامل مع الكلام نفسه.
+  await check('انحدار: كلام زعل مالوش علاقة بالتذكير مش بيرد برسالة تذكيرات', async () => {
+    const text = 'احا علي الغباء بقا';
+    await control({ reset: true, replies: { gemini: 'هدّي أعصابك، قوللي إيه اللي حصل.' } });
+    try {
+      const last = await stream(full, text);
+      const reply = String(last.reply || '');
+      assert.ok(!/تذكيرات متسجلة|فكرني \.\.\.|مفيش تذكيرات/.test(reply), 'رد تذكيرات جاهز على كلام مش تذكير: ' + reply.slice(0, 120));
+      assert.ok(reply.trim().length > 8, 'رد قصير جدًا: ' + reply);
+    } finally {
+      await control({ reset: true });
+    }
+  });
+
   await check('رسالة قصيرة مبهمة «اب» مش بترجع بلوك الترحيب ولا نفس الكلمة', async () => {
     const last = await stream(full, 'اب');
     const reply = String(last.reply || '');
