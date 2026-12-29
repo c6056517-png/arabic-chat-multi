@@ -11921,9 +11921,38 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) { /* نكمّل عادي */ }
   }
 
+  // بند ٤٣: موافقة صريحة قبل أي أداة خارجية. أول مرة في المحادثة بنسأل، وبعد «أيوه» بنكمّل لوحدنا.
+  const consentKey = String(store.ownerOf(req) || '') + '|' + String((req.body && req.body.conversationId) || '');
+  const webConsent = global.__mikiWebConsent || (global.__mikiWebConsent = new Map());
+  let consentRec = webConsent.get(consentKey) || { granted: false, pending: false, query: '' };
+  if (consentRec.pending) {
+    const cNorm = reminders.normalize(lastUserText).replace(/[\s!.,?؟،]+$/g, '').trim();
+    const consentYes = /^(ايوه|أيوه|ايوة|أيوة|اه|أه|تمام|موافق|موافقه|موافقة|ماشي|يلا|نعم|اكمل|أكمل|كمل|كمّل|اكيد|أكيد|طبعا|ابعتها|ابعت|ok|okay|yes)$/i.test(cNorm);
+    const consentNo = /^(لا|لأ|لاء|بلاش|مش عايز|مش عايزه|مش عايزة|متكملش|متكمل|الغاء|إلغاء|ابطال|إبطال)$/i.test(cNorm);
+    if (consentYes) {
+      consentRec = { granted: true, pending: false, query: consentRec.query };
+      webConsent.set(consentKey, consentRec);
+      lastUserText = consentRec.query;
+    } else if (consentNo) {
+      webConsent.delete(consentKey);
+      return finish({ done: true, reply: 'تمام، مش هبحث في النت. لو غيرت رأيك اكتب «ابحث عن …» وأنا أسألك تاني قبل ما أبعت أي حاجة.', provider: 'ميكي', provider_name: 'ميكي' });
+    } else {
+      return finish({ done: true, reply: 'محتاج أعرف قبل ما أكمّل: أدوّر في النت عن «' + String(consentRec.query || '').slice(0, 70) + '»؟ هيتبعت لمزوّد البحث نص سؤالك بس. اكتب «أيوه» أو «لا».', provider: 'ميكي', provider_name: 'ميكي' });
+    }
+  }
+
   if (!attachments.length && autoSearchOn(req) && wantsWebSearch(lastUserText)) {
     // المصادر اللي بترجع معلومة حقيقية (سعر/ويكيبيديا/أخبار) الأول.
     // بند ٤٣: نعلن الأداة والبيانات قبل ما نستخدمها، حتى في المسار السريع.
+    if (!consentRec.granted) {
+      webConsent.set(consentKey, { granted: false, pending: true, query: lastUserText });
+      return finish({
+        done: true,
+        reply: 'قبل ما أدوّر في النت: هيتبعت لمزوّد البحث نص سؤالك بس («' + String(lastUserText).slice(0, 70) + '») — من غير ملفات ولا بيانات حسابك ولا تاريخ المحادثة. أكمّل؟ اكتب «أيوه» أو «لا».',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
     send({ status: 'هستخدم البحث في النت: هيتبعت لمزوّد البحث نص سؤالك بس — من غير ملفات ولا بيانات حسابك.' });
     const sourced = await sourcedAnswer(lastUserText).catch(() => null);
     if (sourced && sourced.reply) {
