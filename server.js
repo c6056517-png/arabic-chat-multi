@@ -5706,7 +5706,24 @@ async function wikiAnswer(text) {
 }
 
 // آخر الأخبار من RSS عربي حقيقي، بالعنوان والتاريخ واللينك.
-async function newsAnswer() {
+async function newsAnswer(queryText) {
+  // الفيد بيرجّع آخر العناوين بغض النظر عن الموضوع — كان بيجاوب عن «أخبار الذكاء الاصطناعي»
+  // بعناوين اليمن. بنفلتر بعنوان الموضوع، ولو مفيش حاجة مطابقة بنسيب المسار يكمل لغيره.
+  const qNorm = reminders.normalize(String(queryText || ''));
+  const stop = new Set(['اخبار', 'أخبار', 'اخر', 'آخر', 'الجديد', 'النهاردة', 'اليوم', 'عن', 'في', 'على', 'من', 'ايه', 'إيه', 'قوللي', 'هات', 'ابحث', 'النت', 'الويب', 'الاخبار', 'أحدث', 'احدث']);
+  const topicWords = qNorm
+    .replace(/[^\u0600-\u06FF\s]/g, ' ')
+    .split(/\s+/)
+    .map((word) => word.replace(/[أإآ]/g, 'ا').trim())
+    .filter((word) => word.length >= 3 && !stop.has(word));
+  const titleNorm = (value) => reminders.normalize(String(value || '')).replace(/[أإآ]/g, ' ');
+  const relevantOnly = (items) => {
+    if (!topicWords.length) return items;
+    return items.filter((item) => {
+      const title = titleNorm(item.title);
+      return topicWords.some((word) => title.indexOf(word) >= 0);
+    });
+  };
   const feeds = [
     { name: 'BBC عربي', url: 'https://feeds.bbci.co.uk/arabic/rss.xml' },
     { name: 'الجزيرة', url: 'https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9' },
@@ -5725,8 +5742,10 @@ async function newsAnswer() {
         items.push({ title: title.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim(), link: link.trim().replace(/&amp;/g, '&') });
       }
       if (!items.length) continue;
+      const relevant = relevantOnly(items);
+      if (!relevant.length) continue;
       return {
-        reply: 'آخر الأخبار من ' + feed.name + ':\n' + items.slice(0, 3).map((item, index) => (index + 1) + '. ' + item.title + '\n' + item.link).join('\n') + '\n\nالمصدر: ' + feed.url,
+        reply: 'آخر الأخبار من ' + feed.name + (topicWords.length ? ' عن ' + topicWords.join(' ') : '') + ':\n' + relevant.slice(0, 3).map((item, index) => (index + 1) + '. ' + item.title + '\n' + item.link).join('\n') + '\n\nالمصدر: ' + feed.url,
         source: feed.url,
       };
     } catch (error) { /* جرّب الفيد التاني */ }
@@ -5746,7 +5765,7 @@ async function sourcedAnswer(text) {
   const leader = await leaderAnswer(text);
   if (leader) return leader;
   if (/(اخبار|أخبار|اخر الاخبار|آخر الأخبار|الجديد|اخبار النهاردة|اخبار اليوم)/.test(t)) {
-    const news = await newsAnswer();
+    const news = await newsAnswer(text);
     if (news) return news;
   }
   const wiki = await wikiAnswer(text);
