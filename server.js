@@ -1074,6 +1074,25 @@ function resumeJobIntent(text) {
   return null;
 }
 
+// ---------- دمج خرائط المحاضرات (بند ٧٤) ----------
+function lectureMapsCommand(text) {
+  const raw = String(text || '').trim();
+  const t = reminders.normalize(raw);
+  const latin = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (/^(خرايطي|خرائطي|الخرايط بتاعتي|الخرائط بتاعتي|فهرس الخرايط)$/.test(t.trim())) return { action: 'list' };
+  const merge = /(?:ادمج|دمج)\s*(?:خرايط|خرائط|خريطه|خريطة)?\s*(\d{1,2})\s*(?:و|مع)\s*(\d{1,2})/.exec(latin(t));
+  if (merge) return { action: 'merge', a: Number(merge[1]), b: Number(merge[2]) };
+  const save = /^(?:احفظ خريطه|احفظ خريطة|سجل خريطه|سجل خريطة)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
+  if (save) {
+    const body = String(save[1] || '').trim();
+    if (body.length >= 20) {
+      const firstLine = body.split(/\n/)[0].replace(/^[^:]{0,20}:\s*/, '').trim();
+      return { action: 'save', body: body.slice(0, 6000), title: firstLine.slice(0, 60) || 'خريطة' };
+    }
+  }
+  return null;
+}
+
 // ---------- أرشيف أفكار الفيديو (بند ٥٠) ----------
 function videoIdeasCommand(text) {
   const raw = String(text || '').trim();
@@ -1178,6 +1197,54 @@ async function tasksCommandReply(owner, lastUserText) {
     });
   }
   return null;
+}
+
+// ---------- منطق أوامر خرائط المحاضرات (بند ٧٤) ----------
+async function lectureMapsReply(owner, lastUserText) {
+  if (!store.enabled()) return null;
+  const cmd = lectureMapsCommand(lastUserText);
+  if (!cmd) return null;
+  const base = { done: true, provider: 'خرائط', provider_name: 'خرائط المحاضرات' };
+  if (cmd.action === 'save') {
+    const saved = await store.saveLectureMap(owner, cmd.title, cmd.body).catch(() => null);
+    if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ الخريطة دلوقتي، جرّب تاني.' });
+    const all = await store.listLectureMaps(owner, 30).catch(() => []);
+    return Object.assign({}, base, {
+      reply: 'حفظت الخريطة «' + cmd.title + '» (رقم ' + all.length + '). لما يبقى عندك خريطتين اكتب: «ادمج خرائط ١ و٢».',
+    });
+  }
+  if (cmd.action === 'list') {
+    const items = await store.listLectureMaps(owner, 10).catch(() => []);
+    if (!items.length) return Object.assign({}, base, { reply: 'مفيش خرائط محفوظة. اكتب «احفظ خريطة: …» وأنا أسجلها.' });
+    return Object.assign({}, base, {
+      reply: 'خرائطك:\n' + items.map((item, index) => (index + 1) + '. ' + item.title + ' — ' + item.body.length + ' حرف').join('\n'),
+    });
+  }
+  const items = await store.listLectureMaps(owner, 30).catch(() => []);
+  const one = items[cmd.a - 1];
+  const two = items[cmd.b - 1];
+  if (!one || !two) return Object.assign({}, base, { reply: 'مفيش خريطة بالرقم ده. اكتب «خرائطي» تشوف الأرقام.' });
+  const merged = await runWithFallback({
+    registry,
+    capability: 'chat',
+    attachments: [],
+    run: (provider) => adapters.chat(provider, {
+      messages: [{
+        role: 'user',
+        content: 'الخريطة الأولى «' + one.title + '»:\n' + one.body.slice(0, 2500) + '\n\nالخريطة التانية «' + two.title + '»:\n' + two.body.slice(0, 2500),
+      }],
+      attachments: [],
+      system: 'انت بتدمج خريطتين محاضرات. طلّع المواضيع المشتركة الأول في قسم «مشترك»، وبعده «موجود في خريطة ١ بس» و«موجود في خريطة ٢ بس». ' +
+        'كل فرع لازم يبقى مكتوب جانبه مصدره: [١] أو [٢] أو [١+٢]. ممنوع تحذف فرع أو تدمج فرعين مختلفين في واحد، وممنوع تختلق فرع مش موجود في النص. ' +
+        'بالعامية المصرية وباختصار.',
+      signal: new AbortController().signal,
+    }),
+    emptyMessage: 'مش قادر أدمج الخريطتين دلوقتي.',
+    allFailedMessage: 'مش قادر أدمج الخريطتين دلوقتي.',
+  }).catch(() => null);
+  const out = String((merged && merged.result) || '').trim();
+  if (!out) return Object.assign({}, base, { reply: 'مش قادر أدمج الخريطتين دلوقتي (المزوّدين مش رادين). جرّب تاني بعد شوية.' });
+  return Object.assign({}, base, { reply: out });
 }
 
 // ---------- منطق أوامر أفكار الفيديو (بند ٥٠) ----------
@@ -7938,6 +8005,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   if (scriptReplyPlain) { const { done, ...rest } = scriptReplyPlain; return res.json(rest); }
   const ideasReplyPlain = await videoIdeasReply(store.ownerOf(req), lastUserText);
   if (ideasReplyPlain) { const { done, ...rest } = ideasReplyPlain; return res.json(rest); }
+  const mapsReplyPlain = await lectureMapsReply(store.ownerOf(req), lastUserText);
+  if (mapsReplyPlain) { const { done, ...rest } = mapsReplyPlain; return res.json(rest); }
 
   const quickReply = quickReplyFor(String(lastUserText || ''));
   if (quickReply) return res.json({ reply: quickReply, provider: 'ميكي', provider_name: 'ميكي' });
@@ -8308,6 +8377,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (scriptReplyEarly) return finish(scriptReplyEarly);
   const ideasReplyEarly = await videoIdeasReply(store.ownerOf(req), lastUserText);
   if (ideasReplyEarly) return finish(ideasReplyEarly);
+  const mapsReplyEarly = await lectureMapsReply(store.ownerOf(req), lastUserText);
+  if (mapsReplyEarly) return finish(mapsReplyEarly);
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
   let userCountry = '';
