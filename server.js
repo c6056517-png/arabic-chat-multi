@@ -706,8 +706,9 @@ function isEchoReply(userText, reply) {
 function echoFallbackReply(userText) {
   const raw = String(userText || '').trim();
   const question = /[؟?]/.test(raw) || /^(?:ايه|إيه|ازاي|ليه|فين|امتى|مين|هل|كام)/.test(normalizeEchoText(raw));
-  if (question) return 'معلش، الرد اللي طلع مش واضح. اسألني تاني بصيغة أوضح وأنا أجاوب على طول.';
-  return 'معلش، الرد اللي طلع مش واضح. قوللي المطلوب في سطر واحد — شرح، تلخيص، ترجمة، ولا إجابة سؤال؟ وأنا أجاوب على طول.';
+  // الالتباس عندنا مش عند المستخدم: الكلام ما يقولش إن سؤاله مش واضح.
+  if (question) return 'حصل عندي التباس في الرد ده — الغلط عندي مش في سؤالك. اسألني تاني وأنا أجاوب على طول.';
+  return 'حصل عندي التباس في الرد ده — الغلط عندي مش في كلامك. لو تحب، قوللي المطلوب في سطر واحد (شرح، تلخيص، ترجمة، إجابة سؤال) وأنا أجاوب على طول.';
 }
 
 function classifyAttachment(file) {
@@ -961,10 +962,27 @@ function detectFileIntent(text) {
 }
 
 // طلب ملف: المحتوى بيتكتب، والملف بيتبني فعلًا. مفيش «الملف جاهز» من غير ملف مرفق.
-async function fileAskReply(text) {
+// أعمدة من كلام المستخدم نفسه: «فيه اسم ودرجة» → [اسم، درجة]. بتستخدم كقالب لو الموديل اتأخر.
+function columnsFromText(text) {
+  const raw = String(text || '');
+  const match = raw.match(/(?:فيه|فيها|فيها|بيانات|أعمدة|اعمدة|أعمده)\s+(.{3,120})$/);
+  if (!match) return [];
+  return match[1]
+    .replace(/[.؟?!]/g, ' ')
+    .split(/\s*(?:و|،|,|\+)\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 2 && part.length <= 30)
+    .slice(0, 6);
+}
+
+async function fileAskReply(text, options) {
   const intent = detectFileIntent(text);
   if (!intent) return null;
-  const written = await runWithFallback({
+  const opts = options || {};
+  const onStatus = typeof opts.onStatus === 'function' ? opts.onStatus : () => {};
+  onStatus('بجهز الملف…');
+  const written = await Promise.race([
+    runWithFallback({
     registry,
     capability: 'chat',
     attachments: [],
@@ -982,10 +1000,20 @@ async function fileAskReply(text) {
       }),
     emptyMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
     allFailedMessage: 'مش قادر أكتب محتوى الملف دلوقتي.',
-  }).catch(() => null);
-  if (!written || !written.result) return { reply: 'مش قادر أجهز الملف دلوقتي، جرّب تاني.' };
+  }).catch(() => null),
+    new Promise((resolve) => setTimeout(() => resolve(null), 14000)),
+  ]);
+  // الموديل ما ردش في الوقت: بنبني قالب حقيقي من كلام المستخدم بدل ما نقول «مش قادر» أو نستنى.
+  let content = written && written.result ? written.result : '';
+  if (!content) {
+    const columns = columnsFromText(text);
+    if (columns.length) {
+      content = '# ' + (intent.title || 'ملف') + '\n| ' + columns.join(' | ') + ' |\n| ' + columns.map(() => '---').join(' | ') + ' |';
+    }
+  }
+  if (!content) return { reply: 'مش قادر أجهز الملف دلوقتي، جرّب تاني.' };
   try {
-    const built = await files.build({ title: intent.title, text: written.result, format: intent.format });
+    const built = await files.build({ title: intent.title, text: content, format: intent.format });
     return {
       reply: 'جهزت الملف: ' + built.name,
       file: { name: built.name, mimeType: built.mimeType, data: built.buffer.toString('base64') },
@@ -8270,7 +8298,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     new Promise((resolve) => setTimeout(() => resolve(null), 30000)),
   ]);
   if (!outcome) {
-    return res.json({ reply: 'معلش، الرد واخد وقت. جرّب تسألني تاني أو قسّم السؤال وأنا أجاوبك على طول.', provider: 'ميكي', provider_name: 'ميكي' });
+    return res.json({ reply: 'السيرفر عندي اتأخر في الرد — ده تأخير مني مش مشكلة في سؤالك. جرّب تاني بعد لحظة أو قسّم السؤال.', provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   const actionPrompt = extractActionPrompt(outcome.result);
@@ -8573,7 +8601,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       const partial = String(streamedSoFar || '').trim();
       const reply = partial
         ? partial + '\n\n(وقفت هنا لأن الرد اتأخر. تحب أكمّل؟)'
-        : 'معلش، الرد واخد وقت عندي دلوقتي. جرّب تسألني تاني بعد لحظة، أو قسّم السؤال وأنا أجاوبك على طول.';
+        : 'السيرفر عندي اتأخر في الرد — ده تأخير مني مش مشكلة في سؤالك. جرّب تاني بعد لحظة، أو قسّم السؤال وأنا أجاوبك على طول.';
       send({ done: true, reply, provider: 'ميكي', provider_name: 'ميكي', truncated: Boolean(partial) });
       if (!res.writableEnded) res.end();
     } catch (_) {}
@@ -8618,7 +8646,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (previewEarly) return finish(previewEarly);
 
   // طلب ملف (إكسل/وورد/PDF/CSV): الملف بيتبني فعلًا قبل أي كلام.
-  const fileAskEarly = await fileAskReply(lastUserText);
+  const fileAskEarly = await fileAskReply(lastUserText, { onStatus: (label) => { try { send({ status: label }); } catch (_) {} } });
   if (fileAskEarly) return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'ميكي' }, fileAskEarly));
 
   // بلد المستخدم للهجة: من البروفايل، ولو مش موجود بنسيب الاستنتاج من النص.
