@@ -1427,9 +1427,10 @@ async function videoIdeasReply(owner, lastUserText) {
     const pool = await store.listVideoIdeasWithEmbeddings(owner, 500).catch(() => []);
     hits = pool
       .map((row) => ({ id: row.id, body: row.body, score: cosineScore(queryVector, row.embedding) }))
-      .filter((row) => row.score >= 0.45)
+      .filter((row) => row.score >= 0.32)
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
+    try { console.log('[ideas] semantic hits=' + hits.length + ' top=' + (hits[0] ? hits[0].score.toFixed(3) : 'none')); } catch (_) {}
   }
   // fallback صامت: مفيش أي رسالة للمستخدم إن البحث الدلالي وقع أو الحصة خلصت.
   if (!hits.length) hits = await store.searchVideoIdeas(owner, words, 8).catch(() => []);
