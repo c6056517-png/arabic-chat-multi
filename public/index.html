@@ -2834,8 +2834,20 @@
       if (!out.trim()) out = '(الكود اشتغل من غير أي مخرجات)';
       bubble.textContent = 'النتيجة:\n' + out.trim().slice(0, 2000);
     } catch (error) {
+      // المطلوب من الطالب يشوف نوع الخطأ والسطر اللي وقف عنده، مش رسالة عامة.
       var message = String((error && error.message) || error);
-      bubble.textContent = 'الكود وقف بخطأ:\n' + (out.trim() ? out.trim() + '\n---\n' : '') + message.slice(0, 800);
+      var trace = message.split('\n').filter(function (line) { return line.trim(); });
+      var exceptionLine = trace.length ? trace[trace.length - 1].trim() : message;
+      var frame = /File "<exec>", line (\d+)/.exec(message);
+      var where = '';
+      if (frame) {
+        var lineNumber = Number(frame[1]);
+        var codeLine = String(code).split('\n')[lineNumber - 1] || '';
+        where = 'السطر ' + lineNumber + ': ' + codeLine.trim();
+      }
+      var printed = out.trim() ? out.trim() + '\n---\n' : '';
+      bubble.textContent = 'الكود وقف بخطأ:\n' + exceptionLine + (where ? '\n' + where : '') + '\n\n' + printed + trace.slice(0, 6).join('\n');
+      bubble.textContent = bubble.textContent.trim().slice(0, 1200);
     }
     return true;
   }
