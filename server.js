@@ -482,7 +482,8 @@ const CRISIS_REPLY_FALLBACK = 'أنا سامعك، واللي بتحس بيه ت
 
 // ---------- أوامر مساحة المشاريع ----------
 function projectCommand(text) {
-  const raw = String(text || '').trim();
+  // أرقام عربية (١٢٣) كانت بتكسر أوامر المشروع: «خلي الفكرة ١ جاهزة» كان بيروح للموديل.
+  const raw = String(text || '').trim().replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) & 0xF));
   if (!raw) return null;
   const t = reminders.normalize(raw);
   if (/^(?:مشاريعي|المشاريع|كل المشاريع|وريني المشاريع|اعرض المشاريع)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
@@ -500,6 +501,9 @@ function projectCommand(text) {
   if (m) return { action: 'create', name: m[1].trim() };
   m = raw.match(/(?:وريني|اعرض|افتح|هات)\s+مشروع\s+([^\n:：]{2,40})/);
   if (m) return { action: 'show', name: m[1].trim() };
+  // بند ٢٩: «مساحة قناة X» = مساحة عمل مستقلة للقناة، بتتعمل لو مش موجودة.
+  m = raw.match(/(?:مساحة|مساحه|مساحات|ورشة|ورشه)\s+(?:قناة|قناه)\s+([^\n:：]{2,40})\s*$/);
+  if (m) return { action: 'channel', name: 'قناة ' + m[1].trim() };
   return null;
 }
 
@@ -9057,6 +9061,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         if (!created) return finish({ done: true, reply: 'محتاج اسم للمشروع، زي: «مشروع جديد اسمه قناة اليوتيوب».', provider: 'ميكي', provider_name: 'ميكي' });
         try { console.log('[project] created ' + created.id); } catch (_) {}
         return finish({ done: true, reply: 'فتحت مشروع «' + created.name + '». ضيف ملاحظة أو ملف بأمر زي: «ضيف للمشروع ' + created.name + ': فكرة الحلقة الأولى».', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      if (projectCmd.action === 'channel') {
+        const made = await store.createProject(owner, projectCmd.name);
+        if (made) {
+          projectCmd.name = made.name;
+          projectCmd.action = 'ideas';
+        }
       }
       const found = await store.findProjectByName(owner, projectCmd.name);
       if (!found) {
