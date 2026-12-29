@@ -1081,7 +1081,7 @@ function scriptVersionCommand(text) {
   const t = reminders.normalize(raw);
   const latin = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   if (/^(نسخي|النسخ بتاعتي|نسخ السكريبت|فهرس النسخ)$/.test(t.trim())) return { action: 'list' };
-  const restore = /(?:رجّع|ارجع ل|استرجع)\s*(?:نسخه|نسخة)\s*(\d{1,2})/.exec(latin(t));
+  const restore = /(?:رجّع|رجع|ارجع ل|استرجع)\s*(?:نسخه|نسخة)\s*(\d{1,2})/.exec(latin(t));
   if (restore) return { action: 'restore', n: Number(restore[1]) };
   const compare = /(?:قارن)\s*(?:نسخه|نسخة)\s*(\d{1,2})\s*(?:و|مع)\s*(\d{1,2})/.exec(latin(t));
   if (compare) return { action: 'compare', a: Number(compare[1]), b: Number(compare[2]) };
