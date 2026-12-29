@@ -8034,7 +8034,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const rawJson = res.json.bind(res);
   res.json = (payload) => {
     try {
-      if (payload && typeof payload.reply === 'string' && isEchoReply(lastUserText, payload.reply)) {
+      if (payload && !payload.file && typeof payload.reply === 'string' && isEchoReply(lastUserText, payload.reply)) {
         payload = Object.assign({}, payload, { reply: echoFallbackReply(lastUserText) });
       }
     } catch (_) {}
@@ -8402,7 +8402,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (event && typeof event === 'object' && !event.done) event = Object.assign({}, event, { done: true });
     // ممنوع الكلام عن «صفحات المستخدم بعتها» لو مفيش مرفق فعلي في الرسالة دي.
     try {
-      if (event && typeof event.reply === 'string') {
+      if (event && !event.file && typeof event.reply === 'string') {
         const guarded = guardSourceClaims(event.reply, attachments.length > 0);
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
         const guardedName = guardIdentityClaims(event.reply, Boolean(event && event.name));
