@@ -8152,7 +8152,56 @@ app.post('/api/reminders', (req, res) => {
   res.json({ reminder: item, reply: 'تمام، هفكرك: «' + item.text + '» — ' + item.label + '.' });
 });
 
+// مسار واحد للرد: /api/chat بيرمي الطلب على نفس معالج الستريم ويرجّع النتيجة النهائية JSON.
+// قبل كده كان فيه نسختين من نفس المنطق، وكل باج (الملفات، الذاكرة، التذكيرات) كان بيتصلح
+// في واحدة ويفضل في التانية. دلوقتي مفيش غير نسخة واحدة.
+async function proxyChatThroughStream(req, res) {
+  const port = process.env.PORT || 10000;
+  const headers = { 'Content-Type': 'application/json' };
+  ['cookie', 'authorization', 'user-agent', 'x-miki-session'].forEach((name) => {
+    const value = req.headers && req.headers[name];
+    if (value) headers[name] = value;
+  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180000);
+  try {
+    const upstream = await fetch('http://127.0.0.1:' + port + '/api/chat/stream', {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(req.body || {}),
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      try { console.log('[chat] proxy HTTP ' + upstream.status); } catch (_) {}
+      return false;
+    }
+    const raw = await upstream.text();
+    let finalEvent = null;
+    let collected = '';
+    raw.split('\n').forEach((line) => {
+      if (line.indexOf('data: ') !== 0) return;
+      let event = null;
+      try { event = JSON.parse(line.slice(6)); } catch (_) { return; }
+      if (event && event.delta) collected += String(event.delta);
+      if (event && event.done) finalEvent = event;
+    });
+    const payload = finalEvent || (collected ? { reply: collected } : null);
+    if (!payload) return false;
+    const out = Object.assign({}, payload);
+    delete out.done;
+    if (typeof out.reply !== 'string' || !out.reply.trim()) out.reply = collected || 'مقدرتش أرد على الرسالة دي دلوقتي — جرّب تاني.';
+    if (!res.headersSent) res.json(out);
+    return true;
+  } catch (error) {
+    try { console.log('[chat] proxy failed: ' + String((error && error.message) || error).slice(0, 140)); } catch (_) {}
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.post('/api/chat', asyncRoute(async (req, res) => {
+  if (await proxyChatThroughStream(req, res)) return;
   // المسار ده بيرجّع JSON عادي، مش ستريم. الأسماء اللي تحت موجودة في مسار الستريم بس،
   // فبنعرّفها هنا كمان عشان أي فرع يستخدمها ميرميش ReferenceError ويرجّع 500.
   const send = () => {};
