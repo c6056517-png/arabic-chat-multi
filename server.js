@@ -8624,13 +8624,10 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
   }
 
+  // «غير واضح» مش سبب لرد جاهز: بنسيب الرسالة تروح للمحادثة العادية.
+  // الردود الجاهزة على كلام مش مفهوم كانت بتخلي ميكي يبان إنه مش بيقرا أصلاً.
   if (aiIntent && aiIntent.action === 'غير_واضح') {
-    return finish({
-      done: true,
-      reply: 'مش فاهم قصدك بالظبط. اكتبلي هو عايز تعمل ايه: شرح، صورة، تلخيص، كويز، ولا حاجة تانية؟',
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
+    aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
 
   // سكريبت → قايمة مشاهد (بند ١٤).
