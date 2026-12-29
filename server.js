@@ -975,6 +975,21 @@ function detectFileIntent(text) {
   return { format: format, title: title || 'ملف من ميكي' };
 }
 
+// «تذكيراتي»: قايمة التذكيرات المحفوظة — رد فوري مش نداء موديل.
+async function remindersListReply(owner, text) {
+  const t = reminders.normalize(text).trim().replace(/[؟?!.]+$/, '');
+  if (!/^(تذكيراتي|تذكيراتى|التذكيرات|قايمه التذكيرات|قائمة التذكيرات|شوف تذكيراتي|فين تذكيراتي|عندي كام تذكير)$/.test(t)) return null;
+  const items = await store.listReminders(owner).catch(() => []);
+  if (!items.length) {
+    return { reply: 'مفيش تذكيرات مسجلة عندك دلوقتي. اكتب «فكرني بكرة الساعة ٨ …» وأنا أسجلها.', provider: 'ميكي', provider_name: 'ميكي' };
+  }
+  const lines = items.slice(0, 15).map((item, index) => {
+    const when = item.dueAt ? new Date(item.dueAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+    return (index + 1) + '. ' + String(item.text || '').slice(0, 80) + (when ? ' — ' + when : '');
+  });
+  return { reply: 'تذكيراتك (' + items.length + '):\n' + lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' };
+}
+
 // طلب ملف: المحتوى بيتكتب، والملف بيتبني فعلًا. مفيش «الملف جاهز» من غير ملف مرفق.
 // أعمدة من كلام المستخدم نفسه: «فيه اسم ودرجة» → [اسم، درجة]. بتستخدم كقالب لو الموديل اتأخر.
 function columnsFromText(text) {
@@ -8090,6 +8105,9 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
     return res.json({ reply: identityReply(), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
+  const remindersListJson = await remindersListReply(store.ownerOf(req), lastUserText);
+  if (remindersListJson) return res.json(remindersListJson);
+
   const privacyJson = privacyIntent(lastUserText);
   if (privacyJson) return res.json(Object.assign({ provider: 'ميكي', provider_name: 'ميكي' }, privacyJson));
 
@@ -8649,6 +8667,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   try { console.log('[branch] start text=' + String(lastUserText).slice(0, 70)); } catch (_) {}
 
   // قايمة المهام المحفوظة: بدري قبل أي فرع تاني عشان أوامر «مهامي / ضيف مهمة / خلصت ٢» توصل.
+  const remindersListEarly = await remindersListReply(store.ownerOf(req), lastUserText);
+  if (remindersListEarly) return finish(Object.assign({ done: true }, remindersListEarly));
   const tasksReplyEarly = await tasksCommandReply(store.ownerOf(req), lastUserText);
   if (tasksReplyEarly) return finish(tasksReplyEarly);
   const mistakesReplyEarly = await mistakesCommandReply(store.ownerOf(req), lastUserText);
