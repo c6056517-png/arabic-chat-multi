@@ -1739,6 +1739,33 @@
     return 'other';
   }
 
+  // بند ١٨: لو الصفحة قفلت أو النت فصل والملف لسه ما اتبعتش، بنرجّعه زي ما كان.
+  function pendingKey() {
+    return 'miki_pending' + (currentUser && currentUser.sub ? ':' + currentUser.sub : '');
+  }
+
+  function savePending() {
+    try {
+      if (!pending.length) { localStorage.removeItem(pendingKey()); return; }
+      var blob = JSON.stringify(pending);
+      // مساحة التخزين محدودة: الملفات الكبيرة مش هتتحفظ، وده مقبول (بنحاول بس).
+      if (blob.length > 3500000) return;
+      localStorage.setItem(pendingKey(), blob);
+    } catch (error) { /* التخزين ممكن يكون ممتلئ */ }
+  }
+
+  function loadPending() {
+    try {
+      var raw = localStorage.getItem(pendingKey());
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (Array.isArray(saved) && saved.length) {
+        pending = saved.slice(0, 3).filter(function (item) { return item && item.data; });
+        if (pending.length) toast('رجّعت الملفات اللي كانت مرفوعة قبل ما الصفحة تقفل.');
+      }
+    } catch (error) { /* خلاص */ }
+  }
+
   function renderFiles() {
     filesBar.innerHTML = '';
     if (pending.length === 0) { filesBar.hidden = true; return; }
@@ -1751,6 +1778,7 @@
       remove.type = 'button';
       remove.addEventListener('click', function () {
         pending.splice(index, 1);
+        savePending();
         renderFiles();
       });
       chip.appendChild(remove);
@@ -3060,6 +3088,7 @@
 
     input.value = '';
     pending = [];
+    savePending();
     renderFiles();
     autoGrow();
 
@@ -3696,6 +3725,7 @@
         toast('مقدرتش أقرا الملف.');
       }
     }
+    savePending();
     renderFiles();
   });
 
@@ -3791,6 +3821,7 @@
 
 
   render();
+  loadPending();
   renderFiles();
   bootAuth();
   loadConversations()
