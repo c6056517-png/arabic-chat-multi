@@ -2153,7 +2153,8 @@ function conceptMapSvg(map, collapsed) {
     const startX = centerX;
     const endX = branchX + branchW;
     const midX = (startX + endX) / 2;
-    parts.push('<path d="M' + startX + ' ' + centerY + ' C' + midX + ' ' + centerY + ', ' + midX + ' ' + branchMidY + ', ' + endX + ' ' + branchMidY + '" fill="none" stroke="#94a3b8" stroke-width="2"/>');
+    // وصلات متعامدة: خط أفقي للعمود، نازل/طالع، وبعدين أفقي للصندوق — عشان مفيش خط يعدّي فوق صندوق.
+    parts.push('<path d="M' + startX + ' ' + centerY + ' H' + midX + ' V' + branchMidY + ' H' + endX + '" fill="none" stroke="#94a3b8" stroke-width="2"/>');
     const isCollapsed = collapsedSet.has(index) && Array.isArray(branch.hidden) && branch.hidden.length;
     const hasKids = isCollapsed ? true : branch.children.length > 0;
     const marker = isCollapsed ? '＋' : (hasKids ? '－' : '');
@@ -2172,7 +2173,7 @@ function conceptMapSvg(map, collapsed) {
         const cStartX = branchX;
         const cEndX = childX + childW;
         const cMidX = (cStartX + cEndX) / 2;
-        parts.push('<path d="M' + cStartX + ' ' + branchMidY + ' C' + cMidX + ' ' + branchMidY + ', ' + cMidX + ' ' + childMidY + ', ' + cEndX + ' ' + childMidY + '" fill="none" stroke="#cbd5e1" stroke-width="1.5"/>');
+        parts.push('<path d="M' + cStartX + ' ' + branchMidY + ' H' + cMidX + ' V' + childMidY + ' H' + cEndX + '" fill="none" stroke="#cbd5e1" stroke-width="1.5"/>');
         parts.push('<g class="map-term" data-term="' + esc(child) + '" style="cursor:pointer">');
         parts.push('<title>' + esc('دوس تعرف معنى «' + child + '»') + '</title>');
         parts.push('<rect x="' + childX + '" y="' + childY + '" width="' + childW + '" height="' + childH + '" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>');
