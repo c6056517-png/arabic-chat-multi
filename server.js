@@ -1424,7 +1424,17 @@ async function videoIdeasReply(owner, lastUserText) {
   let hits = [];
   const queryVector = await embedTextSafe(cmd.query);
   if (queryVector) {
-    const pool = await store.listVideoIdeasWithEmbeddings(owner, 500).catch(() => []);
+    let pool = await store.listVideoIdeasWithEmbeddings(owner, 500).catch(() => []);
+    if (!pool.length && store.setVideoIdeaEmbedding) {
+      // الأفكار القديمة اتسجلت من غير متجهات: بنعبّيها مرة واحدة وبعدها بقت جاهزة.
+      const all = await store.listVideoIdeas(owner, 30).catch(() => []);
+      for (const item of all.slice(0, 20)) {
+        const vec = await embedTextSafe(item.body);
+        if (!vec) break;
+        await store.setVideoIdeaEmbedding(owner, item.id, vec).catch(() => false);
+      }
+      pool = await store.listVideoIdeasWithEmbeddings(owner, 500).catch(() => []);
+    }
     hits = pool
       .map((row) => ({ id: row.id, body: row.body, score: cosineScore(queryVector, row.embedding) }))
       .filter((row) => row.score >= 0.32)
