@@ -5789,6 +5789,9 @@ async function sourcedAnswer(text) {
   if (/(اخبار|أخبار|اخر الاخبار|آخر الأخبار|الجديد|اخبار النهاردة|اخبار اليوم)/.test(t)) {
     const news = await newsAnswer(text);
     if (news) return news;
+    // سؤال أخبار والفيد ملقاش حاجة مطابقة للموضوع: مانحولش لويكيبيديا (مقال مش خبر).
+    // بنسيب المسار يكمل للبحث العام، وهو اللي بيرجّع نتايج عن الموضوع نفسه.
+    return null;
   }
   const wiki = await wikiAnswer(text);
   if (wiki) return wiki;
