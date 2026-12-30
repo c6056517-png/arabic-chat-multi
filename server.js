@@ -264,6 +264,9 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   try {
     const hasUser = req.mikiUser && req.mikiUser.sub;
+    // لو المعرّف اتحدد خلاص، منعملش واحد تاني — كان بيحصل إن الكوكي اللي بيرجع
+    // غير المعرّف اللي البيانات اتكتبت بيه، فأول طلب من زائر جديد يضيع.
+    if (!hasUser && req.mikiGuestId) return next();
     if (!hasUser) {
       const header = String(req.headers['x-miki-session'] || '').trim();
       if (!/^[a-zA-Z0-9_-]{8,64}$/.test(header)) {
