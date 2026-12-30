@@ -2500,6 +2500,15 @@
     }
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
+      // بلوك كود: من ``` لـ```، بيتعرض شمال بخط ثابت عشان المسافات متضيعش في RTL.
+      if (/^\s*```/.test(line)) {
+        var fence = [];
+        var k = i + 1;
+        while (k < lines.length && !/^\s*```/.test(lines[k])) { fence.push(lines[k]); k++; }
+        i = k;
+        out.push('<pre class="codeblock" dir="ltr">' + fence.join('\n') + '</pre>');
+        continue;
+      }
       var heading = line.match(/^\s*#{1,6}\s+(.*)$/);
       var bullet = line.match(/^\s*[-*•]\s+(.*)$/);
       var numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
