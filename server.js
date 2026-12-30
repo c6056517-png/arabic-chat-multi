@@ -4909,6 +4909,7 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
   if (current.length) blocks.push(current);
   const capped = blocks.slice(0, 25);
   const errors = [];
+  let blocksChecked = 0;
   for (const block of capped) {
     const numbered = block.map((item) => '[' + item.page + ':' + item.line + '] ' + item.text).join('\n');
     const done = await runWithFallback({
@@ -4930,6 +4931,7 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
     const raw = String((done && done.result) || '').trim();
     const parsed = raw ? parseJsonObject(raw) : null;
     if (parsed && Array.isArray(parsed.errors)) {
+      blocksChecked += 1;
       parsed.errors.forEach((item) => {
         const wrong = String((item && item.wrong) || '').trim();
         const right = String((item && item.right) || '').trim();
@@ -4944,6 +4946,10 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
         });
       });
     }
+  }
+  // ممنوع نقول «مفيش أخطاء» وإحنا مجرّبناش: لو ولا بلوك رجع رد، ده فشل مش نتيجة.
+  if (!blocksChecked) {
+    throw new ApiError(503, 'مقدرتش أدقق النص دلوقتي (موديلات الشات مش متاحة للحظة). الكتاب اتقرا، بس مش هقولك إنه سليم من غير ما أدققه. جرّب تاني بعد شوية.');
   }
   // نسخة مصححة: بنطبّق التصحيحات على السطور بنفس ترتيبها.
   const correctedLines = [];
@@ -4963,6 +4969,8 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
     totalPages: (extracted && extracted.pageCount) || allPages.length,
     truncated: allPages.length > pages.length || blocks.length > capped.length,
     lines: lineCount,
+    blocksChecked: blocksChecked,
+    blocksTotal: capped.length,
     errors: errors,
     corrected: correctedLines.join('\n'),
   });
