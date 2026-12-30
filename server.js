@@ -4880,6 +4880,159 @@ app.post('/api/auth/google', asyncRoute(async (req, res) => {
   });
 }));
 
+// ---------- ربط حساب جوجل (يوتيوب) ----------
+// ده محتاج عميل OAuth من Google Cloud: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET،
+// والـ redirect URI مسجل عند جوجل. من غيرهم بنقول الحقيقة بدل ما نوعد بحاجة.
+const GOOGLE_CLIENT_SECRET = String(process.env.GOOGLE_CLIENT_SECRET || '').trim();
+const PUBLIC_BASE = String(process.env.PUBLIC_BASE_URL || 'https://miki-arabic.onrender.com').replace(/\/+$/, '');
+const GOOGLE_REDIRECT = PUBLIC_BASE + '/api/google/callback';
+const YOUTUBE_SCOPES = [
+  'https://www.googleapis.com/auth/youtube.upload',
+  'https://www.googleapis.com/auth/youtube.readonly',
+];
+const YOUTUBE_NOT_READY = 'ربط جوجل مش متظبط على السيرفر لسه: محتاج GOOGLE_CLIENT_ID و GOOGLE_CLIENT_SECRET و redirect URI مسجل عند جوجل. من غيرهم مش هقدر أرفع فيديو على حسابك.';
+
+function googleOAuthReady() {
+  return Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+}
+
+function googleStateFor(sub) {
+  return Buffer.from(String(sub), 'utf8').toString('base64url') + '.' + signSession('g:' + sub);
+}
+
+function googleStateValid(state) {
+  const raw = String(state || '');
+  const dot = raw.lastIndexOf('.');
+  if (dot < 0) return '';
+  let sub = '';
+  try { sub = Buffer.from(raw.slice(0, dot), 'base64url').toString('utf8'); } catch (_) { return ''; }
+  if (!sub) return '';
+  return signSession('g:' + sub) === raw.slice(dot + 1) ? sub : '';
+}
+
+async function googleAccessToken(owner) {
+  const row = await store.getGoogleToken(owner);
+  if (!row || !row.refresh_token) return null;
+  const body = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    client_secret: GOOGLE_CLIENT_SECRET,
+    refresh_token: row.refresh_token,
+    grant_type: 'refresh_token',
+  });
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) return null;
+  return String(data.access_token);
+}
+
+app.get('/api/google/status', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  const owner = user ? 'u:' + user.sub : '';
+  const row = owner ? await store.getGoogleToken(owner).catch(() => null) : null;
+  res.json({ ready: googleOAuthReady(), connected: Boolean(row), redirect: GOOGLE_REDIRECT });
+}));
+
+app.get('/api/google/connect', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول، وبعدها نربط يوتيوب.');
+  if (!googleOAuthReady()) throw new ApiError(503, YOUTUBE_NOT_READY);
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: GOOGLE_REDIRECT,
+    response_type: 'code',
+    scope: YOUTUBE_SCOPES.join(' '),
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    state: googleStateFor(user.sub),
+  });
+  res.redirect('https://accounts.google.com/o/oauth2/v2/auth?' + params.toString());
+}));
+
+app.get('/api/google/callback', asyncRoute(async (req, res) => {
+  const code = String((req.query && req.query.code) || '').trim();
+  const sub = googleStateValid(req.query && req.query.state);
+  if (!sub) return res.redirect('/?youtube=badstate');
+  if (!googleOAuthReady()) return res.redirect('/?youtube=notready');
+  if (!code) return res.redirect('/?youtube=denied');
+  const body = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    client_secret: GOOGLE_CLIENT_SECRET,
+    code,
+    grant_type: 'authorization_code',
+    redirect_uri: GOOGLE_REDIRECT,
+  });
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenData.refresh_token) {
+    try { console.log('[yt] token exchange failed status=' + tokenRes.status + ' err=' + String(tokenData.error || '')); } catch (_) {}
+    return res.redirect('/?youtube=tokenfailed');
+  }
+  const saved = await store.saveGoogleToken('u:' + sub, tokenData.refresh_token, String(tokenData.scope || '')).catch(() => null);
+  if (!saved) return res.redirect('/?youtube=savefailed');
+  setSessionCookie(res, sub);
+  res.redirect('/?youtube=connected');
+}));
+
+app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
+  if (!googleOAuthReady()) throw new ApiError(503, YOUTUBE_NOT_READY);
+  const owner = 'u:' + user.sub;
+  const accessToken = await googleAccessToken(owner);
+  if (!accessToken) throw new ApiError(403, 'حساب جوجل مش مربوط أو الربط انتهى. اربطه من جديد.');
+  const title = String((req.body && req.body.title) || '').trim().slice(0, 100);
+  if (!title) throw new ApiError(400, 'محتاج عنوان للفيديو.');
+  const description = String((req.body && req.body.description) || '').slice(0, 4900);
+  const tags = Array.isArray(req.body && req.body.tags) ? req.body.tags.map((t) => String(t).slice(0, 40)).slice(0, 15) : [];
+  const privacy = ['public', 'unlisted', 'private'].includes(String((req.body && req.body.privacy) || ''))
+    ? String(req.body.privacy) : 'unlisted';
+  let bytes = null;
+  const base64 = String((req.body && req.body.base64) || '');
+  const videoUrl = String((req.body && req.body.videoUrl) || '').trim();
+  if (base64) {
+    bytes = Buffer.from(base64.replace(/^data:[^,]*,/, ''), 'base64');
+  } else if (/^https?:\/\//i.test(videoUrl)) {
+    const got = await fetch(videoUrl);
+    if (!got.ok) throw new ApiError(400, 'مقدرتش أجيب الفيديو من اللينك ده.');
+    bytes = Buffer.from(await got.arrayBuffer());
+  }
+  if (!bytes || !bytes.length) throw new ApiError(400, 'محتاج الفيديو نفسه: ابعته base64 أو لينك مباشر للفيديو.');
+  if (bytes.length > 40 * 1024 * 1024) throw new ApiError(413, 'الفيديو كبير على الرفع من هنا (الحد ٤٠ ميجا).');
+  const meta = { snippet: { title, description, tags }, status: { privacyStatus: privacy } };
+  const start = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + accessToken,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': 'video/*',
+      'X-Upload-Content-Length': String(bytes.length),
+    },
+    body: JSON.stringify(meta),
+  });
+  const uploadUrl = start.headers.get('location');
+  if (!start.ok || !uploadUrl) {
+    const detail = await start.text().catch(() => '');
+    try { console.log('[yt] start failed status=' + start.status + ' body=' + String(detail).slice(0, 200)); } catch (_) {}
+    throw new ApiError(502, 'يوتيوب رفض بدء الرفع. لو ده أول مرة، اتأكد إن YouTube Data API مفعّل وإن حسابك مسموح.');
+  }
+  const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'video/*', 'Content-Length': String(bytes.length) }, body: bytes });
+  const out = await put.json().catch(() => ({}));
+  if (!put.ok || !out.id) {
+    try { console.log('[yt] upload failed status=' + put.status); } catch (_) {}
+    throw new ApiError(502, 'الرفع فشل عند يوتيوب. جرّب تاني، ولو كرر قوللي.');
+  }
+  res.json({ ok: true, videoId: out.id, url: 'https://youtu.be/' + out.id, privacy });
+}));
+
 app.get('/api/me', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   if (!user) return res.json({ signedIn: false });
