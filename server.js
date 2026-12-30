@@ -5240,6 +5240,15 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
   if (given !== secret) throw new ApiError(401, 'مفتاح غلط.');
   const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 600);
   if (!prompt) throw new ApiError(400, 'محتاج وصف الصورة.');
+  // مقاس اختياري (إطارات الشورتس عمودية ١٠٨٠×١٩٢٠) وأسلوب اختياري يتلزق بعد الترجمة.
+  const clampSize = (value, fallback) => {
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n) || n <= 0) return fallback;
+    return Math.min(1920, Math.max(256, Math.round(n / 8) * 8));
+  };
+  const width = clampSize(req.body && req.body.width, 0);
+  const height = clampSize(req.body && req.body.height, 0);
+  const style = String((req.body && req.body.style) || '').trim().slice(0, 120);
   if (adapters.cloudflareQuotaExhausted && adapters.cloudflareQuotaExhausted()) {
     throw new ApiError(429, 'حصة الصور على Cloudflare خلصت النهاردة — جرّب بعد نص الليل UTC.');
   }
@@ -5268,10 +5277,11 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
     const en = String((tr && tr.result) || '').trim().replace(/^["']|["']$/g, '');
     if (en && /[a-zA-Z]/.test(en)) promptForModel = en.slice(0, 400);
   }
-  const out = await adapters.image(provider, { prompt: promptForModel });
+  if (style) promptForModel = (style + ', ' + promptForModel).slice(0, 500);
+  const out = await adapters.image(provider, { prompt: promptForModel, width: width || undefined, height: height || undefined });
   if (!out || !out.dataUrl) throw new ApiError(502, 'مقدرتش أطلع الصورة، جرّب تاني.');
   try { console.log('[figure] ok used=' + usage.used + '/' + FIGURE_DAILY_CAP); } catch (_) {}
-  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel });
+  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel, width: width || null, height: height || null });
 }));
 
 app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
