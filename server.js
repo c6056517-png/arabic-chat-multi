@@ -5214,6 +5214,33 @@ app.get('/api/google/callback', asyncRoute(async (req, res) => {
   res.redirect('/?youtube=connected');
 }));
 
+// ---------- مسار رسم لكعبر (وكيل الرسم): صورة من نفس حساب Cloudflare، بحد يومي منفصل ----------
+// الحصة على Cloudflare (Neurons) واحدة للحساب كله، فبنحط سقف يومي صغير لصور كعبر
+// عشان ميكي ومستخدميه يفضل لهم نصيب. المفتاح في FIGURE_KEY، ولو مش متظبط المسار مقفول.
+const FIGURE_DAILY_CAP = Math.max(1, Number(process.env.FIGURE_DAILY_CAP || 50));
+app.post('/api/figure/render', asyncRoute(async (req, res) => {
+  const secret = String(process.env.FIGURE_KEY || '');
+  if (!secret) throw new ApiError(503, 'FIGURE_KEY مش متظبط على السيرفر.');
+  const given = String((req.headers && req.headers['x-figure-key']) || (req.body && req.body.key) || '');
+  if (given !== secret) throw new ApiError(401, 'مفتاح غلط.');
+  const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 600);
+  if (!prompt) throw new ApiError(400, 'محتاج وصف الصورة.');
+  if (adapters.cloudflareQuotaExhausted && adapters.cloudflareQuotaExhausted()) {
+    throw new ApiError(429, 'حصة الصور على Cloudflare خلصت النهاردة — جرّب بعد نص الليل UTC.');
+  }
+  const usage = await store.bumpFigureUsage(FIGURE_DAILY_CAP).catch(() => null);
+  if (!usage) throw new ApiError(503, 'مش قادر أعدّ الاستخدام دلوقتي، جرّب تاني.');
+  if (usage.used > FIGURE_DAILY_CAP) {
+    throw new ApiError(429, 'الحد اليومي لصور كعبر خلص (' + FIGURE_DAILY_CAP + ' صورة). بيرجع بعد نص الليل UTC.');
+  }
+  const provider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
+  if (!provider) throw new ApiError(503, 'مفيش مزوّد صور متظبط على السيرفر.');
+  const out = await adapters.image(provider, { prompt });
+  if (!out || !out.dataUrl) throw new ApiError(502, 'مقدرتش أطلع الصورة، جرّب تاني.');
+  try { console.log('[figure] ok used=' + usage.used + '/' + FIGURE_DAILY_CAP); } catch (_) {}
+  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP });
+}));
+
 app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
