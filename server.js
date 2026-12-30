@@ -10600,7 +10600,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     if (earlyShortcut && store.enabled()) {
       const trigger = earlyShortcut[1].trim();
       const action = earlyShortcut[2].trim();
-      await withStoreTimeout(store.addMemoryNote(memoryOwner, ('اختصار: ' + trigger + ' => ' + action).slice(0, 160)), 5000, 'addMemoryNote(shortcut)').catch(() => false);
+      const shortcutSaved = await withStoreTimeout(store.addMemoryNote(memoryOwner, ('اختصار: ' + trigger + ' => ' + action).slice(0, 160)), 5000, 'addMemoryNote(shortcut)').catch(() => false);
+      // ممنوع نقول «حفظت» لو الكتابة مااتأكدتش — ده كان بيخلي المستخدم يكتب الاختصار
+      // ومايلاقيهوش بعدين.
+      if (!shortcutSaved) {
+        return finish({
+          done: true,
+          reply: 'مقدرتش أحفظ الاختصار دلوقتي — قاعدة البيانات مش بترد. مش هقولك إنه اتحفظ وهو مش متحفظ؛ جرّب تاني بعد لحظة.',
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
       return finish({
         done: true,
         reply: 'تمام، حفظت الاختصار: «' + trigger + '» → ' + action + '.',
