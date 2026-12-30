@@ -5281,7 +5281,10 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
   const out = await adapters.image(provider, { prompt: promptForModel, width: width || undefined, height: height || undefined });
   if (!out || !out.dataUrl) throw new ApiError(502, 'مقدرتش أطلع الصورة، جرّب تاني.');
   try { console.log('[figure] ok used=' + usage.used + '/' + FIGURE_DAILY_CAP); } catch (_) {}
-  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel, width: width || null, height: height || null });
+  const sizeNote = (width || height)
+    ? 'الموديل الحالي (flux-1-schnell) بيرسم ١٠٢٤×١٠٢٤ بس ومش بيقبل مقاس مخصص — المقاس المطلوب اتسجل بس مش مطبق.'
+    : '';
+  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel, width: width || null, height: height || null, sizeNote });
 }));
 
 app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
