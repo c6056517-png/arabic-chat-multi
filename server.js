@@ -9334,6 +9334,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
 
 // نسخة متدفّقة من الشات: الرد بيوصل للصفحة وهو بيتكتب بدل ما يستنى لآخره.
 app.post('/api/chat/stream', asyncRoute(async (req, res) => {
+  try { console.log('[trace] route-start ' + String((req.body && req.body.message) || '').slice(0, 30)); } catch (_) {}
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -13090,6 +13091,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) { /* نكمّل عادي */ }
   }
 
+  try { console.log('[trace] before-weather text=' + String(lastUserText).slice(0, 30)); } catch (_) {}
   // الطقس من مصدر مجاني معروف — مش محتاج إذن بحث ولا مزوّد شات، فبيتجاوب قبل بوابة الموافقة.
   // (كان السؤال عن الطقس بيقف على «أكمّل البحث؟» بدل ما يجاوب.)
   if (!attachments.length && /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText))) {
