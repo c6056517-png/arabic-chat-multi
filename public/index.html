@@ -101,6 +101,9 @@
     font-size: 15px;
     line-height: 1.7;
     white-space: pre-wrap;
+  }
+  .codeblock { direction: ltr; unicode-bidi: isolate; text-align: left; background: rgba(0,0,0,.06); border-radius: 8px; padding: 8px 10px; margin: 6px 0; overflow-x: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.6; white-space: pre; }
+  .bubble {
     word-wrap: break-word;
     overflow-wrap: anywhere;
   }
@@ -2226,6 +2229,27 @@
   var draining = false;
   var lastUserRow = null;
 
+  // بلوكات الكود: ``` في النص بتتحول لـ<pre> بالعرض الشمال، وإلا الـRTL بيلخبط المسافات.
+  function paintBubble(bubble, text) {
+    var t = String(text || '');
+    if (!bubble) return;
+    if (t.indexOf('```') === -1) { bubble.textContent = t; return; }
+    bubble.textContent = '';
+    var parts = t.split('```');
+    parts.forEach(function (part, i) {
+      if (i % 2 === 1) {
+        var code = part.replace(/^[a-zA-Z0-9+#._-]*\r?\n/, '').replace(/\s+$/, '');
+        var pre = document.createElement('pre');
+        pre.className = 'codeblock';
+        pre.setAttribute('dir', 'ltr');
+        pre.textContent = code;
+        bubble.appendChild(pre);
+      } else if (part) {
+        bubble.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
   function addStreaming() {
     var row = el('div', 'row bot');
     var bubble = el('div', 'bubble');
@@ -2750,7 +2774,7 @@
         if (typingRow && typingRow.isConnected) typingRow.remove();
         if (!node) node = addStreaming();
         node.text = stripNameAsk(node.text + piece);
-        node.bubble.textContent = node.text;
+        paintBubble(node.bubble, node.text);
         scrollDown();
       }, function () {
         serverStatus = 'بصحّي السيرفر… أول طلب بعد سكون بياخد لحد دقيقة.';
@@ -2815,8 +2839,8 @@
 
       // لو السيرفر طلب سؤال الاسم بنفسه (مرة واحدة في العمر)، بنسيبه يظهر.
       var finalReply = data.askName ? String(data.reply || '') : stripNameAsk(data.reply);
-      if (!node) { node = addStreaming(); node.text = finalReply; node.bubble.textContent = finalReply; }
-      else if (node.text !== finalReply) { node.text = finalReply; node.bubble.textContent = finalReply; }
+      if (!node) { node = addStreaming(); node.text = finalReply; paintBubble(node.bubble, finalReply); }
+      else if (node.text !== finalReply) { node.text = finalReply; paintBubble(node.bubble, finalReply); }
       if (data.card && data.card.type === 'capabilities') {
         node.bubble.appendChild(capabilitiesCardEl(data.card));
       }
@@ -2878,7 +2902,7 @@
       var claimsFile = /(هتلاقيه|مرفق مع الرسالة|الملف مرفق|الرابط ده|جهزتلك الملف|جهزت الملف)/.test(String(data.reply || ''));
       if (claimsFile && !data.file && !madeAudio) {
         var honest = 'مقدرتش أجهز الملف ده دلوقتي، جرّب تاني.';
-        if (node) { node.text = honest; node.bubble.textContent = honest; }
+        if (node) { node.text = honest; paintBubble(node.bubble, honest); }
       }
 
       var mapItem = (data.mapSvg && data.map) ? { mapSvg: data.mapSvg, map: data.map, mapCollapsed: [] } : null;
@@ -2894,7 +2918,7 @@
         if (typingRow && typingRow.isConnected) typingRow.remove();
         if (node && node.text && node.row && node.row.isConnected) {
           node.text = node.text + '\n\n(وقفت الرد)';
-          node.bubble.textContent = node.text;
+          paintBubble(node.bubble, node.text);
           finishStreaming(node, 'ميكي');
         } else {
           addBubble('assistant', 'وقفت الرد.');
@@ -2916,7 +2940,7 @@
             var plainReply = stripNameAsk(plainData.reply);
             if (!node) node = addStreaming();
             node.text = plainReply;
-            node.bubble.textContent = plainReply;
+            paintBubble(node.bubble, plainReply);
             if (plainData.mapSvg && plainData.map) {
               node.bubble.appendChild(mapBlock(plainData.mapSvg, plainData.map, []));
               node.bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
@@ -2954,7 +2978,7 @@
       }
       if (node && node.row.isConnected) {
         node.text = node.text || text;
-        node.bubble.textContent = node.text;
+        paintBubble(node.bubble, node.text);
         finishStreaming(node, 'ميكي');
       } else {
         addBubble('assistant', text, { error: true });

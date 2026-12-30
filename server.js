@@ -1302,6 +1302,7 @@ async function buildScript(topic, attachments, signal) {
     '٣) القفلة — نداء أو سؤال للكومنتات.',
     '٤) آخر سطر: «المدة المتوقعة: X ثانية» محسوبة على سرعة قراءة عادية.',
     'ممنوع: أرقام من غير مصدر، «دراسات بتقول»، فصحى، أكتر من فكرة واحدة، أو تكرار هوك من سكريبت قديم.',
+    'ممنوع أي ادعاء طبي أو صحي غير مسنود (زي «القهوة بتقلل خطر أمراض القلب» أو «بتساعد على خفض الوزن»). لو المعلومة مش مضمونة، اكتب الفايدة العامة اللي الكل عارفها بس (طاقة، تركيز، مود) من غير وعد صحي.',
   ].filter(Boolean).join('\n');
   const outcome = await runWithFallback({
     registry,
@@ -13146,7 +13147,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
             title: 'سكريبت: ' + topic,
             items: items.slice(-10),
           }).catch(() => {});
-          versionLabel = '\n\nنسخة ' + version + ' من سكريبت «' + topic + '». اكتب «نسخ سكريبت ' + topic.slice(0, 20) + '» تشوف كل النسخ.';
+          versionLabel = ''; // كلام نظام مبيظهرش للمستخدم: النسخة بتتحفظ، والأوامر معروفة من غير ما نلزقها في الرد.
         } catch (_) {}
       }
       return finish({ done: true, reply: script.text + footer + versionLabel, provider: 'ميكي', provider_name: 'ميكي' });
