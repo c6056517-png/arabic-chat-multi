@@ -485,6 +485,24 @@ function stripForeignScripts(reply) {
   return cleaned;
 }
 
+// أسئلة «صدّر بياناتي / امسح محادثاتي / عدم الإزعاج»: الميزة موجودة في الواجهة،
+// فمينفعش ميكي يقول «مقدرش» ولا يدّعي إنه ظبطها من الشات.
+function dataControlReply(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t || t.length > 120) return '';
+  if (/(تصدير|صدّر|صدر|نسخه احتياطيه|نسخة احتياطية|باكلب|backup|export)/.test(t) &&
+      /(بياناتي|بيانات|محادثاتي|محادثات|شغل|ملفاتي)/.test(t)) {
+    return 'التصدير موجود في التطبيق: الإعدادات ← «تصدير بياناتي»، بينزّل ملف فيه محادثاتك وملاحظاتك وتفضيلاتك.\n\nأنا من الشات مش بقدر أنزّل الملف بدالك، بس الزرار جوه الإعدادات وشغال.';
+  }
+  if (/(عدم الازعاج|عدم الإزعاج|ماتزعجنيش|ماتزعجني|ما\s*يزعجنيش|quiet)/.test(t)) {
+    return 'أوقات عدم الإزعاج موجودة في الإعدادات ← التذكيرات: تختار من كام لكام، والإشعارات بتسكت في النافذة دي.\n\nأنا من الشات مش بقدر أظبطها بدالك — دي إعداد في الجهاز نفسه.';
+  }
+  if (/(امسح|احذف|حذف)\s+(?:محادثاتي|المحادثات|كل\s+المحادثات|السجل)/.test(t)) {
+    return 'تقدر تمسح محادثة من «☰ المحادثات» في الجنب (فيه حذف لكل محادثة)، أو تمسح السجل كله من الإعدادات.\n\nمش هحذف حاجة من غير ما تدوس بنفسك — الحذف مالوش رجعة.';
+  }
+  return '';
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9398,6 +9416,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: projectText(full), provider: 'ميكي', provider_name: 'ميكي' });
     } catch (error) {
       try { console.log('[project] failed: ' + (error && error.message)); } catch (_) {}
+    }
+  }
+
+  // صدّر بياناتي / امسح محادثاتي / عدم الإزعاج: بنقول مكان الميزة الصح بدل «مقدرش».
+  {
+    const dataControl = dataControlReply(lastUserText);
+    if (dataControl) {
+      return finish({ done: true, reply: dataControl, provider: 'ميكي', provider_name: 'ميكي' });
     }
   }
 
