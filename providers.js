@@ -44,7 +44,9 @@ const PROVIDERS = [
     name: 'Cloudflare Workers AI (نص)',
     keyEnv: 'CLOUDFLARE_API_TOKEN',
     accountIdEnv: 'CLOUDFLARE_ACCOUNT_ID',
-    capabilities: ['chat'],
+    // مقفول من مسار الشات: الحصة (١٠٬٠٠٠ نيورون) بقت للصور بس.
+    // لو احتجناه يوم كخطة أخيرة، شيل التعليق عن السطر اللي تحت.
+    capabilities: process.env.CLOUDFLARE_CHAT_ENABLED === '1' ? ['chat'] : [],
     defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     modelFallbacks: ['@cf/meta/llama-3.1-8b-instruct'],
     modelEnv: 'CLOUDFLARE_CHAT_MODEL',
