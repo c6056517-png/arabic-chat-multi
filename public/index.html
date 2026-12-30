@@ -2820,7 +2820,7 @@
         node.bubble.appendChild(timelineBlock(data.timeline));
       }
       if (data.mapSvg && data.map) {
-        node.bubble.appendChild(mapBlock(data.mapSvg, data.map, []));
+        node.bubble.appendChild(mapBlock(data.mapSvg, data.map, Array.isArray(data.mapCollapsed) ? data.mapCollapsed : []));
         node.bubble.appendChild(el('div', 'map-hint', 'دوس على أي فرع يقفل أو يفتح نقطُه.'));
       } else if (data.image) {
         var pic = el('img');

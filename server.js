@@ -9892,15 +9892,20 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     let mapImage = null;
     let mapSvg = null;
+    // «خريطة ناقصة» للتدريب: الفروع بتتفتح مقفولة والمستخدم يفتحها بنفسه.
+    const practiceMap = /(مخفي|مخفيه|مخفية|ناقصه|ناقصة|للتدريب|اختبرني|اختبر\s+نفسي|غطي)/.test(reminders.normalize(lastUserText));
+    const collapsedBranches = practiceMap ? map.branches.map((_item, index) => index) : [];
     try {
-      mapSvg = conceptMapSvg(map);
+      mapSvg = conceptMapSvg(map, collapsedBranches);
       mapImage = 'data:image/svg+xml;base64,' + Buffer.from(mapSvg, 'utf8').toString('base64');
     } catch (error) {
       mapImage = null;
       mapSvg = null;
     }
     const mapLines = ['خريطة مفاهيم: ' + map.title].concat(
-      map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
+      practiceMap
+        ? map.branches.map((branch) => '• ' + branch.name + ': (مقفول للتدريب — دوس عليه في الخريطة يفتح)')
+        : map.branches.map((branch) => '• ' + branch.name + ': ' + (branch.children || []).join('، '))
     );
     if (!mapImage) mapLines.push('', '(مقدرتش أطلع الصورة دلوقتي، بس دي الفروع.)');
     return finish({
@@ -9911,6 +9916,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       image: mapImage || undefined,
       mapSvg: mapSvg || undefined,
       map: map || undefined,
+      mapCollapsed: collapsedBranches.length ? collapsedBranches : undefined,
     });
   }
 
