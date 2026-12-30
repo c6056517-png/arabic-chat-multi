@@ -5590,6 +5590,7 @@ async function weatherAnswer(text) {
       source: 'https://api.open-meteo.com/v1/forecast',
     };
   } catch (error) {
+    try { console.log('[weather] failed: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
     return null;
   }
 }
