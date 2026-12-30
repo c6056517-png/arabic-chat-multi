@@ -545,6 +545,12 @@ function projectCommand(text) {
   if (!raw) return null;
   const t = reminders.normalize(raw);
   if (/^(?:مشاريعي|المشاريع|كل المشاريع|وريني المشاريع|اعرض المشاريع)\s*[؟?!.]*$/.test(t)) return { action: 'list' };
+  // «نظم أفكار قناتي في مساحة منفصلة» طلب مساحة شغل، وكان بيروح للمحادثة العادية
+  // فيرجّع جدول مهام مش مساحة. بنوضّح الصيغة والمساحات الموجودة.
+  if (/(?:نظم|نظّم|رتب|رتّب|جمع|جمّع|افتح|اعمل|عايز)\s+[^\n]{0,30}(?:مساحه|مساحة|مساحات|مشروع|مشاريع)/.test(t) &&
+      !/(?:مشروع\s+جديد|اعمل\s+مشروع|انشئ\s+مشروع|أنشئ\s+مشروع)/.test(t)) {
+    return { action: 'help' };
+  }
   let m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
   if (m) return { action: 'add', name: m[1].trim(), body: m[2].trim() };
   m = raw.match(/(?:ضيف|أضف|اضف|حط)\s+فكرة\s+(?:للمشروع|في\s+مشروع|على\s+مشروع|لمشروع)\s+([^:：\n]{2,40})\s*[:：]\s*([\s\S]+)/);
@@ -9280,6 +9286,18 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (projectCmd) {
     const owner = store.ownerOf(req);
     try {
+      if (projectCmd.action === 'help') {
+        const projects = await store.listProjects(owner).catch(() => []);
+        const list = (projects || []).length
+          ? 'المساحات اللي عندك (' + projects.length + '):\n' + projects.map((item, index) => (index + 1) + '. ' + item.name + ' — ' + item.items + ' عنصر').join('\n') + '\n\n'
+          : '';
+        return finish({
+          done: true,
+          reply: list + 'عايز تنظيم في مساحة؟ اكتب:\n• «مشروع جديد اسمه قناة التاريخ» لفتح مساحة.\n• «ضيف فكرة للمشروع قناة التاريخ: فكرة عن مصر القديمة» لتحط فكرة جواها.\n• «أفكار مشروع قناة التاريخ» تشوف اللي جواها.',
+          provider: 'ميكي',
+          provider_name: 'ميكي',
+        });
+      }
       if (projectCmd.action === 'list') {
         const projects = await store.listProjects(owner);
         if (!projects.length) {
