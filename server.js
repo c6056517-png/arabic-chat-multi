@@ -13096,8 +13096,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // (كان السؤال عن الطقس بيقف على «أكمّل البحث؟» بدل ما يجاوب.)
   if (!attachments.length && /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText))) {
     const weatherFirst = await weatherAnswer(lastUserText).catch(() => null);
-    if (weatherFirst) {
-      return finish({ done: true, reply: weatherFirst, provider: 'ميكي', provider_name: 'الطقس' });
+    // weatherAnswer بترجّع كائن { reply, ... } مش نص — تمريره زي ما هو في reply بيخرّب الرد.
+    if (weatherFirst && weatherFirst.reply) {
+      return finish(Object.assign({ done: true, provider: 'ميكي', provider_name: 'الطقس' }, weatherFirst));
     }
   }
 
