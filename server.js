@@ -503,6 +503,14 @@ function dataControlReply(text) {
   return '';
 }
 
+// كل تأكيد حفظ لازم يتأكد إن الكتابة نجحت. القاعدة بتضرب timeout أحيانًا،
+// و«اتحفظ» من غير ما يتحفظ أسوأ من رسالة فشل.
+const SAVE_FAILED_REPLY = 'مقدرتش أحفظ ده دلوقتي — قاعدة البيانات مش بترد. مش هقولك إنه اتحفظ وهو مش متحفظ؛ جرّب تاني بعد لحظة.';
+async function noteSaved(owner, text, label) {
+  const result = await withStoreTimeout(store.addMemoryNote(owner, text), 5000, label || 'addMemoryNote').catch(() => false);
+  return Boolean(result);
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9879,7 +9887,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // أمر نبرة: بنحفظه في ذاكرته وبنطبقه بعد كده (بند ٩٠).
   const toneReq = toneCommandIntent(lastUserText);
   if (toneReq && store.enabled()) {
-    await withStoreTimeout(store.addMemoryNote(store.ownerOf(req), 'النبرة: ' + toneReq.tone), 5000, 'addMemoryNote(tone)').catch(() => false);
+    if (!(await noteSaved(store.ownerOf(req), 'النبرة: ' + toneReq.tone, 'addMemoryNote(tone)'))) {
+      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     return finish({
       done: true,
       reply: 'تمام، من دلوقتي هكلمك بنبرة ' + toneReq.label + '. لو عايز ترجع لطبيعتي قولّي «ارجع لطبيعتك».',
@@ -11667,7 +11677,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const q = cardSave[1].replace(/\|/g, '/').trim();
     const a = cardSave[2].replace(/\|/g, '/').trim();
     const note = ('بطاقة|' + Date.now() + '|1|' + q + '|' + a).slice(0, 150);
-    await withStoreTimeout(store.addMemoryNote(memoryOwner, note), 5000, 'addMemoryNote(card)').catch(() => false);
+    if (!(await noteSaved(memoryOwner, note, 'addMemoryNote(card)'))) {
+      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     return finish({
       done: true,
       reply: 'سجلت البطاقة: «' + q + '» → ' + a + '.\nهترجعلك في المراجعة بكرة، وبعدها كل ٣ أيام، وبعدها كل أسبوع.',
@@ -11819,7 +11831,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const projectSave = String(lastUserText || '').match(/(?:مشروع جديد|مشروع)\s*[:\-]\s*([\s\S]{3,100})/i);
   if (projectSave && store.enabled() && !/حاله|حالة|خطوه|خطوة/.test(reminders.normalize(String(lastUserText || '')))) {
     const name = projectSave[1].replace(/\s+/g, ' ').trim();
-    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('مشروع: (جاري) ' + name).slice(0, 150)), 5000, 'addMemoryNote(project)').catch(() => false);
+    if (!(await noteSaved(memoryOwner, ('مشروع: (جاري) ' + name).slice(0, 150), 'addMemoryNote(project)'))) {
+      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     return finish({
       done: true,
       reply: 'فتحت مشروع «' + name + '» وحالته «جاري». قوللي «الخطوة الجاية في مشروع ' + name.slice(0, 30) + ': …» عشان أسجلها، و«مشاريعي» تشوف الكل.',
