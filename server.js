@@ -10558,6 +10558,23 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (store.enabled()) {
     memory = await store.getMemory(memoryOwner).catch(() => ({ name: '', notes: [] }));
   }
+  // حفظ الاختصار بيتعالج هنا بدري: كان في آخر المعالج، وأي فرع فيه كلمة زي «لخص»
+  // أو «حوّل» كان بياخد الرسالة قبله، فالاختصار ماكانش بيتحفظ خالص.
+  {
+    const earlyShortcut = String(lastUserText || '').match(/(?:اختصار|شورت\s*كت|shortcut)\s*[:=]\s*(.{2,30}?)\s*(?:=|=>|->|يعني|يعنى)\s*(.{3,160})$/i);
+    if (earlyShortcut && store.enabled()) {
+      const trigger = earlyShortcut[1].trim();
+      const action = earlyShortcut[2].trim();
+      await withStoreTimeout(store.addMemoryNote(memoryOwner, ('اختصار: ' + trigger + ' => ' + action).slice(0, 160)), 5000, 'addMemoryNote(shortcut)').catch(() => false);
+      return finish({
+        done: true,
+        reply: 'تمام، حفظت الاختصار: «' + trigger + '» → ' + action + '.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+  }
+
   let knownUserName = safeName(memory.name);
   // اسم محفوظ بس مرفوض (زي «عفرت»): بنمسحه من السيرفر عشان ميرجعش تاني.
   if (memory.name && !knownUserName) {
@@ -11947,17 +11964,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({
       done: true,
       reply: 'عايز أحفظ الاختصار، بس محتاج أعرف الكلمة اللي تقوله وبعدها اللي يتعمل بالظبط.\n\nاكتبها بالشكل ده: اختصار: «حول المحاضرة لأسئلة» = «حوّل المحاضرة دي لأسئلة مراجعة».\nوبعد كده أي وقت تكتب الكلمة الأولى لوحدها، أنفذها.',
-      provider: 'ميكي',
-      provider_name: 'ميكي',
-    });
-  }
-  if (shortcutSave && store.enabled()) {
-    const trigger = shortcutSave[1].trim();
-    const action = shortcutSave[2].trim();
-    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('اختصار: ' + trigger + ' => ' + action).slice(0, 160)), 5000, 'addMemoryNote(shortcut)').catch(() => false);
-    return finish({
-      done: true,
-      reply: 'تمام، حفظت الاختصار: «' + trigger + '» → ' + action + '.',
       provider: 'ميكي',
       provider_name: 'ميكي',
     });
