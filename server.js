@@ -4985,7 +4985,12 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
     (page.lines || []).forEach((line, index) => {
       let text = String(line || '');
       errors.filter((e) => e.page === page.page && e.line === index + 1).forEach((e) => {
-        if (text.indexOf(e.wrong) >= 0) text = text.split(e.wrong).join(e.right);
+        // استبدال كلمة كاملة بس: «ان» جوه «كانت» كان بيخرّب النص («كإذات»).
+        const esc = e.wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        try {
+          const re = new RegExp('(^|[^\u0621-\u064A])' + esc + '($|[^\u0621-\u064A])', 'g');
+          text = text.replace(re, (m, before, after) => before + e.right + after);
+        } catch (_) { /* تصحيح مش صالح للاستبدال */ }
       });
       correctedLines.push(text);
     });
