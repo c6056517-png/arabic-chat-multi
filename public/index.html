@@ -3525,12 +3525,22 @@
   }
 
   async function startNewConversation(silent, keepHistory) {
+    // «محادثة جديدة» كانت بتستنى السيرفر لحد دقيقتين (٦٠ ثانية × محاولتين) من غير أي رد،
+    // فالمستخدم يشوفها معلّقة. دلوقتي: محاولة واحدة بسقف ١٢ ثانية، ولو السيرفر نايم
+    // أو بطيء بنبدأ محادثة محلية فورًا — الإرسال بعدها بيطلب محادثة من السيرفر لوحده.
+    if (!silent) toast('بجهز محادثة جديدة…');
     try {
-      var res = await apiFetch('/api/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'محادثة جديدة' })
-      }, 60000);
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 12000);
+      var res;
+      try {
+        res = await fetch('/api/conversations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'محادثة جديدة' }),
+          signal: controller.signal
+        });
+      } finally { clearTimeout(timer); }
       var data = await res.json();
       if (data && data.conversation) {
         currentConversationId = data.conversation.id;
@@ -3542,9 +3552,17 @@
         save();
         await loadConversations();
         if (!silent) toast('محادثة جديدة.');
+        return;
       }
+      throw new Error('no conversation');
     } catch (error) {
-      if (!silent) toast('مقدرتش أبدأ محادثة جديدة.');
+      // بديل محلي: بنفتح صفحة بيضاء والسيرفر هيعمل المحادثة أول ما تتبعت أول رسالة.
+      currentConversationId = '';
+      try { localStorage.removeItem('miki_conversation'); } catch (_) {}
+      if (!keepHistory) history = [];
+      render();
+      save();
+      if (!silent) toast('المحادثة الجديدة جاهزة — اكتب وابعت عادي.');
     }
   }
 
