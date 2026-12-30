@@ -507,8 +507,15 @@ function dataControlReply(text) {
 // و«اتحفظ» من غير ما يتحفظ أسوأ من رسالة فشل.
 const SAVE_FAILED_REPLY = 'مقدرتش أحفظ ده دلوقتي — قاعدة البيانات مش بترد. مش هقولك إنه اتحفظ وهو مش متحفظ؛ جرّب تاني بعد لحظة.';
 async function noteSaved(owner, text, label) {
-  const result = await withStoreTimeout(store.addMemoryNote(owner, text), 5000, label || 'addMemoryNote').catch(() => false);
-  return Boolean(result);
+  // قاعدة البيانات المجانية بتنام: أول كتابة بعد سكون بترجع timeout وهي بتصحى،
+  // والتانية بتنجح. بنعيد ٣ مرات بفواصل قصيرة بدل ما نقول للمستخدم «مقدرتش أحفظ».
+  const waits = [0, 500, 1500];
+  for (let attempt = 0; attempt < waits.length; attempt += 1) {
+    if (waits[attempt]) await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
+    const result = await withStoreTimeout(store.addMemoryNote(owner, text), 6000, (label || 'addMemoryNote') + (attempt ? '#' + (attempt + 1) : '')).catch(() => false);
+    if (result) return true;
+  }
+  return false;
 }
 
 // أوامر صريحة بصيغة «كلمة: …» — ممنوع المسار العام ياخدها قبل فرعها،
