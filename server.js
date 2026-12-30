@@ -2114,6 +2114,8 @@ const EXAMS_WORDS = /(جدول\s*(ال)?امتحان|مواعيد\s*(ال)?ام�
 function examsIntent(text) {
   const t = reminders.normalize(text);
   if (!t || !EXAMS_WORDS.test(t)) return null;
+  // «اختصار: اسئلة المحاضرة = ...» طلب اختصار، مش طلب امتحان.
+  if (/(اختصار|شورت\s*كت|shortcut)/i.test(String(text || ''))) return null;
   return { text: String(text || '') };
 }
 
@@ -3576,6 +3578,8 @@ async function buildPlan(text, attachments) {
 }
 
 function cardsIntent(text) {
+  // نفس الحكاية: طلب اختصار مش طلب بطاقات.
+  if (/(اختصار|شورت\s*كت|shortcut)/i.test(String(text || ''))) return null;
   const t = reminders.normalize(text);
   if (!t) return null;
   if (!CARDS_WORDS.test(t)) return null;
