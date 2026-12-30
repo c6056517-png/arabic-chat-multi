@@ -570,6 +570,13 @@ function projectStepIntent(text) {
   return /(?:الخطوه\s+الجايه|الخطوة\s+الجاية|next\s+step)\s*(?:في)?\s*مشروع\s*([^:]{2,60})[:\-]\s*([\s\S]{3,140})/i.test(String(text || ''));
 }
 
+// ناقد أول ١٠ ثواني: سكريبت → تقييم الافتتاحية + بديلين.
+function hookCritiqueIntent(text) {
+  const raw = String(text || '');
+  const m = raw.match(/^(?:ناقد\s+أول\s*١٠\s*ثواني|ناقد\s+اول\s*10\s*ثواني|قيّم\s+الافتتاحيه|قيّم\s+الافتتاحية|قيم\s+الافتتاحيه|قيم\s+الافتتاحية|افتتاحيه\s+السكريبت|افتتاحية\s+السكريبت)\s*[:\-]?\s*([\s\S]{10,1500})$/i);
+  return m ? m[1].trim() : '';
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9906,7 +9913,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText) && !projectStepIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText) && !projectStepIntent(lastUserText) && !hookCritiqueIntent(lastUserText)) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
@@ -12236,6 +12243,36 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
     }
     return finish({ done: true, reply: 'تمام، «' + body + '» بقت ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // ناقد أول ١٠ ثواني: بيقيّم الافتتاحية ويقترح بديلين، بالعامية المصرية.
+  const hookScript = hookCritiqueIntent(lastUserText);
+  if (hookScript) {
+    send({ status: 'بقرا الافتتاحية…' });
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: hookScript }],
+        attachments: [],
+        system: 'انت ناقد محتوى يوتيوب عربي شاطر، متخصص في أول ١٠ ثواني. هتجيلك افتتاحية سكريبت. ' +
+          'رد بالعامية المصرية بالشكل ده بالظبط:\n' +
+          'الحكم: (قوي / متوسط / ضعيف) في سطر واحد.\n' +
+          'ليه: أهم سببين بالظبط من غير كلام عام.\n' +
+          'أول ٣ ثواني: اللي المشاهد هيسمعه ويفهمه فورًا.\n' +
+          'بديل ١: افتتاحية جديدة (سطرين بالكتير) بنفس موضوعه.\n' +
+          'بديل ٢: افتتاحية تانية بزاوية مختلفة خالص.\n' +
+          'ممنوع أي مقدمة أو خاتمة أو شرح زيادة. متكتبش حاجة عن السكريبت كله، بس الافتتاحية.',
+        signal: workController.signal,
+      }),
+      emptyMessage: 'مش قادر أقيّم الافتتاحية دلوقتي.',
+      allFailedMessage: 'مش قادر أقيّم الافتتاحية دلوقتي (موديلات الشات مش متاحة للحظة). جرّب بعد شوية.',
+    }).catch(() => null);
+    const critique = String((done && done.result) || '').trim();
+    if (critique) {
+      return finish({ done: true, reply: critique, provider: 'ميكي', provider_name: 'ميكي' });
+    }
   }
 
   // مساعد النشر اليومي: من اللي متسجل بس (أفكار + مشاريع)، من غير أي موديل.
