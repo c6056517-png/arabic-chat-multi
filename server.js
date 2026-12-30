@@ -9055,6 +9055,38 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
   let lastUserText = usable[usable.length - 1].content;
+  // اختصار محفوظ: الكلمة لوحدها بتتنفذ. لازم يتشاف هنا بدري، لأن فرع الهوية
+  // وأي فرع تاني كان بياخد الكلمة القصيرة الغريبة قبل ما توصل لفرع الاختصارات.
+  try {
+    const bareMsg = reminders.normalize(String(lastUserText || '')).replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (bareMsg && bareMsg.split(' ').length <= 3 && store.enabled()) {
+      const shortcutMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 1500, 'getMemory(shortcut)').catch(() => null);
+      const shortcutNotes = ((shortcutMemory && shortcutMemory.notes) || []).map((note) => String(note)).filter((note) => note.indexOf('اختصار:') === 0);
+      const hitShortcut = shortcutNotes.find((note) => {
+        const parts = note.replace(/^اختصار:\s*/, '').split('=>');
+        return parts.length === 2 && reminders.normalize(parts[0]).trim() === bareMsg;
+      });
+      if (hitShortcut) {
+        const shortcutAction = hitShortcut.split('=>')[1].trim();
+        const shortcutDone = await runWithFallback({
+          registry,
+          capability: 'chat',
+          attachments: [],
+          run: (provider) => adapters.chat(provider, {
+            messages: [{ role: 'user', content: shortcutAction }],
+            attachments: [],
+            system: 'ده اختصار المستخدم بيطلبه دايماً. نفّذه بالظبط بالعامية المصرية، من غير مقدمات.',
+            signal: workController.signal,
+          }),
+          emptyMessage: 'مش قادر أنفّذ الاختصار دلوقتي.',
+          allFailedMessage: 'مش قادر أنفّذ الاختصار دلوقتي.',
+        }).catch(() => null);
+        const shortcutOut = String((shortcutDone && shortcutDone.result) || '').trim();
+        if (shortcutOut) return finish({ done: true, reply: shortcutOut, provider: 'ميكي', provider_name: 'ميكي' });
+      }
+    }
+  } catch (_) {}
+
   {
     const inlined = inlineTextAttachments(attachments, lastUserText);
     if (inlined.text !== lastUserText) {
