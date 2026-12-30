@@ -5278,7 +5278,16 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
     if (en && /[a-zA-Z]/.test(en)) promptForModel = en.slice(0, 400);
   }
   if (style) promptForModel = (style + ', ' + promptForModel).slice(0, 500);
-  const out = await adapters.image(provider, { prompt: promptForModel, width: width || undefined, height: height || undefined });
+  let out = null;
+  try {
+    out = await adapters.image(provider, { prompt: promptForModel, width: width || undefined, height: height || undefined });
+  } catch (error) {
+    const status = Number(error && error.status) || 0;
+    if (status === 429) {
+      throw new ApiError(429, 'حصة Cloudflare المجانية (١٠٬٠٠٠ نيورون في اليوم) خلصت — بترجع بعد نص الليل UTC (٢ صباحًا بتوقيت القاهرة).');
+    }
+    throw new ApiError(502, 'مزوّد الصور رفض الطلب: ' + String((error && error.message) || '').slice(0, 120));
+  }
   if (!out || !out.dataUrl) throw new ApiError(502, 'مقدرتش أطلع الصورة، جرّب تاني.');
   try { console.log('[figure] ok used=' + usage.used + '/' + FIGURE_DAILY_CAP); } catch (_) {}
   const sizeNote = (width || height)
