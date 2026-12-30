@@ -551,6 +551,7 @@ function explicitCommandText(text) {
 function explicitDisplayCommand(text) {
   const t = reminders.normalize(String(text || '')).trim();
   if (!t) return false;
+  if (/^(?:مساعد\s+النشر|خطه\s+النشر|خطة\s+النشر|النهارده\s+انزل\s+ايه|النهاردة\s+أنزل\s+إيه|ايه\s+الجاهز\s+للنشر|إيه\s+الجاهز\s+للنشر|الجاهز\s+للنشر\s+النهارده)$/.test(t)) return true;
   return /^(?:بطاقاتي|راجع\s+بطاقاتي|راجعلي\s+البطاقات|بطاقات\s+المراجعه|كروت\s+المراجعه)$/.test(t);
 }
 
@@ -12219,6 +12220,48 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const body = String(target).replace(/^فكرة:\s*/, '').replace(/^\[[^\]]*\]\s*\([^)]*\)\s*/, '').slice(0, 60);
     await withStoreTimeout(store.addMemoryNote(memoryOwner, ('حالة فكرة: ' + body + ' = ' + wanted).slice(0, 150)), 5000, 'addMemoryNote(idea-status)').catch(() => false);
     return finish({ done: true, reply: 'تمام، «' + body + '» بقت ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // مساعد النشر اليومي: من اللي متسجل بس (أفكار + مشاريع)، من غير أي موديل.
+  if (/(مساعد النشر|خطه النشر|خطة النشر|النهارده انزل ايه|النهاردة أنزل إيه|ايه الجاهز للنشر|إيه الجاهز للنشر)/.test(reminders.normalize(String(lastUserText || '')))) {
+    const notesAll = Array.isArray(memory.notes) ? memory.notes : [];
+    const rawIdeas = notesAll.filter((note) => String(note).indexOf('فكرة:') === 0);
+    if (!rawIdeas.length) {
+      return finish({
+        done: true,
+        reply: 'مفيش أفكار مسجلة عندي لسه، فمش هخترع لك خطة. سجّل الأول: «فكرة يوتيوب: …» أو «فكرة شورتس: …»، وبعدها اكتب «مساعد النشر».',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    const statusNotes = notesAll.filter((note) => String(note).indexOf('حالة فكرة:') === 0);
+    const statusOf = (body) => {
+      const hit = statusNotes.filter((note) => String(note).indexOf(body.slice(0, 40)) > -1).slice(-1)[0];
+      return hit ? String(hit).split('=').slice(-1)[0].trim() : '';
+    };
+    const ready = [];
+    const working = [];
+    const todo = [];
+    rawIdeas.forEach((note) => {
+      const text = String(note).replace(/^فكرة:\s*/, '');
+      const channel = (text.match(/^\[([^\]]*)\]/) || [null, 'عام'])[1];
+      const savedStatus = (text.match(/\(([^)]*)\)/) || [null, 'جديدة'])[1];
+      const body = text.replace(/^\[[^\]]*\]\s*\([^)]*\)\s*/, '').trim();
+      const status = statusOf(body) || savedStatus;
+      const row = '• ' + channel + ': ' + body.slice(0, 90);
+      if (/خلصت/.test(status)) ready.push(row);
+      else if (/شغال/.test(status)) working.push(row);
+      else todo.push(row);
+    });
+    const lines = ['خطة النشر النهاردة (من اللي متسجل عندك):'];
+    lines.push(ready.length ? '\n✅ جاهز ينزل النهاردة:\n' + ready.join('\n') : '\n✅ جاهز ينزل النهاردة: مفيش فكرة متسجلة «خلصت».');
+    lines.push(working.length ? '\n✍️ شغال عليه (كمّله ونزّله):\n' + working.join('\n') : '\n✍️ شغال عليه: مفيش.');
+    lines.push(todo.length ? '\n⏳ لسه ناقص:\n' + todo.join('\n') : '\n⏳ لسه ناقص: مفيش.');
+    const projects = notesAll.filter((note) => String(note).indexOf('مشروع:') === 0)
+      .map((note) => String(note).replace(/^مشروع:\s*/, '').replace(/^\([^)]*\)\s*/, '').trim());
+    lines.push('\n📁 مشاريع مرتبطة: ' + (projects.length ? projects.slice(0, 5).join(' — ') : 'مفيش'));
+    lines.push('\nمستني موافقة: مفيش حاجة متسجلة كده. لو خلصت فكرة اكتب «الفكرة ٢ خلصت» وأنا أحسبها جاهزة.');
+    return finish({ done: true, reply: lines.join('\n'), provider: 'ميكي', provider_name: 'ميكي' });
   }
 
   // «أفكاري»: كل فكرة بقناتها وحالتها.
