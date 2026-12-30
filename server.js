@@ -13089,6 +13089,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     } catch (_) { /* نكمّل عادي */ }
   }
 
+  // الطقس من مصدر مجاني معروف — مش محتاج إذن بحث ولا مزوّد شات، فبيتجاوب قبل بوابة الموافقة.
+  // (كان السؤال عن الطقس بيقف على «أكمّل البحث؟» بدل ما يجاوب.)
+  if (!attachments.length && /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText))) {
+    const weatherFirst = await weatherAnswer(lastUserText).catch(() => null);
+    if (weatherFirst) {
+      return finish({ done: true, reply: weatherFirst, provider: 'ميكي', provider_name: 'الطقس' });
+    }
+  }
+
   // بند ٤٣: موافقة صريحة قبل أي أداة خارجية. أول مرة في المحادثة بنسأل، وبعد «أيوه» بنكمّل لوحدنا.
   const consentKey = String(store.ownerOf(req) || '') + '|' + String((req.body && req.body.conversationId) || '');
   const webConsent = global.__mikiWebConsent || (global.__mikiWebConsent = new Map());
