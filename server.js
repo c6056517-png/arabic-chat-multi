@@ -1328,8 +1328,11 @@ function lectureMapsCommand(text) {
   if (save) {
     const body = String(save[1] || '').trim();
     if (body.length >= 20) {
-      const firstLine = body.split(/\n/)[0].replace(/^[^:]{0,20}:\s*/, '').trim();
-      return { action: 'save', body: body.slice(0, 6000), title: firstLine.slice(0, 60) || 'خريطة' };
+      const headLine = body.split(/\n/)[0].trim();
+      // «خريطة الماء: تركيب، دورة، أهمية» — العنوان هو «خريطة الماء»، والباقي محتوى.
+      const colonAt = headLine.indexOf(':') >= 0 ? headLine.indexOf(':') : headLine.indexOf('：');
+      const title = colonAt > 0 ? headLine.slice(0, colonAt).trim() : headLine.replace(/^[^:]{0,20}:\s*/, '').trim();
+      return { action: 'save', body: body.slice(0, 6000), title: (title || 'خريطة').slice(0, 60) };
     }
   }
   return null;
@@ -12072,11 +12075,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   } catch (_) {}
 
   // دفتر قرارات (بند ٤٩): «قررت إن…» بيتسجل، و«قراراتي» بيرجعها.
-  const decisionSave = String(lastUserText || '').match(/(?:^|\s)(?:قررت|قررت ان|قررت إن|خدت قرار|اخدت قرار|اتفقنا)\s+(?:إن|ان|بإن|على|انه|أنه)?\s*(.{4,140})$/);
+  const decisionSave = String(lastUserText || '').match(/(?:^|\s)(?:قررت|قررت ان|قررت إن|خدت قرار|اخدت قرار|اتفقنا)\s+(?:إن|ان|بإن|على|انه|أنه)?\s*(.{4,140})$/)
+    || String(lastUserText || '').trim().match(/^(?:قرار|سجل قرار|سجّل قرار)\s*[:：]\s*(.{4,140})$/);
   if (decisionSave && decisionSave[1] && store.enabled()) {
     const decisionText = decisionSave[1].trim();
     const note = ('قرار: ' + decisionText).slice(0, 150);
-    await withStoreTimeout(store.addMemoryNote(memoryOwner, note), 5000, 'addMemoryNote(decision)').catch(() => false);
+    if (!(await noteSaved(memoryOwner, note, 'addMemoryNote(decision)'))) {
+      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     return finish({
       done: true,
       reply: 'سجلت القرار: ' + decisionText + '\nهفضل فاكره، ولو عايز تراجعه قوللي «قراراتي».',
