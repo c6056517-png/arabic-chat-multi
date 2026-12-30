@@ -8756,11 +8756,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', 6000);
       await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', 6000);
       if (!convId) return;
-      const list = await withStoreTimeout(store.listConversations(owner), 8000, 'listConversations');
-      const current = Array.isArray(list) ? list.find((item) => item.id === convId) : null;
-      if (current && (!current.title || current.title === 'محادثة جديدة')) {
-        await withStoreTimeout(store.renameConversation(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameConversation');
-      }
+      // كنا بنجيب كل المحادثات بس عشان نعرف هل دي جديدة — استعلام تقيل على كل رسالة.
+      // بقى UPDATE واحد بيغيّر العنوان لو لسه افتراضي.
+      await withStoreTimeout(store.renameIfDefault(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameIfDefault');
     })();
     // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
     return withStoreTimeout(save, 20000, 'saveHistory').catch((error) => {
