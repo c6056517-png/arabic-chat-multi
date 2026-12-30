@@ -551,7 +551,7 @@ function explicitCommandText(text) {
 function explicitDisplayCommand(text) {
   const t = reminders.normalize(String(text || '')).trim();
   if (!t) return false;
-  if (/^(?:الفكره|الفكرة)\s+\d{1,2}\s+(?:خلصت|خلص|شغال\s+عليها|شغال|جديده|جديدة|مؤجله|مؤجلة)$/.test(t)) return true;
+  if (/^(?:الفكره|الفكرة)\s+\d{1,2}\s+(?:خلصت|خلص|شغال\s+عليها|شغال|جديده|جديدة|مؤجله|مؤجلة)$/.test(t.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))))) return true;
   if (/^(?:مساعد\s+النشر|خطه\s+النشر|خطة\s+النشر|النهارده\s+انزل\s+ايه|النهاردة\s+أنزل\s+إيه|ايه\s+الجاهز\s+للنشر|إيه\s+الجاهز\s+للنشر|الجاهز\s+للنشر\s+النهارده)$/.test(t)) return true;
   return /^(?:بطاقاتي|راجع\s+بطاقاتي|راجعلي\s+البطاقات|بطاقات\s+المراجعه|كروت\s+المراجعه)$/.test(t);
 }
@@ -1689,9 +1689,19 @@ async function videoIdeasReply(owner, lastUserText) {
   }
   if (cmd.action === 'list') {
     const items = await store.listVideoIdeas(owner, 10).catch(() => []);
-    if (!items.length) return Object.assign({}, base, { reply: 'الأرشيف فاضي. اكتب «احفظ فكرة فيديو: …» وأنا أسجلها.' });
+    // أفكار القنوات («فكرة يوتيوب/شورتس: …») بتتحفظ في الذاكرة مش في جدول أفكار الفيديو،
+    // فكانت بتتسجل وما تظهرش في «أفكاري». بنضم الاتنين في قايمة واحدة.
+    let noteIdeas = [];
+    try {
+      const mem = await store.getMemory(owner);
+      noteIdeas = (Array.isArray(mem && mem.notes) ? mem.notes : [])
+        .filter((note) => String(note).indexOf('فكرة:') === 0)
+        .map((note) => String(note).replace(/^فكرة:\s*/, '').replace(/^\[([^\]]*)\]\s*/, '[$1] '));
+    } catch (_) { noteIdeas = []; }
+    const all = items.map((item) => String(item.body || '')).concat(noteIdeas);
+    if (!all.length) return Object.assign({}, base, { reply: 'الأرشيف فاضي. اكتب «فكرة يوتيوب: …» أو «احفظ فكرة فيديو: …» وأنا أسجلها.' });
     return Object.assign({}, base, {
-      reply: 'أفكار الفيديو (' + items.length + '):\n' + items.map((item, index) => (index + 1) + '. ' + item.body.replace(/\s+/g, ' ').slice(0, 90)).join('\n'),
+      reply: 'أفكارك (' + all.length + '):\n' + all.map((body, index) => (index + 1) + '. ' + String(body).replace(/\s+/g, ' ').slice(0, 90)).join('\n'),
     });
   }
   const words = String(cmd.query || '').split(/\s+/).filter((word) => word.length >= 3);
@@ -12209,7 +12219,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // تغيير حالة فكرة: «الفكرة ٢ شغال عليها» / «الفكرة ٢ خلصت».
-  const ideaStatus = String(lastUserText || '').match(/(?:الفكره|الفكرة|فكره|فكرة)\s*(\d{1,2})\s*(خلصت|خلص|شغال عليها|شغال|جديده|جديدة|مؤجلة|مؤجله)/i);
+  const ideaStatusText = String(lastUserText || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const ideaStatus = ideaStatusText.match(/(?:الفكره|الفكرة|فكره|فكرة)\s*(\d{1,2})\s*(خلصت|خلص|شغال عليها|شغال|جديده|جديدة|مؤجلة|مؤجله)/i);
   if (ideaStatus && store.enabled()) {
     const notesNow = (memory.notes || []).filter((note) => String(note).indexOf('فكرة:') === 0);
     const index = Number(ideaStatus[1]) - 1;
