@@ -560,6 +560,11 @@ function deterministicCommandText(text) {
   return /^(?:نسخي|كل\s+النسخ|النسخ|فهرس\s+النسخ|قراراتي|دفتر\s+القرارات|كل\s+القرارات|مشاريعي|المشاريع|كل\s+المشاريع|خرايطي|فهرس\s+الخرايط|افكاري|الأرشيف|البومي)\s*[؟?!.]*$/.test(t);
 }
 
+// «الخطوة الجاية في مشروع X: …» أمر مشروع، مش خطة يومية. فرع الخطة لازم يتنحى عنه.
+function projectStepIntent(text) {
+  return /(?:الخطوه\s+الجايه|الخطوة\s+الجاية|next\s+step)\s*(?:في)?\s*مشروع\s*([^:]{2,60})[:\-]\s*([\s\S]{3,140})/i.test(String(text || ''));
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9708,7 +9713,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // خطة أو جدول: بتتعمل على طول بافتراض معقول، ومفيش أسئلة قبلها.
   // «خريطة مفاهيم» مش خطة: لو الطلب خريطة، الفرع بتاعها هو اللي يتنفذ.
-  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'خطة' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !projectStepIntent(lastUserText)) {
     send({ status: 'بجهز الخطة…' });
     const planOut = await runWithFallback({
       registry,
