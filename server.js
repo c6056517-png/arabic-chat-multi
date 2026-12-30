@@ -551,6 +551,15 @@ function explicitDisplayCommand(text) {
   return /^(?:بطاقاتي|راجع\s+بطاقاتي|راجعلي\s+البطاقات|بطاقات\s+المراجعه|كروت\s+المراجعه)$/.test(t);
 }
 
+// أوامر بتتنفذ من غير أي موديل (حفظ/عرض). دي لازم تشتغل حتى لو كل مفاتيح الشات
+// في كولداون، وإلا المستخدم يلاقي «كل المفاتيح وصلت حدها» وهو بيسجل مشروع أو بطاقة.
+function deterministicCommandText(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t) return false;
+  if (explicitCommandText(text) || explicitDisplayCommand(text)) return true;
+  return /^(?:نسخي|كل\s+النسخ|النسخ|فهرس\s+النسخ|قراراتي|دفتر\s+القرارات|كل\s+القرارات|مشاريعي|المشاريع|كل\s+المشاريع|خرايطي|فهرس\s+الخرايط|افكاري|الأرشيف|البومي)\s*[؟?!.]*$/.test(t);
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9295,7 +9304,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // مفيش مفتاح شات متاح (كله في كولداون): بنقول الحقيقة فورًا بدل سلسلة محاولات فاشلة.
-  if (!attachments.length) {
+  // بس الأوامر اللي مش محتاجة موديل (حفظ/عرض) بتكمل لفرعها عادي.
+  if (!attachments.length && !deterministicCommandText(lastUserText)) {
     let chatReady = true;
     try { chatReady = candidatesFor(registry, 'chat', {}).length > 0; } catch (_) { chatReady = true; }
     if (!chatReady) {
