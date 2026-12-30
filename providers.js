@@ -44,16 +44,16 @@ const PROVIDERS = [
     name: 'Cloudflare Workers AI (نص)',
     keyEnv: 'CLOUDFLARE_API_TOKEN',
     accountIdEnv: 'CLOUDFLARE_ACCOUNT_ID',
-    // مقفول من مسار الشات: الحصة (١٠٬٠٠٠ نيورون) بقت للصور بس.
-    // لو احتجناه يوم كخطة أخيرة، شيل التعليق عن السطر اللي تحت.
-    capabilities: process.env.CLOUDFLARE_CHAT_ENABLED === '1' ? ['chat'] : [],
+    // خطة أخيرة بس: أولوية ٩٩٩ يعني مبيتستخدمش غير لما جوجل وOpenRouter وكل حاجة تفشل،
+    // عشان نيورونات Cloudflare تفضل للصور. (شيله خالص كان بيوقّع الشات في الأيام اللي جوجل فيها مخلص.)
+    capabilities: ['chat'],
     defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     modelFallbacks: ['@cf/meta/llama-3.1-8b-instruct'],
     modelEnv: 'CLOUDFLARE_CHAT_MODEL',
     baseUrl: 'https://api.cloudflare.com/client/v4/accounts',
     baseUrlEnv: 'CLOUDFLARE_BASE_URL',
     kind: 'cloudflare-ai-chat',
-    priority: 20,
+    priority: 999,
   },
   {
     id: 'groq-chat',
