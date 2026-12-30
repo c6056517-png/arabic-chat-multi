@@ -5576,9 +5576,16 @@ async function weatherAnswer(text) {
   try {
     const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + city.lat + '&longitude=' + city.lon +
       '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Africa%2FCairo&forecast_days=1';
-    const data = await (await fetch(url, { signal: AbortSignal.timeout(12000) })).json();
+    const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    const raw = await response.text();
+    let data = {};
+    try { data = JSON.parse(raw); } catch (_) { data = {}; }
     const cur = data && data.current;
-    if (!cur || typeof cur.temperature_2m !== 'number') return null;
+    if (!cur || typeof cur.temperature_2m !== 'number') {
+      try { console.log('[weather] bad payload status=' + response.status + ' body=' + raw.slice(0, 160)); } catch (_) {}
+      // بنقول الحقيقة بدل ما السؤال يسقط على «أكمّل البحث؟» وكأنه سؤال ويب.
+      return { reply: 'مش قادر أجيب الطقس دلوقتي (مصدر الطقس مردّش). جرّب بعد شوية.' };
+    }
     const desc = WEATHER_CODES[cur.weather_code] || 'حالة جوية غير معروفة';
     const max = data.daily && data.daily.temperature_2m_max && data.daily.temperature_2m_max[0];
     const min = data.daily && data.daily.temperature_2m_min && data.daily.temperature_2m_min[0];
