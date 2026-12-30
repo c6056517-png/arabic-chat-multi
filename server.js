@@ -570,6 +570,14 @@ function projectStepIntent(text) {
   return /(?:الخطوه\s+الجايه|الخطوة\s+الجاية|next\s+step)\s*(?:في)?\s*مشروع\s*([^:]{2,60})[:\-]\s*([\s\S]{3,140})/i.test(String(text || ''));
 }
 
+// «افتح موقع … على جهازي»: أمر تشغيل على متصفح المستخدم.
+const DEVICE_OPEN_RE = /^(?:افتح|روح\s+ل|شوف)\s+(?:موقع\s+|صفحة\s+)?(https?:\/\/[^\s]+|[a-z0-9-]+\.[a-z0-9.-]+)\s*(?:على|علي|في|فى)\s*جهازي/i;
+
+function deviceOpenIntent(text) {
+  const m = String(text || '').trim().match(DEVICE_OPEN_RE);
+  return m ? m[1] : '';
+}
+
 // ناقد أول ١٠ ثواني: سكريبت → تقييم الافتتاحية + بديلين.
 function hookCritiqueIntent(text) {
   const raw = String(text || '');
@@ -10017,7 +10025,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText) && !projectStepIntent(lastUserText) && !hookCritiqueIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText) && !projectStepIntent(lastUserText) && !hookCritiqueIntent(lastUserText) && !deviceOpenIntent(lastUserText)) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
@@ -12350,9 +12358,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // متصفح على جهاز المستخدم: «افتح موقع … على جهازي».
-  const deviceAsk = String(lastUserText || '').match(/^(?:افتح|روح\s+ل|شوف)\s+(?:موقع\s+|صفحة\s+)?(https?:\/\/[^\s]+|[a-z0-9-]+\.[a-z0-9.-]+)\s*(?:على|علي|علي\s+جهازي|في|فى)\s*جهازي/i);
-  if (deviceAsk) {
-    const rawTarget = deviceAsk[1];
+  const deviceTarget = deviceOpenIntent(lastUserText);
+  if (deviceTarget) {
+    const rawTarget = deviceTarget;
     const targetUrl = /^https?:\/\//i.test(rawTarget) ? rawTarget : 'https://' + rawTarget;
     const ownerKey = store.ownerOf(req);
     const paired = await store.getDeviceToken(ownerKey).catch(() => null);
