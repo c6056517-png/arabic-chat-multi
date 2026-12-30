@@ -511,6 +511,14 @@ async function noteSaved(owner, text, label) {
   return Boolean(result);
 }
 
+// أوامر صريحة بصيغة «كلمة: …» — ممنوع المسار العام ياخدها قبل فرعها،
+// لأن ده اللي كان بيخلي الاختصار والمشروع والبطاقة والخريطة يضيعوا.
+function explicitCommandText(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t) return false;
+  return /^(?:اختصار|شورت\s*كت|shortcut|مشروع|مشروع\s+جديد|بطاقه|بطاقة|كارت|خريطه|خريطة|احفظ\s+خريطه|احفظ\s+خريطة|احفظ\s+نسخه|احفظ\s+نسخة|فكره فيديو|فكرة فيديو|سجل\s+قرار|قرار)\s*[:：]/.test(t);
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9584,7 +9592,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText)) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
