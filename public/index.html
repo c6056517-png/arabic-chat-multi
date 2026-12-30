@@ -1553,7 +1553,7 @@
       // الاقتباس جزء من الرسالة، فبنضيف النص بعده من غير ما نمسحه.
       bubble.appendChild(document.createTextNode(text));
     } else {
-      bubble.textContent = text;
+      paintBubble(bubble, text);
     }
     if (role !== 'user') enableTapWords(bubble);
     row.appendChild(bubble);
