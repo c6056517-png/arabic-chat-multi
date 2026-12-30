@@ -4927,6 +4927,8 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
   }
   if (current.length) blocks.push(current);
   const capped = blocks.slice(0, 25);
+  // مسار مستقل عن /api/chat، فمفيش workController هنا: مؤقت خاص بكل بلوك.
+  const proofTimeout = new AbortController();
   const errors = [];
   let blocksChecked = 0;
   for (const block of capped) {
@@ -4942,7 +4944,7 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
           'ارجع JSON بس بالشكل: {"errors":[{"page":رقم,"line":رقم,"wrong":"النص الغلط بالحرف","right":"التصحيح","type":"إملائي|نحوي|ترقيم","note":"سبب قصير جدًا"}]}. ' +
           'قواعد: ما تبلغش عن كلام سليم، وما تخترعش أخطاء عشان تكتر. لو السطر سليم متذكرش حاجة عنه. ' +
           'الهمزات والتاء المربوطة والألف المقصورة والتنوين والفواصل بين الجمل هي أولوية. من غير أي كلام بره الـJSON.',
-        signal: workController.signal,
+        signal: proofTimeout.signal,
       }),
       emptyMessage: '',
       allFailedMessage: '',
