@@ -13124,7 +13124,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const script = await buildScript(scriptReq.topic, attachments, workController.signal).catch(() => null);
     if (script && script.text) {
       const used = script.used || {};
-      const footer = '\n\n— اتكتب بقواعد الفريق: ' + (used.rules || 0) + ' قاعدة، ' + (used.hooks || 0) + ' صيغة هوك' + ((used.examples || 0) ? '، و' + used.examples + ' سكريبت معتمد' : ' (مفيش سكريبتات معتمدة متسجلة لسه)') + '.';
+      // عدّادات القواعد والهوكات داخلية: كانت بتطلع للمستخدم في آخر الرد وتفضح قواعد الشغل.
+      const footer = '';
       // نسخ السكريبت: كل مرة بتتكتب نسخة جديدة بتتحفظ بتاريخها (بند ٢٦).
       let versionLabel = '';
       if (store.enabled()) {
