@@ -708,7 +708,10 @@ function chatQuotaMessage(registryList) {
   } catch (_) {}
   if (soonest && soonest > Date.now()) {
     const when = new Date(soonest).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' });
-    return 'كل المفاتيح وصلت حدها دلوقتي. أقرب مفتاح يرجع حوالي ' + when + '. مش هخمّن رد مكانه.';
+    // الوقت بيفضل يتأخر كل ما نحاول، فبنقول الحقيقة الكاملة: الحصة اليومية بترجع ٢ صباحًا.
+    return 'كل المفاتيح وصلت حدها دلوقتي. أقرب مفتاح بيرجع حوالي ' + when + '، '
+      + 'ولو الوقت ده فضل يتأخر معناها إن الحصة المجانية اليومية خلصت وبترجع بعد نص الليل UTC (٢ صباحًا بتوقيت القاهرة). '
+      + 'مش هخمّن رد مكانه.';
   }
   return 'الشات مش جاهز دلوقتي. جرّب بعد شوية.';
 }
