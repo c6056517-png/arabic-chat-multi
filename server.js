@@ -5,6 +5,7 @@
 // كل مسار بيشتغل لو فيه مزوّد متاح، وإلا بيرجّع رسالة عربية واضحة من غير كراش.
 
 const crypto = require('crypto');
+const intents = require('./lib/intents');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -9783,7 +9784,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // مفيش مفتاح شات متاح (كله في كولداون): بنقول الحقيقة فورًا بدل سلسلة محاولات فاشلة.
   // بس الأوامر اللي مش محتاجة موديل (حفظ/عرض) بتكمل لفرعها عادي.
-  if (!attachments.length && !deterministicCommandText(lastUserText)) {
+  if (!attachments.length && !deterministicCommandText(lastUserText) && !deviceOpenIntent(lastUserText)
+      && !(intents && intents.extraModelFreeIntent && intents.extraModelFreeIntent(lastUserText))) {
     let chatReady = true;
     try { chatReady = candidatesFor(registry, 'chat', {}).length > 0; } catch (_) { chatReady = true; }
     if (!chatReady) {
