@@ -5250,10 +5250,28 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
   }
   const provider = candidatesFor(registry, 'image').find((item) => item.kind === 'cloudflare-image' && item.configured);
   if (!provider) throw new ApiError(503, 'مفيش مزوّد صور متظبط على السيرفر.');
-  const out = await adapters.image(provider, { prompt });
+  // الموديل (flux-schnell) بيتبع الوصف الإنجليزي أحسن بكتير، فبنترجم العربي الأول.
+  let promptForModel = prompt;
+  if (/[\u0600-\u06FF]/.test(prompt)) {
+    const tr = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (providerItem) => adapters.chat(providerItem, {
+        messages: [{ role: 'user', content: prompt }],
+        attachments: [],
+        system: 'Translate the Arabic image description into one short English image prompt. Return only the English prompt, no quotes, no explanation.',
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const en = String((tr && tr.result) || '').trim().replace(/^["']|["']$/g, '');
+    if (en && /[a-zA-Z]/.test(en)) promptForModel = en.slice(0, 400);
+  }
+  const out = await adapters.image(provider, { prompt: promptForModel });
   if (!out || !out.dataUrl) throw new ApiError(502, 'مقدرتش أطلع الصورة، جرّب تاني.');
   try { console.log('[figure] ok used=' + usage.used + '/' + FIGURE_DAILY_CAP); } catch (_) {}
-  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP });
+  res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel });
 }));
 
 app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
