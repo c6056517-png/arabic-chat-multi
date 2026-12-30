@@ -543,6 +543,14 @@ function explicitCommandText(text) {
   return /^(?:اختصار|شورت\s*كت|shortcut|مشروع|مشروع\s+جديد|بطاقه|بطاقة|كارت|خريطه|خريطة|احفظ\s+خريطه|احفظ\s+خريطة|احفظ\s+نسخه|احفظ\s+نسخة|فكره فيديو|فكرة فيديو|سجل\s+قرار|قرار)\s*[:：]/.test(t);
 }
 
+// أوامر عرض ليها فرع خاص بعد المسار العام (بطاقات المراجعة): لازم المسار العام يتنحى
+// عنها، وإلا الكلمة لوحدها تروح للموديل وترد رد عام.
+function explicitDisplayCommand(text) {
+  const t = reminders.normalize(String(text || '')).trim();
+  if (!t) return false;
+  return /^(?:بطاقاتي|راجع\s+بطاقاتي|راجعلي\s+البطاقات|بطاقات\s+المراجعه|كروت\s+المراجعه)$/.test(t);
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -9619,7 +9627,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText)) {
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText)) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
@@ -11722,7 +11730,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       provider_name: 'ميكي',
     });
   }
-  if (/(راجع بطاقاتي|بطاقات المراجعه|بطاقات المراجعة|راجعلي البطاقات|كروت المراجعه|كروت المراجعة)/.test(reminders.normalize(String(lastUserText || '')))) {
+  if (/(راجع بطاقاتي|^بطاقاتي$|بطاقات المراجعه|راجعلي البطاقات|كروت المراجعه)/.test(reminders.normalize(String(lastUserText || '')).trim())) {
     const cards = {};
     (memory.notes || []).forEach((note) => {
       const parts = String(note).split('|');
