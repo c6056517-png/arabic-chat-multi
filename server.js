@@ -472,6 +472,19 @@ async function classifyMessage(text) {
 const IMAGE_CLAIM = /(الصور?\s*(?:اهي|اهيه|أهي|أهيه|جاهزه|جاهزة|وصلت|اتبعتت|بعتهالك)|بعتلك\s+(?:الصور|الصوره|الصورة)|هاهي\s+الصور|حقك\s+عليا[\s\S]{0,30}الصور)/;
 const IMAGE_PLACEHOLDER = /\[[^\]]{0,80}(?:توليد|صوره|صورة|صور|prompt)[^\]]{0,80}\]|\{[^}]{0,80}(?:توليد|صوره|صورة|صور)[^}]{0,80}\}/gi;
 
+// موديلات مجانية أحيانًا بتحشر حروف صينية جوه رد عربي («背景 بسيط») — ده بيبان مكسور.
+function stripForeignScripts(reply) {
+  const out = String(reply || '');
+  if (!/[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/.test(out)) return out;
+  const cleaned = out
+    .replace(/[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]+/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\|\s*\|/g, '|')
+    .trim();
+  try { console.log('[guard] stripped foreign script from reply'); } catch (_) {}
+  return cleaned;
+}
+
 function guardImageClaims(reply, hasImage) {
   let out = String(reply || '');
   out = out.replace(IMAGE_PLACEHOLDER, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -1003,6 +1016,9 @@ function detectFileIntent(text) {
   const t = reminders.normalize(raw);
   // «ورقة مراجعة» طلب مذاكرة مش طلب ملف، حتى لو فيه كلمة «ملف» جوه الجملة.
   if (/(ورقه|ورقة)/.test(t) && /(مراجعه|مراجعة)/.test(t)) return null;
+  // «اسأل الملف ...» سؤال عن ملف، مش طلب إنشاء ملف —
+  // كان بيعمل إكسل باسم الجملة كلها.
+  if (/^(?:اسال|اسئل|اسأل)\s*(?:لي|لى)?\s*(?:الملف|المستند)/.test(t)) return null;
   if (!FILE_VERBS.test(t)) return null;
   if (!/(ملف|ملفا|pdf|docx|word|excel|xlsx|اكسل|إكسل|بوربوينت|pptx|عرض تقديمي|csv)/i.test(t)) return null;
   let format = 'pdf';
@@ -8805,7 +8821,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     try {
       if (event && typeof event.reply === 'string') {
         const hasImage = Boolean(event.image || (Array.isArray(event.images) && event.images.length));
-        const guardedImage = guardImageClaims(event.reply, hasImage);
+        const guardedImage = stripForeignScripts(guardImageClaims(event.reply, hasImage));
         if (guardedImage !== event.reply) event = Object.assign({}, event, { reply: guardedImage });
       }
     } catch (_) {}
