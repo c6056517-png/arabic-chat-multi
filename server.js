@@ -12230,7 +12230,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
     const wanted = /(خلص)/.test(ideaStatus[2]) ? 'خلصت' : (/(شغال)/.test(ideaStatus[2]) ? 'شغال عليها' : (/(مؤجل)/.test(ideaStatus[2]) ? 'مؤجلة' : 'جديدة'));
     const body = String(target).replace(/^فكرة:\s*/, '').replace(/^\[[^\]]*\]\s*\([^)]*\)\s*/, '').slice(0, 60);
-    await withStoreTimeout(store.addMemoryNote(memoryOwner, ('حالة فكرة: ' + body + ' = ' + wanted).slice(0, 150)), 5000, 'addMemoryNote(idea-status)').catch(() => false);
+    // ممنوع نقول «بقت خلصت» وإحنا مش متأكدين إن الحالة اتكتبت فعلًا.
+    const statusSaved = await withStoreTimeout(store.addMemoryNote(memoryOwner, ('حالة فكرة: ' + body + ' = ' + wanted).slice(0, 150)), 6000, 'addMemoryNote(idea-status)').catch(() => false);
+    if (!statusSaved) {
+      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    }
     return finish({ done: true, reply: 'تمام، «' + body + '» بقت ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
   }
 
