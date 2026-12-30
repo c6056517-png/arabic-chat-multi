@@ -4948,7 +4948,9 @@ app.post('/api/proofread', asyncRoute(async (req, res) => {
       allFailedMessage: '',
     }).catch(() => null);
     const raw = String((done && done.result) || '').trim();
+    try { console.log('[proof] raw len=' + raw.length + ' head=' + raw.slice(0, 160).replace(/\n/g, ' ')); } catch (_) {}
     const parsed = raw ? parseJsonObject(raw) : null;
+    try { console.log('[proof] parsed=' + (parsed ? (Array.isArray(parsed.errors) ? 'errors:' + parsed.errors.length : 'no-errors-key') : 'null')); } catch (_) {}
     if (parsed && Array.isArray(parsed.errors)) {
       blocksChecked += 1;
       parsed.errors.forEach((item) => {
