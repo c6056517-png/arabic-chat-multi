@@ -1335,7 +1335,8 @@ function scriptVersionCommand(text) {
   const raw = String(text || '').trim();
   const t = reminders.normalize(raw);
   const latin = (v) => String(v || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-  if (/^(نسخي|النسخ بتاعتي|نسخ السكريبت|فهرس النسخ)$/.test(t.trim())) return { action: 'list' };
+  // صيغ كتير بيسأل بها المستخدم عن نسخه: «وريني نسخ السكريبت بتاعي»، «كل النسخ»، «النسخ اللي عندي».
+  if (/^(?:وريني\s+|اعرض\s+|هات\s+|شوف\s+)?(?:كل\s+)?(?:نسخي|النسخ|نسخ|النسخ\s+بتاعتي|نسخ\s+بتاعتي|نسخ\s+السكريبت|نسخ\s+السكريبت\s+بتاعي|نسخ\s+السكريبت\s+بتاعتي|فهرس\s+النسخ)(?:\s+بتاعي|\s+بتاعتي|\s+اللي\s+عندي)?\s*[؟?!.]*$/.test(t.trim())) return { action: 'list' };
   const restore = /(?:رجّع|رجع|ارجع ل|استرجع)\s*(?:نسخه|نسخة)\s*(\d{1,2})/.exec(latin(t));
   if (restore) return { action: 'restore', n: Number(restore[1]) };
   const compare = /(?:قارن)\s*(?:نسخه|نسخة)\s*(\d{1,2})\s*(?:و|مع)\s*(\d{1,2})/.exec(latin(t));
