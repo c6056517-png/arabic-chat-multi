@@ -3568,6 +3568,9 @@ async function buildCards(intent, attachments) {
 const QUIZ_WORDS = /(كويز|اختبرني|امتحن|امتحني|اختبار|اسئله|أسئلة)/;
 
 function quizIntent(text) {
+  // «اعمل اختصار اسمه حول المحاضرة لأسئلة» مش طلب كويز — هو طلب اختصار،
+  // وكان بيتمسك بفرع الكويز قبل ما يوصل لفرع الاختصارات.
+  if (/(اختصار|شورت\s*كت|shortcut)/i.test(String(text || ''))) return null;
   const t = reminders.normalize(text);
   if (!t) return null;
   const strong = /(كويز|اختبرني|امتحن|امتحني)/.test(t);
@@ -5471,7 +5474,7 @@ function translateSummary(name, result, target) {
   if (stats.bullets) bits.push(stats.bullets + ' نقطة');
   if (stats.numbered) bits.push(stats.numbered + ' سطر مرقّم');
   if (stats.tableRows) bits.push(stats.tableRows + ' صف جدول');
-  const head = 'ترجمة «' + name + '» لل' + target + ' — التنسيق زي الأصل' + (bits.length ? ' (' + bits.join('، ') + ').' : '.');
+  const head = 'ترجمة «' + name + '» إلى ' + target + ' — التنسيق زي الأصل' + (bits.length ? ' (' + bits.join('، ') + ').' : '.');
   const lines = [head];
   if (result.keptOriginal.length) lines.push('في ' + result.keptOriginal.length + ' جزء ماقدرتش أترجمه وسيبته زي ما هو — أقلّ من كده ما ينفعش أسلّمه كإني مترجمه.');
   if (result.capped) lines.push('الملف أطول من كده (' + result.total + ' جزء) — ترجمت أول ' + result.capUsed + ' جزء، وقوللي وأنا أكمل الباقي.');
