@@ -5214,6 +5214,17 @@ app.get('/api/google/callback', asyncRoute(async (req, res) => {
   res.redirect('/?youtube=connected');
 }));
 
+// تخزين مفتاح مسار الرسم في الداتابيز بدل متغيرات البيئة (المتغيرات مش بتوصل للـinstance).
+app.post('/api/figure/key', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
+  const value = String((req.body && req.body.key) || '').trim();
+  if (value.length < 20) throw new ApiError(400, 'المفتاح قصير — ٢٠ حرف على الأقل.');
+  const saved = await store.setFigureKey(value).catch(() => false);
+  if (!saved) throw new ApiError(503, 'مش قادر أحفظ المفتاح دلوقتي.');
+  res.json({ ok: true, len: value.length });
+}));
+
 // ---------- مسار رسم لكعبر (وكيل الرسم): صورة من نفس حساب Cloudflare، بحد يومي منفصل ----------
 // الحصة على Cloudflare (Neurons) واحدة للحساب كله، فبنحط سقف يومي صغير لصور كعبر
 // عشان ميكي ومستخدميه يفضل لهم نصيب. المفتاح في FIGURE_KEY، ولو مش متظبط المسار مقفول.
@@ -5223,8 +5234,8 @@ try {
   console.log('[figure] boot key=' + (fk ? ('yes len=' + fk.length + ' head=' + fk.slice(0, 3)) : 'no'));
 } catch (_) {}
 app.post('/api/figure/render', asyncRoute(async (req, res) => {
-  const secret = String(process.env.FIGURE_KEY || '');
-  if (!secret) throw new ApiError(503, 'FIGURE_KEY مش متظبط على السيرفر.');
+  const secret = String(process.env.FIGURE_KEY || '') || await store.getFigureKey().catch(() => '');
+  if (!secret) throw new ApiError(503, 'مفتاح مسار الرسم مش متظبط على السيرفر.');
   const given = String((req.headers && req.headers['x-figure-key']) || (req.body && req.body.key) || '');
   if (given !== secret) throw new ApiError(401, 'مفتاح غلط.');
   const prompt = String((req.body && req.body.prompt) || '').trim().slice(0, 600);
