@@ -4880,6 +4880,94 @@ app.post('/api/auth/google', asyncRoute(async (req, res) => {
   });
 }));
 
+// ---------- مدقق الكتب: PDF بنص → أخطاء إملائية/نحوية بالصفحة والسطر + نسخة مصححة ----------
+const PROOF_MAX_PAGES = 40;
+const PROOF_CHUNK_LINES = 35;
+
+app.post('/api/proofread', asyncRoute(async (req, res) => {
+  const base64 = String((req.body && (req.body.base64 || req.body.dataUri || req.body.file)) || '');
+  if (!base64 || base64.length < 100) throw new ApiError(400, 'محتاج ملف الكتاب نفسه (PDF) عشان أدققه.');
+  let extracted = null;
+  try {
+    extracted = await sourceCheck.extractPdfLines(base64);
+  } catch (error) {
+    throw new ApiError(422, 'مقدرتش أقرا الملف ده كـPDF. اتأكد إنه PDF سليم.');
+  }
+  const allPages = (extracted && extracted.pages) || [];
+  const pages = allPages.slice(0, PROOF_MAX_PAGES);
+  const lineCount = pages.reduce((n, page) => n + ((page.lines && page.lines.length) || 0), 0);
+  if (!lineCount) throw new ApiError(422, 'الملف ده مفيهوش نص قابل للتحديد (غالبًا صورة ممسوحة). محتاج PDF بنص.');
+  // بنجمّع السطور في بلوكات صغيرة: الموديل بيدقق أحسن على نص قصير، والخطأ بيرجع برقم السطر.
+  const blocks = [];
+  let current = [];
+  for (const page of pages) {
+    (page.lines || []).forEach((line, index) => {
+      current.push({ page: page.page, line: index + 1, text: String(line || '') });
+      if (current.length >= PROOF_CHUNK_LINES) { blocks.push(current); current = []; }
+    });
+  }
+  if (current.length) blocks.push(current);
+  const capped = blocks.slice(0, 25);
+  const errors = [];
+  for (const block of capped) {
+    const numbered = block.map((item) => '[' + item.page + ':' + item.line + '] ' + item.text).join('\n');
+    const done = await runWithFallback({
+      registry,
+      capability: 'chat',
+      attachments: [],
+      run: (provider) => adapters.chat(provider, {
+        messages: [{ role: 'user', content: numbered }],
+        attachments: [],
+        system: 'انت مدقق لغوي عربي صارم. هتجيلك سطور مرقّمة بالشكل [صفحة:سطر]. ' +
+          'ارجع JSON بس بالشكل: {"errors":[{"page":رقم,"line":رقم,"wrong":"النص الغلط بالحرف","right":"التصحيح","type":"إملائي|نحوي|ترقيم","note":"سبب قصير جدًا"}]}. ' +
+          'قواعد: ما تبلغش عن كلام سليم، وما تخترعش أخطاء عشان تكتر. لو السطر سليم متذكرش حاجة عنه. ' +
+          'الهمزات والتاء المربوطة والألف المقصورة والتنوين والفواصل بين الجمل هي أولوية. من غير أي كلام بره الـJSON.',
+        signal: workController.signal,
+      }),
+      emptyMessage: '',
+      allFailedMessage: '',
+    }).catch(() => null);
+    const raw = String((done && done.result) || '').trim();
+    const parsed = raw ? parseJsonObject(raw) : null;
+    if (parsed && Array.isArray(parsed.errors)) {
+      parsed.errors.forEach((item) => {
+        const wrong = String((item && item.wrong) || '').trim();
+        const right = String((item && item.right) || '').trim();
+        if (!wrong || !right || wrong === right) return;
+        errors.push({
+          page: Number(item.page) || 0,
+          line: Number(item.line) || 0,
+          wrong: wrong.slice(0, 120),
+          right: right.slice(0, 120),
+          type: String((item.type || '')).slice(0, 20),
+          note: String((item.note || '')).slice(0, 160),
+        });
+      });
+    }
+  }
+  // نسخة مصححة: بنطبّق التصحيحات على السطور بنفس ترتيبها.
+  const correctedLines = [];
+  pages.forEach((page) => {
+    correctedLines.push('— صفحة ' + page.page + ' —');
+    (page.lines || []).forEach((line, index) => {
+      let text = String(line || '');
+      errors.filter((e) => e.page === page.page && e.line === index + 1).forEach((e) => {
+        if (text.indexOf(e.wrong) >= 0) text = text.split(e.wrong).join(e.right);
+      });
+      correctedLines.push(text);
+    });
+  });
+  res.json({
+    ok: true,
+    pages: pages.length,
+    totalPages: (extracted && extracted.pageCount) || allPages.length,
+    truncated: allPages.length > pages.length || blocks.length > capped.length,
+    lines: lineCount,
+    errors: errors,
+    corrected: correctedLines.join('\n'),
+  });
+}));
+
 // ---------- ربط حساب جوجل (يوتيوب) ----------
 // ده محتاج عميل OAuth من Google Cloud: GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET،
 // والـ redirect URI مسجل عند جوجل. من غيرهم بنقول الحقيقة بدل ما نوعد بحاجة.
