@@ -4899,6 +4899,93 @@ app.post('/api/auth/google', asyncRoute(async (req, res) => {
   });
 }));
 
+// ---------- متصفح على جهاز المستخدم ----------
+// السيرفر مابيشغّلش متصفح (الخطة المجانية مش هتستحمل). اللي بيحصل: وكيل صغير
+// على جهاز المستخدم بيسحب الأوامر من هنا وينفّذها ويرجّع النتيجة والصورة.
+const deviceQueues = new Map();   // owner -> [command]
+const deviceWaits = new Map();    // commandId -> {resolve, timer}
+
+function devicePush(owner, command) {
+  const list = deviceQueues.get(owner) || [];
+  list.push(command);
+  deviceQueues.set(owner, list);
+}
+
+function deviceNext(owner) {
+  const list = deviceQueues.get(owner) || [];
+  if (!list.length) return null;
+  const command = list.shift();
+  deviceQueues.set(owner, list);
+  return command;
+}
+
+app.post('/api/device/pair', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  const owner = user ? 'u:' + user.sub : store.ownerOf(req);
+  const token = crypto.randomBytes(18).toString('base64url');
+  const saved = await store.setDeviceToken(owner, token).catch(() => false);
+  if (!saved) throw new ApiError(503, 'مقدرتش أحفظ مفتاح الجهاز دلوقتي. جرّب تاني.');
+  res.json({ ok: true, token: token });
+}));
+
+app.get('/api/device/next', asyncRoute(async (req, res) => {
+  const owner = await store.getDeviceOwner(String((req.query && req.query.token) || '')).catch(() => null);
+  if (!owner) throw new ApiError(401, 'مفتاح الجهاز مش صح.');
+  const deadline = Date.now() + 25000;
+  let command = deviceNext(owner);
+  while (!command && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    command = deviceNext(owner);
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  if (!command) return res.json({ ok: true, command: null });
+  res.json({ ok: true, command: command });
+}));
+
+app.post('/api/device/result', asyncRoute(async (req, res) => {
+  const owner = await store.getDeviceOwner(String((req.body && req.body.token) || '')).catch(() => null);
+  if (!owner) throw new ApiError(401, 'مفتاح الجهاز مش صح.');
+  const id = String((req.body && req.body.id) || '');
+  const waiter = deviceWaits.get(id);
+  if (!waiter) return res.json({ ok: true, ignored: true });
+  deviceWaits.delete(id);
+  try { clearTimeout(waiter.timer); } catch (_) {}
+  waiter.resolve({
+    ok: Boolean(req.body && req.body.ok),
+    text: String((req.body && req.body.text) || '').slice(0, 4000),
+    screenshot: String((req.body && req.body.screenshot) || ''),
+    url: String((req.body && req.body.url) || ''),
+    error: String((req.body && req.body.error) || ''),
+  });
+  res.json({ ok: true });
+}));
+
+app.post('/api/device/run', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  const owner = user ? 'u:' + user.sub : store.ownerOf(req);
+  const paired = await store.getDeviceToken(owner).catch(() => null);
+  if (!paired) throw new ApiError(409, 'جهازك مش مربوط لسه. شغّل وكيل ميكي على جهازك مرة واحدة (المفتاح من /api/device/pair) وبعدها أقدر أفتح المواقع عليه.');
+  const action = String((req.body && req.body.action) || 'open');
+  if (!['open', 'click', 'type', 'read'].includes(action)) throw new ApiError(400, 'أمر غير معروف.');
+  const command = {
+    id: 'cmd-' + crypto.randomBytes(8).toString('hex'),
+    action: action,
+    url: String((req.body && req.body.url) || '').slice(0, 600),
+    selector: String((req.body && req.body.selector) || '').slice(0, 300),
+    text: String((req.body && req.body.text) || '').slice(0, 500),
+  };
+  const result = new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      deviceWaits.delete(command.id);
+      resolve({ ok: false, error: 'الجهاز مردش في الوقت (يمكن مفتوح ولا مشغول).' });
+    }, 45000);
+    deviceWaits.set(command.id, { resolve, timer });
+  });
+  devicePush(owner, command);
+  const out = await result;
+  res.json(Object.assign({ ok: Boolean(out.ok) }, out));
+}));
+
 // ---------- مدقق الكتب: PDF بنص → أخطاء إملائية/نحوية بالصفحة والسطر + نسخة مصححة ----------
 const PROOF_MAX_PAGES = 40;
 const PROOF_CHUNK_LINES = 35;
