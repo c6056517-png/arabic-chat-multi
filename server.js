@@ -157,6 +157,12 @@ function stripTrailingNameAsk(reply, userText) {
 // في النداءات العادية ٣٠ ثانية — الرد يطلع بسرعة بدل ما يعلّق المستخدم.
 let storeBreakerUntil = 0;
 let storeTimeoutStreak = 0;
+// القاعدة المجانية (Neon) بتعلّق الكومبيوت لما مفيش استخدام، وأول استعلام بعد كده
+// بياخد ثواني. طول ما لسه مفيش نداء ناجح من أول تشغيل، بنعتبر القاعدة «باردة»
+// وبنوسّع مهل الحفظ بدل ما نضيّع أول رسالة بعد النوم.
+let dbWarm = false;
+function storeSaveAttemptMs() { return dbWarm ? 6000 : 12000; }
+function storeSaveBudget() { return dbWarm ? 20000 : 45000; }
 
 function withStoreTimeout(promise, ms, label) {
   const limit = Number.isFinite(ms) && ms > 0 ? ms : 4000;
@@ -167,6 +173,7 @@ function withStoreTimeout(promise, ms, label) {
   return Promise.race([
     Promise.resolve(promise).then((value) => {
       storeTimeoutStreak = 0;
+      dbWarm = true;
       return value;
     }).catch((error) => {
       console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
@@ -341,7 +348,9 @@ function dbPing() {
   try {
     if (store && typeof store.keepalive === 'function') {
       const result = store.keepalive();
-      if (result && typeof result.catch === 'function') result.catch(() => {});
+      if (result && typeof result.then === 'function') {
+        result.then((ok) => { if (ok) dbWarm = true; }).catch(() => {});
+      } else if (result && typeof result.catch === 'function') result.catch(() => {});
     }
   } catch (error) {
     console.warn('[store] keepalive error:', error && error.message);
@@ -353,6 +362,14 @@ store
   .catch((error) => console.warn('قاعدة البيانات مش جاهزة:', error && error.message));
 // قاعدة البيانات المجانية بتنام لو مفيش استخدام: نبضة كل ٤ دقايق بتخليها صاحية.
 setInterval(dbPing, 4 * 60 * 1000);
+// وأول ٥ دقايق بعد أي تشغيل بنضرب نبضة كل ١٥ ثانية، عشان القاعدة تصحى قبل ما
+// أول رسالة توصل بدل ما الرسالة هي اللي تدفع التمن.
+let bootPings = 0;
+const bootWarm = setInterval(() => {
+  bootPings += 1;
+  dbPing();
+  if (bootPings >= 20) clearInterval(bootWarm);
+}, 15000);
 
 const registry = buildRegistry(process.env);
 // آخر سؤال اتسأل عن مواصفات جدول، عشان الرد اللي بعده يكمّل عليه.
@@ -8856,15 +8873,15 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', 6000);
-      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', 6000);
+      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', storeSaveAttemptMs());
+      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', storeSaveAttemptMs());
       if (!convId) return;
       // كنا بنجيب كل المحادثات بس عشان نعرف هل دي جديدة — استعلام تقيل على كل رسالة.
       // بقى UPDATE واحد بيغيّر العنوان لو لسه افتراضي.
       await withStoreTimeout(store.renameIfDefault(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameIfDefault');
     })();
     // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
-    return withStoreTimeout(save, 20000, 'saveHistory').catch((error) => {
+    return withStoreTimeout(save, storeSaveBudget(), 'saveHistory').catch((error) => {
       try {
         console.log('[store] saveHistory FAILED owner=' + String(owner).slice(0, 24) +
           ' conv=' + String(convId || '-').slice(0, 24) +
