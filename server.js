@@ -7351,6 +7351,8 @@ function knowledgeOnlyNote(text, reply, sources) {
   // الردود القصيرة (تحية، تأكيد، سؤال توضيح) مش محتاجة مصدر.
   if (!out || out.length < 140) return '';
   if (/من معرفتي|اللي عملته|المصدر:|مش هخمّن|مش متأكد|معلش/.test(out)) return '';
+  // رد بينتهي بسؤال = إحنا بنسأل المستخدم مش بنأكد معلومة، فالسطر مش في مكانه.
+  if (/[؟?]\s*$/.test(out.trim())) return '';
   const t = reminders.normalize(String(text || '')).replace(/[؟?!.،\s]/g, '');
   if (!t) return '';
   if (/^(ازيك|إزيك|هاي|هلا|اهلا|السلام|سلام|صباح|مساء|شكرا|تمام|ماشي|يلا|عامل|اخبارك|تصبح|باي)/.test(t)) return '';
