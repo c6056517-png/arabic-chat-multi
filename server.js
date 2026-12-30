@@ -400,9 +400,37 @@ const INTENT_SYSTEM = [
   '- لو مش متأكد إن الرسالة مفهومة، استخدم "غير_واضح" بدل ما تخمّن موضوع.',
 ].join('\n');
 
+// كل رسالة كانت بتكلّف نداء موديل زيادة للتصنيف (وأحيانًا اتنين).
+// الحصة المجانية ضيقة، فبنقلل الاستهلاك من غير ما نغيّر السلوك:
+// تحية واضحة بتتصنف محليًا، ونفس النص المتكرر بيتاخد من الكاش.
+const CLASSIFY_CACHE = new Map();
+const CLASSIFY_CACHE_MAX = 300;
+const PLAIN_GREETING = /^(?:السلام\s+عليكم|سلام\s+عليكم|اهلا|أهلا|اهلاً|أهلاً|هاي|هلا|هالو|صباح\s+الخير|صباح\s+النور|مساء\s+الخير|مساء\s+النور|شكرا|شكرًا|شكراً|تسلم|تسلمي|تمام|ماشي|اوك|أوك|اوكي|ok|okay|hi|hello|hey)[\s!.,،؟?]*$/i;
+
+function classifyCacheGet(key) {
+  if (!CLASSIFY_CACHE.has(key)) return null;
+  const value = CLASSIFY_CACHE.get(key);
+  CLASSIFY_CACHE.delete(key);
+  CLASSIFY_CACHE.set(key, value);
+  return value;
+}
+
+function classifyCacheSet(key, value) {
+  if (CLASSIFY_CACHE.has(key)) CLASSIFY_CACHE.delete(key);
+  CLASSIFY_CACHE.set(key, value);
+  if (CLASSIFY_CACHE.size > CLASSIFY_CACHE_MAX) {
+    const oldest = CLASSIFY_CACHE.keys().next();
+    if (!oldest.done) CLASSIFY_CACHE.delete(oldest.value);
+  }
+}
+
 async function classifyMessage(text) {
   const clean = String(text || '').trim();
   if (!clean) return null;
+  if (PLAIN_GREETING.test(clean)) return { action: 'سؤال_عام', topic: '', name: '' };
+  const cacheKey = reminders.normalize(clean).slice(0, 400);
+  const cached = classifyCacheGet(cacheKey);
+  if (cached) return cached;
   const outcome = await runWithFallback({
     registry,
     capability: 'chat',
@@ -430,11 +458,13 @@ async function classifyMessage(text) {
     else if (/غير|مش فاهم|مبهم/.test(action)) action = 'غير_واضح';
     else action = 'سؤال_عام';
   }
-  return {
+  const result = {
     action,
     topic: String(parsed.topic || '').slice(0, 200),
     name: safeName(String(parsed.name || '')),
   };
+  classifyCacheSet(cacheKey, result);
+  return result;
 }
 
 // ---------- حماية وعد الصورة ----------
@@ -9315,8 +9345,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let aiIntent = null;
   if (!attachments.length) {
     aiIntent = await classifyMessage(lastUserText);
-    if (!aiIntent) aiIntent = await classifyMessage(lastUserText);   // محاولة تانية قبل ما نستسلم
-    // لو التصنيف فشل خالص، الافتراضي إننا نتكلم عادي — مش إننا نمشي في مسار كلمات مفتاحية.
+    // محاولة تانية فورية كانت بتاكل نداء كامل من الحصة المجانية. لو فشلت مرة،
+    // الافتراضي إننا نتكلم عادي — مش إننا نمشي في مسار كلمات مفتاحية.
     if (!aiIntent) aiIntent = { action: 'سؤال_عام', topic: '', name: '' };
     try {
       console.log('[ai] action=' + (aiIntent ? aiIntent.action : 'null') + ' name=' + (aiIntent ? aiIntent.name : '') + ' msg=' + String(lastUserText).slice(0, 80));
