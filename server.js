@@ -180,8 +180,8 @@ function withStoreTimeout(promise, ms, label) {
         storeBreakerUntil = Date.now() + 8000;
         storeTimeoutStreak = 0;
         console.warn('[store] breaker open for 30s');
-        // البول نفسه هو المشكلة مش القاعدة: نفتح بول نضيف بدل ما نستنى اتصال ميت.
-        try { if (typeof store.resetPool === 'function') store.resetPool(label); } catch (_) {}
+        // ملاحظة: قفل البول هنا كان بيقطع الطلبات الشغالة ويسبّب سلسلة timeouts،
+        // فاتشال. قفل البول بقى بس في حالة اتصال ميت مؤكد (healthyQuery).
       }
       resolve(null);
     }, limit)),
