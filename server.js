@@ -5132,7 +5132,13 @@ function translateIntent(text) {
     if (!words.length) return true;
     return words.every((word) => fillerWord.test(word) || targetWord.test(word));
   };
-  const bodyLines = body.split(/\n/);
+  // كلام الطلب اللي بيفضل ملزوق في النص: «مع الحفاظ على العناوين»، «للنص ده».
+  // كان بيتبعت للموديل كأنه جزء من النص، فكان بيترجمه ويطلع كلام مخلوط.
+  const scrubbed = body
+    .replace(/(?:مع|بنفس|بنفس\s+نفس)?\s*الحفاظ\s+على\s+(?:العناوين|التنسيق|التنسيقه|الشكل|التنسيق\s+والعناوين)/g, ' ')
+    .replace(/^\s*(?:للنص|النص|الكلام|الملف)\s+(?:ده|دي|دا)\s*/i, '')
+    .replace(/[ \t]{2,}/g, ' ');
+  const bodyLines = scrubbed.split(/\n/);
   while (bodyLines.length && instructionOnly(bodyLines[0])) bodyLines.shift();
   const cleanBody = bodyLines.join('\n').trim();
   // ممكن الطلب كله يكون «ترجملي الملف ده» — ساعتها مفيش نص، والمرفق هو اللي بيتترجم.
@@ -11844,6 +11850,17 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // اختصارات مخصصة (بند ٣٢): «اختصار: كلمة = اللي يتعمل».
   const shortcutSave = String(lastUserText || '').match(/(?:اختصار|شورت\s*كت|shortcut)\s*[:=]\s*(.{2,30}?)\s*(?:=|=>|->|يعني|يعنى)\s*(.{3,160})$/i);
+  // طلب اختصار بصيغة ناقصة («اعمل اختصار اسمه كذا»): بنقول الصيغة بدل ما نروح نعمل حاجة تانية خالص.
+  const shortcutAsk = !shortcutSave && /(اختصار|شورت\s*كت|shortcut)/i.test(String(lastUserText || '')) &&
+    /(اعمل|اضف|أضف|عايز|سجل|سجّل|حط)/.test(String(lastUserText || ''));
+  if (shortcutAsk) {
+    return finish({
+      done: true,
+      reply: 'عايز أحفظ الاختصار، بس محتاج أعرف الكلمة اللي تقوله وبعدها اللي يتعمل بالظبط.\n\nاكتبها بالشكل ده: اختصار: «حول المحاضرة لأسئلة» = «حوّل المحاضرة دي لأسئلة مراجعة».\nوبعد كده أي وقت تكتب الكلمة الأولى لوحدها، أنفذها.',
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
+  }
   if (shortcutSave && store.enabled()) {
     const trigger = shortcutSave[1].trim();
     const action = shortcutSave[2].trim();
