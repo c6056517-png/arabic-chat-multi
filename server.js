@@ -4960,6 +4960,18 @@ app.post('/api/device/result', asyncRoute(async (req, res) => {
   res.json({ ok: true });
 }));
 
+async function runDeviceCommand(owner, command) {
+  const result = new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      deviceWaits.delete(command.id);
+      resolve({ ok: false, error: 'الجهاز مردش في الوقت (يمكن مفتوح ولا مشغول).' });
+    }, 45000);
+    deviceWaits.set(command.id, { resolve, timer });
+  });
+  devicePush(owner, command);
+  return result;
+}
+
 app.post('/api/device/run', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   const owner = user ? 'u:' + user.sub : store.ownerOf(req);
@@ -4974,15 +4986,7 @@ app.post('/api/device/run', asyncRoute(async (req, res) => {
     selector: String((req.body && req.body.selector) || '').slice(0, 300),
     text: String((req.body && req.body.text) || '').slice(0, 500),
   };
-  const result = new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      deviceWaits.delete(command.id);
-      resolve({ ok: false, error: 'الجهاز مردش في الوقت (يمكن مفتوح ولا مشغول).' });
-    }, 45000);
-    deviceWaits.set(command.id, { resolve, timer });
-  });
-  devicePush(owner, command);
-  const out = await result;
+  const out = await runDeviceCommand(owner, command);
   res.json(Object.assign({ ok: Boolean(out.ok) }, out));
 }));
 
@@ -12343,6 +12347,41 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
     }
     return finish({ done: true, reply: 'تمام، «' + body + '» بقت ' + wanted + '.', provider: 'ميكي', provider_name: 'ميكي' });
+  }
+
+  // متصفح على جهاز المستخدم: «افتح موقع … على جهازي».
+  const deviceAsk = String(lastUserText || '').match(/^(?:افتح|روح\s+ل|شوف)\s+(?:موقع\s+|صفحة\s+)?(https?:\/\/[^\s]+|[a-z0-9-]+\.[a-z0-9.-]+)\s*(?:على|علي|علي\s+جهازي|في|فى)\s*جهازي/i);
+  if (deviceAsk) {
+    const rawTarget = deviceAsk[1];
+    const targetUrl = /^https?:\/\//i.test(rawTarget) ? rawTarget : 'https://' + rawTarget;
+    const ownerKey = store.ownerOf(req);
+    const paired = await store.getDeviceToken(ownerKey).catch(() => null);
+    if (!paired) {
+      return finish({
+        done: true,
+        reply: 'عشان أفتح مواقع على جهازك، لازم تربط الجهاز مرة واحدة: شغّل ملف «miki-device.bat» اللي هتلاقيه في المشروع، وهو هيطلب منك مفتاح — تقدر تجيبه من إعدادات التطبيق. بعد كده أنا أفتح وأقرا وأكتب على جهازك عادي.',
+        provider: 'ميكي',
+        provider_name: 'ميكي',
+      });
+    }
+    send({ status: 'بفتح الموقع على جهازك…' });
+    const out = await runDeviceCommand(ownerKey, {
+      id: 'cmd-' + crypto.randomBytes(8).toString('hex'),
+      action: 'open',
+      url: targetUrl.slice(0, 600),
+      selector: '',
+      text: '',
+    });
+    if (!out.ok) {
+      return finish({ done: true, reply: 'مقدرتش أفتح الموقع على جهازك: ' + (out.error || 'الجهاز مردش.'), provider: 'ميكي', provider_name: 'ميكي' });
+    }
+    const body = String(out.text || '').replace(/\s+/g, ' ').trim().slice(0, 700);
+    return finish({
+      done: true,
+      reply: 'فتحته على جهازك: ' + (out.url || targetUrl) + (body ? '\n\nأول اللي في الصفحة:\n' + body : '\n\nالصفحة فتحت بس مفيهاش نص ظاهر.'),
+      provider: 'ميكي',
+      provider_name: 'ميكي',
+    });
   }
 
   // ناقد أول ١٠ ثواني: بيقيّم الافتتاحية ويقترح بديلين، بالعامية المصرية.
