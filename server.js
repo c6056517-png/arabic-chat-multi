@@ -5218,6 +5218,10 @@ app.get('/api/google/callback', asyncRoute(async (req, res) => {
 // الحصة على Cloudflare (Neurons) واحدة للحساب كله، فبنحط سقف يومي صغير لصور كعبر
 // عشان ميكي ومستخدميه يفضل لهم نصيب. المفتاح في FIGURE_KEY، ولو مش متظبط المسار مقفول.
 const FIGURE_DAILY_CAP = Math.max(1, Number(process.env.FIGURE_DAILY_CAP || 50));
+try {
+  const fk = String(process.env.FIGURE_KEY || '');
+  console.log('[figure] boot key=' + (fk ? ('yes len=' + fk.length + ' head=' + fk.slice(0, 3)) : 'no'));
+} catch (_) {}
 app.post('/api/figure/render', asyncRoute(async (req, res) => {
   const secret = String(process.env.FIGURE_KEY || '');
   if (!secret) throw new ApiError(503, 'FIGURE_KEY مش متظبط على السيرفر.');
