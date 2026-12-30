@@ -9052,6 +9052,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
   let lastUserText = usable[usable.length - 1].content;
+  try { console.log('[sc] start text=' + String(lastUserText || '').slice(0, 50)); } catch (_) {}
   {
     const inlined = inlineTextAttachments(attachments, lastUserText);
     if (inlined.text !== lastUserText) {
@@ -10562,6 +10563,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // أو «حوّل» كان بياخد الرسالة قبله، فالاختصار ماكانش بيتحفظ خالص.
   {
     const earlyShortcut = String(lastUserText || '').match(/(?:اختصار|شورت\s*كت|shortcut)\s*[:=]\s*(.{2,30}?)\s*(?:=|=>|->|يعني|يعنى)\s*(.{3,160})$/i);
+    try { console.log('[sc] early-match=' + (earlyShortcut ? 'yes' : 'no')); } catch (_) {}
     if (earlyShortcut && store.enabled()) {
       const trigger = earlyShortcut[1].trim();
       const action = earlyShortcut[2].trim();
@@ -10575,6 +10577,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
   }
 
+  try { console.log('[sc] after-memory'); } catch (_) {}
   let knownUserName = safeName(memory.name);
   // اسم محفوظ بس مرفوض (زي «عفرت»): بنمسحه من السيرفر عشان ميرجعش تاني.
   if (memory.name && !knownUserName) {
