@@ -11889,8 +11889,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const projectSave = String(lastUserText || '').match(/(?:مشروع جديد|مشروع)\s*[:\-]\s*([\s\S]{3,100})/i);
   if (projectSave && store.enabled() && !/حاله|حالة|خطوه|خطوة/.test(reminders.normalize(String(lastUserText || '')))) {
     const name = projectSave[1].replace(/\s+/g, ' ').trim();
-    if (!(await noteSaved(memoryOwner, ('مشروع: (جاري) ' + name).slice(0, 150), 'addMemoryNote(project)'))) {
-      return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+    // «مشروع: …» كان بيحفظ ملاحظة في الذاكرة، و«مشاريعي» بتقرا من جدول المشاريع —
+    // فالمشروع كان بيتفتح وميبانش. بنفتحه في نفس المكان الأول، والملاحظة تبقى احتياطي.
+    let openedProject = null;
+    try { openedProject = await withStoreTimeout(store.createProject(store.ownerOf(req), name), 6000, 'createProject(colon)'); } catch (_) { openedProject = null; }
+    if (!openedProject) {
+      if (!(await noteSaved(memoryOwner, ('مشروع: (جاري) ' + name).slice(0, 150), 'addMemoryNote(project)'))) {
+        return finish({ done: true, reply: SAVE_FAILED_REPLY, provider: 'ميكي', provider_name: 'ميكي' });
+      }
     }
     return finish({
       done: true,
