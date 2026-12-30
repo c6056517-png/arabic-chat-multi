@@ -1272,6 +1272,8 @@ function lectureMapsCommand(text) {
   if (/^(خرايطي|خرائطي|الخرايط بتاعتي|الخرائط بتاعتي|فهرس الخرايط)$/.test(t.trim())) return { action: 'list' };
   const merge = /(?:ادمج|دمج)\s*(?:خرايط|خرائط|خريطه|خريطة)?\s*(\d{1,2})\s*(?:و|مع)\s*(\d{1,2})/.exec(latin(t));
   if (merge) return { action: 'merge', a: Number(merge[1]), b: Number(merge[2]) };
+  // طلب دمج من غير أرقام: بنعرض الخرايط المحفوظة والصيغة، بدل رد عام مش مفيد.
+  if (/(?:ادمج|دمج)/.test(t) && /(خرايط|خرائط|خريطه|خريطة|map)/i.test(t)) return { action: 'merge_help' };
   const save = /^(?:احفظ خريطه|احفظ خريطة|سجل خريطه|سجل خريطة)\s*[:\-]?\s*([\s\S]+)$/.exec(raw);
   if (save) {
     const body = String(save[1] || '').trim();
@@ -1487,6 +1489,19 @@ async function lectureMapsReply(owner, lastUserText) {
   const cmd = lectureMapsCommand(lastUserText);
   if (!cmd) return null;
   const base = { done: true, provider: 'خرائط', provider_name: 'خرائط المحاضرات' };
+  if (cmd.action === 'merge_help') {
+    const all = await store.listLectureMaps(owner, 30).catch(() => []);
+    if (!all || all.length < 2) {
+      return Object.assign({}, base, {
+        reply: 'محتاج خريطتين محفوظتين على الأقل عشان أدمجهم. اعمل خريطة واكتب «احفظ خريطة: ...» وبعدها اقدر أدمج.',
+      });
+    }
+    const lines = all.slice(0, 10).map((item, index) => (index + 1) + '. ' + String(item.title || 'خريطة').slice(0, 60));
+    return Object.assign({}, base, {
+      reply: 'عندك ' + all.length + ' خريطة محفوظة:\n' + lines.join('\n') +
+        '\n\nاكتب: «ادمج خرائط ١ و٢» بالأرقام اللي عايزها، وأنا أطلّع المشترك واللي في كل واحدة لوحدها بمصدره.',
+    });
+  }
   if (cmd.action === 'save') {
     const saved = await store.saveLectureMap(owner, cmd.title, cmd.body).catch(() => null);
     if (!saved) return Object.assign({}, base, { reply: 'مش قادر أحفظ الخريطة دلوقتي، جرّب تاني.' });
