@@ -5300,6 +5300,137 @@ app.post('/api/figure/render', asyncRoute(async (req, res) => {
   res.json({ ok: true, image: out.dataUrl, mime: out.mime || 'image/jpeg', usedToday: usage.used, dailyCap: FIGURE_DAILY_CAP, promptUsed: promptForModel, width: width || null, height: height || null, sizeNote });
 }));
 
+// ---------- رفع فيديو كبير ليوتيوب: مهمة في الخلفية + رفع مجزّأ ----------
+// الطلب بيرجع فورًا بـjobId، والرفع بيكمل في الخلفية على شانك بمقاطع ٨ ميجا،
+// فالرام تفضل صغيرة والنت لو اتقطع نكمل من آخر بايت بدل ما نبدأ من الأول.
+const YT_CHUNK_BYTES = Math.max(1, Number(process.env.YT_CHUNK_MB || 8)) * 1024 * 1024;
+const YT_MAX_BYTES = Math.max(1, Number(process.env.YT_MAX_MB || 512)) * 1024 * 1024;
+const YT_JOB_TTL_MS = 6 * 60 * 60 * 1000;
+const ytJobs = new Map();
+
+function ytJobSweep() {
+  const now = Date.now();
+  for (const [id, job] of ytJobs) {
+    if (now - job.startedAt > YT_JOB_TTL_MS) ytJobs.delete(id);
+  }
+}
+
+async function runYoutubeJob(jobId, params) {
+  const job = ytJobs.get(jobId);
+  if (!job) return;
+  const { videoUrl, title, description, tags, privacy, accessToken } = params;
+  try {
+    const head = await fetch(videoUrl, { method: 'HEAD', signal: AbortSignal.timeout(20000) }).catch(() => null);
+    const total = Number((head && head.headers && head.headers.get('content-length')) || 0);
+    if (total && total > YT_MAX_BYTES) throw new Error('الفيديو أكبر من الحد المسموح (' + Math.round(YT_MAX_BYTES / 1048576) + ' ميجا).');
+    job.total = total;
+    job.status = 'starting';
+    const start = await fetch('https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + accessToken,
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': 'video/*',
+        'X-Upload-Content-Length': total ? String(total) : '*',
+      },
+      body: JSON.stringify({ snippet: { title, description, tags }, status: { privacyStatus: privacy } }),
+    });
+    const uploadUrl = start.headers.get('location');
+    if (!start.ok || !uploadUrl) throw new Error('يوتيوب رفض بدء الرفع (status ' + start.status + ').');
+    job.status = 'uploading';
+    const source = await fetch(videoUrl, { signal: AbortSignal.timeout(30 * 60 * 1000) });
+    if (!source.ok || !source.body) throw new Error('مقدرتش أفتح لينك الفيديو (' + source.status + ').');
+    const reader = source.body.getReader();
+    let pending = Buffer.alloc(0);
+    let offset = 0;
+    let finalJson = null;
+    const sendChunk = async (chunk, isLast) => {
+      const end = offset + chunk.length - 1;
+      const range = 'bytes ' + offset + '-' + end + '/' + (total || '*');
+      const put = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'video/*', 'Content-Range': range },
+        body: chunk,
+        signal: AbortSignal.timeout(10 * 60 * 1000),
+      });
+      if (put.status === 200 || put.status === 201) {
+        finalJson = await put.json().catch(() => null);
+      } else if (put.status !== 308) {
+        const detail = await put.text().catch(() => '');
+        throw new Error('يوتيوب رفض المقطع عند البايت ' + offset + ' (status ' + put.status + ') ' + String(detail).slice(0, 80));
+      }
+      offset += chunk.length;
+      job.uploaded = offset;
+      job.status = finalJson ? 'done' : 'uploading';
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (value && value.length) pending = Buffer.concat([pending, Buffer.from(value)]);
+      while (pending.length >= YT_CHUNK_BYTES) {
+        const chunk = pending.subarray(0, YT_CHUNK_BYTES);
+        pending = pending.subarray(YT_CHUNK_BYTES);
+        await sendChunk(chunk, false);
+      }
+      if (done) break;
+    }
+    if (pending.length) await sendChunk(pending, true);
+    if (!finalJson && !job.videoId) {
+      // بعض الحالات يوتيوب بيرد 200 على آخر مقطع فقط — بنسأل عن الحالة.
+      const check = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': 'bytes */' + (total || offset) }, signal: AbortSignal.timeout(60000) }).catch(() => null);
+      const body = check ? await check.json().catch(() => null) : null;
+      if (body && body.id) finalJson = body;
+    }
+    if (!finalJson || !finalJson.id) throw new Error('الرفع خلص من غير ما يوتيوب يرجّع رقم فيديو.');
+    job.videoId = finalJson.id;
+    job.url = 'https://youtu.be/' + finalJson.id;
+    job.status = 'done';
+    try { console.log('[yt-job] done ' + jobId + ' ' + job.url + ' bytes=' + offset); } catch (_) {}
+  } catch (error) {
+    job.status = 'failed';
+    job.error = String((error && error.message) || error).slice(0, 200);
+    try { console.log('[yt-job] failed ' + jobId + ': ' + job.error); } catch (_) {}
+  }
+}
+
+app.post('/api/youtube/job', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
+  if (!googleOAuthReady()) throw new ApiError(503, YOUTUBE_NOT_READY);
+  const videoUrl = String((req.body && req.body.videoUrl) || '').trim();
+  if (!/^https?:\/\//i.test(videoUrl)) throw new ApiError(400, 'محتاج لينك مباشر للفيديو في videoUrl.');
+  const title = String((req.body && req.body.title) || '').trim().slice(0, 100);
+  if (!title) throw new ApiError(400, 'محتاج عنوان للفيديو.');
+  const description = String((req.body && req.body.description) || '').slice(0, 4900);
+  const tags = Array.isArray(req.body && req.body.tags) ? req.body.tags.map((t) => String(t).slice(0, 40)).slice(0, 15) : [];
+  const privacy = ['public', 'unlisted', 'private'].includes(String((req.body && req.body.privacy) || ''))
+    ? String(req.body.privacy) : 'private';
+  const accessToken = await googleAccessToken('u:' + user.sub);
+  if (!accessToken) throw new ApiError(403, 'حساب جوجل مش مربوط أو الربط انتهى. اربطه من جديد.');
+  ytJobSweep();
+  const jobId = 'ytj-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  ytJobs.set(jobId, { status: 'queued', uploaded: 0, total: 0, videoId: null, url: null, error: null, startedAt: Date.now() });
+  res.status(202).json({ ok: true, jobId, status: 'queued' });
+  runYoutubeJob(jobId, { videoUrl, title, description, tags, privacy, accessToken }).catch(() => {});
+}));
+
+app.get('/api/youtube/job/:id', asyncRoute(async (req, res) => {
+  const user = currentUser(req);
+  if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
+  const job = ytJobs.get(String(req.params.id || ''));
+  if (!job) throw new ApiError(404, 'مفيش مهمة رفع بالرقم ده (أو انتهت صلاحيتها).');
+  res.json({
+    ok: true,
+    jobId: req.params.id,
+    status: job.status,
+    uploaded: job.uploaded,
+    total: job.total,
+    percent: job.total ? Math.round((job.uploaded / job.total) * 100) : null,
+    videoId: job.videoId,
+    url: job.url,
+    error: job.error,
+  });
+}));
+
 app.post('/api/youtube/upload', asyncRoute(async (req, res) => {
   const user = currentUser(req);
   if (!user) throw new ApiError(401, 'لازم تدخل بحسابك الأول.');
