@@ -5707,9 +5707,14 @@ const WEATHER_CODES = {
   95: 'عاصفة رعدية', 96: 'عاصفة رعدية بحبات برد', 99: 'عاصفة رعدية شديدة',
 };
 
+// لو المصدر وقع، منضربوش تاني على كل رسالة فيها كلمة «الجو» — بنفتكره ٥ دقايق.
+let weatherFailUntil = 0;
+const WEATHER_FAIL_REPLY = { reply: 'مش قادر أجيب الطقس دلوقتي (مصدر الطقس مردّش). جرّب بعد شوية.' };
+
 async function weatherAnswer(text) {
   const t = reminders.normalize(String(text || ''));
   if (!/(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(t)) return null;
+  if (weatherFailUntil && Date.now() < weatherFailUntil) return WEATHER_FAIL_REPLY;
   const city = WEATHER_CITIES.find((entry) => entry.words.some((word) => t.indexOf(reminders.normalize(word)) > -1)) || WEATHER_CITIES[0];
   try {
     const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + city.lat + '&longitude=' + city.lon +
@@ -5721,8 +5726,9 @@ async function weatherAnswer(text) {
     const cur = data && data.current;
     if (!cur || typeof cur.temperature_2m !== 'number') {
       try { console.log('[weather] bad payload status=' + response.status + ' body=' + raw.slice(0, 160)); } catch (_) {}
+      weatherFailUntil = Date.now() + 5 * 60 * 1000;
       // بنقول الحقيقة بدل ما السؤال يسقط على «أكمّل البحث؟» وكأنه سؤال ويب.
-      return { reply: 'مش قادر أجيب الطقس دلوقتي (مصدر الطقس مردّش). جرّب بعد شوية.' };
+      return WEATHER_FAIL_REPLY;
     }
     const desc = WEATHER_CODES[cur.weather_code] || 'حالة جوية غير معروفة';
     const max = data.daily && data.daily.temperature_2m_max && data.daily.temperature_2m_max[0];
@@ -5736,7 +5742,8 @@ async function weatherAnswer(text) {
     };
   } catch (error) {
     try { console.log('[weather] failed: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
-    return null;
+    weatherFailUntil = Date.now() + 5 * 60 * 1000;
+    return WEATHER_FAIL_REPLY;
   }
 }
 
