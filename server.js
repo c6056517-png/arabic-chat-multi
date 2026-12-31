@@ -5819,6 +5819,9 @@ function fileQuestionIntent(text, hasAttachments) {
   const t = reminders.normalize(raw);
   if (!t || t.length > 300) return null;
   if (fileQuestionsIntent(raw)) return null;
+  // «لخصلي الملف ده» و«اختصرلي» طلبات تلخيص، مش سؤال عن حاجة جوّه الملف.
+  // قبل كده كانت بتتحوّل لبحث بكلمة «لخصلي» جوّه المستند وترجع «مالقيتش حاجة تخصه».
+  if (/(^|\s)(لخص|لخصلي|لخصلى|ملخص|اختصر|اختصرلي|summar)/i.test(t)) return null;
   const asksAboutFile = /(في الملف|فى الملف|من الملف|الملف ده|الملف دا|حسب الملف|من المستند|في المستند|المستند ده|الورقه دي|الورقة دي)/.test(t)
     || /^(?:اسال|اسئل|اسأل)\s*(?:لي|لى)?\s*(?:الملف|المستند)/.test(t);
   if (!asksAboutFile) return null;
