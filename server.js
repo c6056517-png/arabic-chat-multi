@@ -13662,14 +13662,44 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   try { console.log('[timing] stream before-model'); } catch (_) {}
+  // جوجل لوحده اللي بيقرا PDF. لما مفاتيحه تخلص، الملف كان بيوقف الطلب كله
+  // («مقدرتش أرد»). بنستخرج النص بنفسنا ونبعته لأي مزوّد شات — أحسن من رد فاضي.
+  let modelAttachments = attachments;
+  let modelMessages = usable.slice(-20);
+  if (attachments.some((file) => file && file.kind === 'pdf')) {
+    let visionReady = [];
+    try { visionReady = candidatesFor(registry, 'chat', { attachments }); } catch (_) { visionReady = []; }
+    if (!visionReady.length) {
+      try {
+        const extractedParts = [];
+        for (const file of attachments.filter((item) => item && item.kind === 'pdf').slice(0, 3)) {
+          const extracted = await sourceCheck.extractPdfPages(file.data);
+          const text = (extracted.pages || []).map((page) => page.text).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 14000);
+          if (text) extractedParts.push('— نص الملف «' + String(file.name || 'ملف') + '»:\n' + text);
+        }
+        if (extractedParts.length) {
+          modelAttachments = [];
+          modelMessages = modelMessages.map((message, index, arr) => (index === arr.length - 1
+            ? Object.assign({}, message, {
+              content: String(message.content || '') + '\n\n' + extractedParts.join('\n\n') +
+                '\n\n(ده نص الملف المستخرج من الـPDF، اعتمد عليه في الرد ومتقولش إنك مش قادر تقرا الملف.)',
+            })
+            : message));
+          try { console.log('[pdf-text] extracted chars=' + extractedParts.join('').length); } catch (_) {}
+        }
+      } catch (error) {
+        try { console.warn('[pdf-text] failed: ' + String((error && error.message) || error).slice(0, 100)); } catch (_) {}
+      }
+    }
+  }
   const outcome = await runWithFallback({
     registry,
     capability: 'chat',
-    attachments,
+    attachments: modelAttachments,
     run: (provider) =>
       adapters.chat(provider, {
-        messages: usable.slice(-20),
-        attachments,
+        messages: modelMessages,
+        attachments: modelAttachments,
         system: systemPromptFor(userPrefs, memory, userCountry, lastUserText, attachments.some((file) => file && (file.kind === 'image' || /^image\//.test(String(file.mime || file.mimeType || ''))))),
         signal: workController.signal,
       }),
