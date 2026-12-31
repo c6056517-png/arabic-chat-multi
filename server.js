@@ -2656,7 +2656,7 @@ function recallReply(owner) {
 
 // ---------- تدريب على العرض (لجنة مناقشة) ----------
 const presentations = new Map();
-const PRES_START = /(درّبني علي العرض|دربني علي العرض|دربني على العرض|تدريب علي العرض|تدريب على العرض|اسألني زي اللجنه|اسألني زي اللجنة|امتحنّي شفوي|امتحني شفوي|مناقشه المشروع|مناقشة المشروع|هيئني للمناقشه|هيئني للمناقشة)/;
+const PRES_START = /(درّبني علي العرض|دربني علي العرض|دربني على العرض|تدريب علي العرض|تدريب على العرض|اسألني زي اللجنه|اسألني زي اللجنة|امتحنّي شفوي|امتحني شفوي|اتدرب علي العرض|اتدرب على العرض|اتمرن علي العرض|اتمرن على العرض|مناقشه المشروع|مناقشة المشروع|هيئني للمناقشه|هيئني للمناقشة)/;
 const PRES_STOP = /(خلص التدريب|خلصنا|كفايه كده|كفاية كده|وقف التدريب|انهي التدريب|أنهي التدريب)/;
 const PRES_MAX = 6;
 
@@ -5910,7 +5910,16 @@ function twoWaysIntent(text) {
     .replace(/^[\s\S]*?(?:اشرحه|اشرحلي|اشرح|فسر|وضح)?\s*(?:بطريقتين مختلفتين|بطريقتين|طريقتين مختلفتين|بأسلوبين|باسلوبين)\s*[:\-]?\s*/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  if (topic.length < 2) return null;
+  if (topic.length < 2) {
+    // الصيغة الطبيعية بتحط الموضوع قبل «بطريقتين»: «اشرحلي الموضوع ده بطريقتين».
+    const before = String(text || '')
+      .replace(/(بطريقتين مختلفتين|بطريقتين|طريقتين مختلفتين|بأسلوبين|باسلوبين)[\s\S]*$/i, '')
+      .replace(/^\s*(?:اشرحلي|اشرحه|اشرح|فسرلي|فسر|وضحلي|وضح)\s*/i, '')
+      .replace(/[\s:،.-]+$/g, '')
+      .trim();
+    if (before.length >= 2) return { topic: before.slice(0, 200) };
+    return null;
+  }
   return { topic: topic.slice(0, 200) };
 }
 
@@ -10358,7 +10367,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
 
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
-  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !conceptMapIntent(lastUserText) && !blankMapIntent(lastUserText) && !explicitCommandText(lastUserText) && !explicitDisplayCommand(lastUserText) && !projectStepIntent(lastUserText) && !hookCritiqueIntent(lastUserText) && !deviceOpenIntent(lastUserText)) {
+  // كل فرع متخصص بيتمسك بعد المسار ده، فمن غير الاستثناءات دي المسار العام بيبلع رسالته.
+  // أي فرع جديد يتضاف هنا في نفس اللحظة، وإلا هيروح للموديل كسؤال عام.
+  const specializedIntent = !!(conceptMapIntent(lastUserText) || blankMapIntent(lastUserText) || explicitCommandText(lastUserText) || explicitDisplayCommand(lastUserText) || projectStepIntent(lastUserText) || hookCritiqueIntent(lastUserText) || deviceOpenIntent(lastUserText)
+    || gradeIntent(lastUserText) || presStart(lastUserText) || studyPlanIntent(lastUserText) || examPaperIntent(lastUserText) || quizIntent(lastUserText) || cardsIntent(lastUserText) || planIntent(lastUserText)
+    || techErrorIntent(lastUserText) || debateIntent(lastUserText) || shootTableIntent(lastUserText) || twoWaysIntent(lastUserText) || teachMeIntent(lastUserText));
+  if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !specializedIntent) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
