@@ -5707,6 +5707,54 @@ const WEATHER_CODES = {
   95: 'عاصفة رعدية', 96: 'عاصفة رعدية بحبات برد', 99: 'عاصفة رعدية شديدة',
 };
 
+// مصدر تالت للطقس: met.no (من غير مفتاح). بيرجّع رموز إنجليزي، فبنترجمها لعربي.
+const METNO_SYMBOLS = [
+  [/^clearsky/, 'صافي'], [/^fair/, 'غالبًا صافي'], [/^partlycloudy/, 'غائم جزئياً'],
+  [/^cloudy/, 'غائم'], [/^fog/, 'شبورة'], [/^thunderstorm/, 'عاصفة رعدية'],
+  [/^heavyrainandthunder/, 'مطر غزير ورعد'], [/^rainandthunder/, 'مطر ورعد'],
+  [/^heavyrain/, 'مطر غزير'], [/^lightrain/, 'مطر خفيف'], [/^rain/, 'مطر'],
+  [/^heavysleet/, 'مطر ثلجي غزير'], [/^lightsleet/, 'مطر ثلجي خفيف'], [/^sleet/, 'مطر ثلجي'],
+  [/^heavysnow/, 'تلج غزير'], [/^lightsnow/, 'تلج خفيف'], [/^snow/, 'تلج'],
+];
+function metnoDesc(code) {
+  const key = String(code || '').replace(/_(day|night|polartwilight)$/, '');
+  for (const [re, ar] of METNO_SYMBOLS) if (re.test(key)) return ar;
+  return 'حالة جوية غير معروفة';
+}
+async function weatherFromMetNo(city) {
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=' + city.lat + '&lon=' + city.lon;
+  const response = await fetch(url, { headers: { 'User-Agent': 'miki-weather/1.0 (miki-arabic)' }, signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error('metno status ' + response.status);
+  const data = await response.json().catch(() => null);
+  const series = data && data.properties && data.properties.timeseries;
+  if (!Array.isArray(series) || !series.length) throw new Error('metno payload');
+  const first = series[0];
+  const details = first.data.instant.details || {};
+  const temp = Number(details.air_temperature);
+  if (!Number.isFinite(temp)) throw new Error('metno temp');
+  const next = first.data.next_1_hours || first.data.next_6_hours || {};
+  const symbol = next.summary && next.summary.symbol_code;
+  const temps = series.slice(0, 24).map((row) => Number(row.data.instant.details.air_temperature)).filter((n) => Number.isFinite(n));
+  const min = temps.length ? Math.min(...temps) : null;
+  const max = temps.length ? Math.max(...temps) : null;
+  const windKmh = Number(details.wind_speed) * 3.6;
+  return {
+    reply: 'الطقس في ' + city.name + ' دلوقتي: ' + metnoDesc(symbol) + '، الحرارة ' + Math.round(temp) + '°' +
+      (min !== null ? ' (خلال اليوم من ' + Math.round(min) + '° لـ' + Math.round(max) + '°)' : '') +
+      '، الرطوبة ' + Math.round(Number(details.relative_humidity || 0)) + '٪، الرياح ' + Math.round(Number.isFinite(windKmh) ? windKmh : 0) + ' كم/س.\n' +
+      'المصدر: https://api.met.no (بيانات طقس مباشرة)',
+    source: 'https://api.met.no',
+  };
+}
+
+// سلسلة المصادر: open-meteo (الأساسي) → wttr.in → met.no.
+async function weatherFallback(city) {
+  const errors = [];
+  try { return await weatherFromWttr(city); } catch (error) { errors.push('wttr: ' + String((error && error.message) || error).slice(0, 60)); }
+  try { return await weatherFromMetNo(city); } catch (error) { errors.push('metno: ' + String((error && error.message) || error).slice(0, 60)); }
+  throw new Error(errors.join(' | '));
+}
+
 // مصدر تاني للطقس: wttr.in (JSON) — بيستخدم لما open-meteo يقع أو حصته تخلص.
 async function weatherFromWttr(city) {
   const url = 'https://wttr.in/' + encodeURIComponent(city.name) + '?format=j1&lang=ar';
@@ -5750,7 +5798,7 @@ async function weatherAnswer(text) {
       try { console.log('[weather] bad payload status=' + response.status + ' body=' + raw.slice(0, 160)); } catch (_) {}
       // مصدر تاني قبل ما نستسلم.
       try {
-        const alt = await weatherFromWttr(city);
+        const alt = await weatherFallback(city);
         try { console.log('[weather] answered by fallback source'); } catch (_) {}
         return alt;
       } catch (fallbackError) {
@@ -5773,7 +5821,7 @@ async function weatherAnswer(text) {
   } catch (error) {
     try { console.log('[weather] failed: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
     try {
-      const alt = await weatherFromWttr(city);
+      const alt = await weatherFallback(city);
       try { console.log('[weather] answered by fallback source'); } catch (_) {}
       return alt;
     } catch (fallbackError) {
