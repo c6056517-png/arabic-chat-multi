@@ -5344,9 +5344,11 @@ async function runYoutubeJob(jobId, params) {
     let pending = Buffer.alloc(0);
     let offset = 0;
     let finalJson = null;
-    const sendChunk = async (chunk, isLast) => {
+    const sendChunk = async (chunk, totalOverride) => {
       const end = offset + chunk.length - 1;
-      const range = 'bytes ' + offset + '-' + end + '/' + (total || '*');
+      // يوتيوب بيرفض آخر مقطع لو الإجمالي مجهول (`*`)، فلازم نحسبه قبل آخر مقطع.
+      const rangeTotal = totalOverride || total || '*';
+      const range = 'bytes ' + offset + '-' + end + '/' + rangeTotal;
       const put = await fetch(uploadUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'video/*', 'Content-Range': range },
@@ -5369,11 +5371,11 @@ async function runYoutubeJob(jobId, params) {
       while (pending.length >= YT_CHUNK_BYTES) {
         const chunk = pending.subarray(0, YT_CHUNK_BYTES);
         pending = pending.subarray(YT_CHUNK_BYTES);
-        await sendChunk(chunk, false);
+        await sendChunk(chunk, 0);
       }
       if (done) break;
     }
-    if (pending.length) await sendChunk(pending, true);
+    if (pending.length) await sendChunk(pending, total || (offset + pending.length));
     if (!finalJson && !job.videoId) {
       // بعض الحالات يوتيوب بيرد 200 على آخر مقطع فقط — بنسأل عن الحالة.
       const check = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': 'bytes */' + (total || offset) }, signal: AbortSignal.timeout(60000) }).catch(() => null);
@@ -5407,6 +5409,11 @@ app.post('/api/youtube/job', asyncRoute(async (req, res) => {
   const accessToken = await googleAccessToken('u:' + user.sub);
   if (!accessToken) throw new ApiError(403, 'حساب جوجل مش مربوط أو الربط انتهى. اربطه من جديد.');
   ytJobSweep();
+  // سقف مهام متزامنة: كل مهمة بتشيل ٨ ميجا في الرام، والـinstance ٥١٢ ميجا.
+  const running = [...ytJobs.values()].filter((j) => j.status === 'starting' || j.status === 'uploading' || j.status === 'queued').length;
+  if (running >= Math.max(1, Number(process.env.YT_MAX_JOBS || 2))) {
+    throw new ApiError(429, 'في رفع شغال بالفعل. استنى يخلص أو شوف حالته من /api/youtube/job/:id.');
+  }
   const jobId = 'ytj-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   ytJobs.set(jobId, { status: 'queued', uploaded: 0, total: 0, videoId: null, url: null, error: null, startedAt: Date.now() });
   res.status(202).json({ ok: true, jobId, status: 'queued' });
