@@ -8214,8 +8214,10 @@ function accountSetupReply(text) {
 }
 
 // إجابة واقعية من غير بحث = من معرفتي. بنقولها في سطر صغير بدل ما تبان كأنها من مصدر.
-function knowledgeOnlyNote(text, reply, sources) {
+function knowledgeOnlyNote(text, reply, sources, attachments) {
   if (Array.isArray(sources) && sources.length) return '';
+  // لو فيه ملف مرفق، الإجابة من الملف — مش من معرفة عامة.
+  if (Array.isArray(attachments) && attachments.length) return '';
   const out = String(reply || '');
   // الردود القصيرة (تحية، تأكيد، سؤال توضيح) مش محتاجة مصدر.
   if (!out || out.length < 140) return '';
@@ -8586,6 +8588,45 @@ function guardIdentityClaims(reply, renamed) {
   if (renamed) return text;
   if (!/من\s+دلوقتي\s+اسم[يى]\s+\S+/.test(text)) return text;
   return 'أنا ميكي. اسمي مش بيتغير غير لو قلت لي صراحة «خلي اسمك كذا».';
+}
+
+// أرقام الملخص لازم تكون موجودة في نص الملف. أي رقم مش في النص بيتبدّل بـ«مش واضح في الملف»
+// بدل ما يعدّي كأنه حقيقة — الرقم المخترع أخطر من الرد الناقص.
+const AR_NUMBER_WORDS = {
+  ميه: 100, مية: 100, مائة: 100, مئه: 100, ميتين: 200, الف: 1000, الفين: 2000,
+  خمسه: 5, خمس: 5, سته: 6, ست: 6, سبعه: 7, سبع: 7, تمانيه: 8, تمانية: 8, تمن: 8,
+  تسعه: 9, تسع: 9, عشره: 10, عشر: 10, اتناشر: 12, خمستاشر: 15, عشرين: 20,
+  تلاتين: 30, ثلاثين: 30, اربعين: 40, أربعين: 40, خمسين: 50, ستين: 60,
+  سبعين: 70, تمانين: 80, ثمانين: 80, تسعين: 90, نص: 0.5,
+};
+function normalizeDigits(text) {
+  return String(text || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/[,٬،]/g, '');
+}
+function numbersInSource(sourceText) {
+  const text = normalizeDigits(sourceText);
+  const found = new Set();
+  (text.match(/\d+(?:\.\d+)?/g) || []).forEach((item) => found.add(String(Number(item))));
+  const normalized = reminders.normalize(text);
+  Object.keys(AR_NUMBER_WORDS).forEach((word) => {
+    if (normalized.indexOf(word) > -1) found.add(String(AR_NUMBER_WORDS[word]));
+  });
+  return found;
+}
+function guardNumbersFromSource(reply, sourceText) {
+  const out = String(reply || '');
+  if (!out || !sourceText) return out;
+  const allowed = numbersInSource(sourceText);
+  if (!allowed.size) return out;
+  return out.replace(/\d+(?:\.\d+)?/g, (match) => {
+    const value = String(Number(match));
+    if (allowed.has(value)) return match;
+    // أرقام صغيرة (١-٩) ممكن تكون ترتيب نقط أو عدد عناصر مش مذكور صريح — بنسيبها.
+    if (Number(value) < 10) return match;
+    return 'مش واضح في الملف';
+  });
 }
 
 function guardSourceClaims(reply, hadAttachments) {
@@ -9617,6 +9658,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   let historySaved = false;
   // بيتظبط بعد فحص الحصة. الرد الفعلي بس هو اللي بيعدّ على المستخدم.
   let countUsageOnce = () => {};
+  // نص الملف اللي استخرجناه بنفسنا — بيستخدم في فحص الأرقام قبل ما الرد يتعرض.
+  let pdfSourceText = '';
   // سؤال الاسم: مرة واحدة في العمر لكل مستخدم، بيتسجل في قاعدة البيانات.
   let askNameNow = false;
   const saveHistory = (reply) => {
@@ -9658,6 +9701,16 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         if (guarded !== event.reply) event = Object.assign({}, event, { reply: guarded });
         const guardedName = guardIdentityClaims(event.reply, Boolean(event && event.name));
         if (guardedName !== event.reply) event = Object.assign({}, event, { reply: guardedName, name: undefined });
+      }
+    } catch (_) {}
+    // أرقام من ملف: أي رقم مش في نص الملف بيتشال قبل ما المستخدم يشوفه.
+    try {
+      if (pdfSourceText && event && typeof event.reply === 'string') {
+        const guardedNumbers = guardNumbersFromSource(event.reply, pdfSourceText);
+        if (guardedNumbers !== event.reply) {
+          try { console.log('[pdf-guard] numbers replaced in reply'); } catch (_) {}
+          event = Object.assign({}, event, { reply: guardedNumbers });
+        }
       }
     } catch (_) {}
     // وعد بصورة من غير صورة: بيتبدل بجملة صادقة، والبراكيت بتتشال من أي رد.
@@ -10437,7 +10490,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
           plainOut = plainOut + '\n\nاللي عملته: قارنت الآراء دي من معرفتي، من غير بحث في النت — لو عايز مصادر أو أرقام قوللي «ابحث».';
         }
       } catch (_) {}
-      try { plainOut = plainOut + knowledgeOnlyNote(lastUserText, plainOut, []); } catch (_) {}
+      try { plainOut = plainOut + knowledgeOnlyNote(lastUserText, plainOut, [], attachments); } catch (_) {}
       try { console.log('[ai] plain answer len=' + plainOut.length); } catch (_) {}
       const chunks = plainOut.match(/\S+\s*/g) || [plainOut];
       for (const piece of chunks) {
@@ -13679,8 +13732,11 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       try {
         const extractedParts = [];
         for (const file of attachments.filter((item) => item && item.kind === 'pdf').slice(0, 3)) {
-          const extracted = await sourceCheck.extractPdfPages(file.data);
-          const text = (extracted.pages || []).map((page) => page.text).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 14000);
+          // extractPdfLines بتحافظ على السطور، فالأرقام والعناوين بتوصل سليمة.
+          const extracted = await sourceCheck.extractPdfLines(file.data).catch(() => sourceCheck.extractPdfPages(file.data));
+          const text = (extracted.pages || [])
+            .map((page) => (Array.isArray(page.lines) ? page.lines.join('\n') : page.text))
+            .join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 14000);
           if (text) extractedParts.push('— نص الملف «' + String(file.name || 'ملف') + '»:\n' + text);
         }
         if (extractedParts.length) {
@@ -13688,10 +13744,14 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
           modelMessages = modelMessages.map((message, index, arr) => (index === arr.length - 1
             ? Object.assign({}, message, {
               content: String(message.content || '') + '\n\n' + extractedParts.join('\n\n') +
-                '\n\n(ده نص الملف المستخرج من الـPDF، اعتمد عليه في الرد ومتقولش إنك مش قادر تقرا الملف.)',
+                '\n\n(ده نص الملف المستخرج من الـPDF.)\n' +
+                'قواعد إلزامية: التزم بالنص اللي فوق حرفيًا. أي رقم أو مبلغ أو تاريخ أو اسم مش مذكور فيه بالنص، متكتبهوش خالص — ' +
+                'ولو الرقم مش واضح اكتب «مش واضح في الملف». ممنوع تحسب أو تجمع أو تستنتج أرقام مش مكتوبة. ' +
+                'متقولش إنك مش قادر تقرا الملف.',
             })
             : message));
-          try { console.log('[pdf-text] extracted chars=' + extractedParts.join('').length); } catch (_) {}
+          pdfSourceText = extractedParts.join('\n');
+          try { console.log('[pdf-text] extracted chars=' + pdfSourceText.length); } catch (_) {}
         }
       } catch (error) {
         try { console.warn('[pdf-text] failed: ' + String((error && error.message) || error).slice(0, 100)); } catch (_) {}
@@ -13752,7 +13812,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   const split = splitReaction(outcome.result);
   // بند ٥: مفيش مصدر؟ بنقول إن الرد من معرفتنا — عشان مايتبالش كأنه معلومة مؤكدة.
   try {
-    const note = knowledgeOnlyNote(lastUserText, split.reply, []);
+    const note = knowledgeOnlyNote(lastUserText, split.reply, [], attachments);
     if (note) split.reply = String(split.reply || '') + note;
   } catch (_) {}
   // بند ٣٣: وضع المقارنة لازم يقول عمل إيه — المقارنة دي من معرفتي، مش من مصدر.
