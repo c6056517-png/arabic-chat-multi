@@ -9677,12 +9677,12 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     const convId = String((req.body && req.body.conversationId) || '').trim();
     const owner = store.ownerOf(req);
     const save = (async () => {
-      await storeWriteWithRetry(() => store.addMessage(owner, 'user', lastUserText, convId || null), 'addMessage(user)', storeSaveAttemptMs());
-      await storeWriteWithRetry(() => store.addMessage(owner, 'assistant', String(reply), convId || null), 'addMessage(assistant)', storeSaveAttemptMs());
-      if (!convId) return;
-      // كنا بنجيب كل المحادثات بس عشان نعرف هل دي جديدة — استعلام تقيل على كل رسالة.
-      // بقى UPDATE واحد بيغيّر العنوان لو لسه افتراضي.
-      await withStoreTimeout(store.renameIfDefault(owner, convId, lastUserText.slice(0, 60)), 8000, 'renameIfDefault');
+      // رحلة واحدة للقاعدة بدل تلات (رسالتين + تسمية المحادثة) — القاعدة على ٠.١ معالج.
+      await storeWriteWithRetry(
+        () => store.addExchange(owner, lastUserText, String(reply), convId || null, lastUserText.slice(0, 60)),
+        'addExchange',
+        storeSaveAttemptMs()
+      );
     })();
     // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
     return withStoreTimeout(save, storeSaveBudget(), 'saveHistory').catch((error) => {
