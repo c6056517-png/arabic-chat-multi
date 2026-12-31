@@ -171,10 +171,16 @@ function withStoreTimeout(promise, ms, label) {
     try { Promise.resolve(promise).catch(() => null); } catch (_) { /* خلاص */ }
     return Promise.resolve(null);
   }
+  const startedAt = Date.now();
   return Promise.race([
     Promise.resolve(promise).then((value) => {
       storeTimeoutStreak = 0;
       dbWarm = true;
+      // بنسجّل الزمن الحقيقي: من غيره مش بنعرف إذا القاعدة بطيئة ولا المهل قصيرة.
+      try {
+        const spent = Date.now() - startedAt;
+        if (spent > 800) console.log('[store] ' + (label || 'call') + ' slow ' + spent + 'ms');
+      } catch (_) {}
       return value;
     }).catch((error) => {
       console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
@@ -1009,7 +1015,7 @@ async function checkQuota(owner, kind) {
 async function countUsage(owner, kind) {
   if (!store.enabled()) return;
   try {
-    await withStoreTimeout(store.bumpUsage(owner, kind), 2000, 'bumpUsage(' + kind + ')');
+    await withStoreTimeout(store.bumpUsage(owner, kind), 5000, 'bumpUsage(' + kind + ')');
   } catch (error) {
     try {
       console.log('[store] bumpUsage FAILED kind=' + kind + ' owner=' + String(owner).slice(0, 24) +
@@ -9319,11 +9325,11 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   let userCountry = '';
   if (store.enabled()) {
     const [loadedMemory, profile] = await Promise.all([
-      withStoreTimeout(store.getMemory(store.ownerOf(req)), 1500, 'getMemory(chat)')
+      withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(chat)')
         .then((value) => value || { name: '', notes: [] })
         .catch(() => ({ name: '', notes: [] })),
       req.mikiUser && req.mikiUser.sub
-        ? withStoreTimeout(store.getUser(req.mikiUser.sub), 1500, 'getUser(chat)').catch(() => null)
+        ? withStoreTimeout(store.getUser(req.mikiUser.sub), 4000, 'getUser(chat)').catch(() => null)
         : Promise.resolve(null),
     ]);
     memory = loadedMemory;
@@ -9624,7 +9630,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
       if (!convId) return;
       // كنا بنجيب كل المحادثات بس عشان نعرف هل دي جديدة — استعلام تقيل على كل رسالة.
       // بقى UPDATE واحد بيغيّر العنوان لو لسه افتراضي.
-      await withStoreTimeout(store.renameIfDefault(owner, convId, lastUserText.slice(0, 60)), 4000, 'renameIfDefault');
+      await withStoreTimeout(store.renameIfDefault(owner, convId, lastUserText.slice(0, 60)), 8000, 'renameIfDefault');
     })();
     // لو الحفظ فشل، لازم يبان في اللوج بكل اللي يلزم لاسترجاعه — مش يسكت.
     return withStoreTimeout(save, storeSaveBudget(), 'saveHistory').catch((error) => {
@@ -9745,7 +9751,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         event = Object.assign({}, event, {
           reply: (withAsk ? 'أنادي عليك إيه؟\n\n' + withAsk : 'أنادي عليك إيه؟'),
         });
-        try { withStoreTimeout(store.markNameAsked(store.ownerOf(req)), 3000, 'markNameAsked'); } catch (_) {}
+        try { withStoreTimeout(store.markNameAsked(store.ownerOf(req)), 5000, 'markNameAsked'); } catch (_) {}
       }
     }
     // سؤال المتطلبات (بند ٤٨) بيتحط في آخر الرد بعد ما الإجابة اتولدت.
@@ -9849,7 +9855,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   try {
     const bareMsg = reminders.normalize(String(lastUserText || '')).replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
     if (bareMsg && bareMsg.split(' ').length <= 3 && store.enabled()) {
-      const shortcutMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 1500, 'getMemory(shortcut)').catch(() => null);
+      const shortcutMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(shortcut)').catch(() => null);
       const shortcutNotes = ((shortcutMemory && shortcutMemory.notes) || []).map((note) => String(note)).filter((note) => note.indexOf('اختصار:') === 0);
       const hitShortcut = shortcutNotes.find((note) => {
         const parts = note.replace(/^اختصار:\s*/, '').split('=>');
@@ -10380,7 +10386,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
     let plainMemory = { name: '', notes: [] };
     try {
-      const loadedMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 2500, 'getMemory(plain)');
+      const loadedMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(plain)');
       if (loadedMemory && typeof loadedMemory === 'object') plainMemory = loadedMemory;
     } catch (_) {}
     let plain = null;
