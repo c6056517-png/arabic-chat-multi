@@ -9575,8 +9575,8 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
         system: systemPromptFor(userPrefs, memory, userCountry, lastUserText, attachments.some((file) => file && (file.kind === 'image' || /^image\//.test(String(file.mime || file.mimeType || ''))))),
       }),
     emptyMessage: attachments.length
-      ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
-      : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
+      ? 'قراءة الصور والـPDF مش متاحة دلوقتي — مفيش مزوّد بيقرا ملفات شغال حالًا.'
+      : 'مفيش مزوّد شات شغال دلوقتي (الحصة المجانية خلصت أو المفاتيح مش متظبطة). الحصة بترجع بعد نص الليل UTC — ٢ صباحًا بتوقيت القاهرة. مش هخمّن رد مكانه.',
     allFailedMessage: 'تعذّر إكمال الطلب، جرّب تاني',
     }),
     new Promise((resolve) => setTimeout(() => resolve(null), 30000)),
@@ -13788,8 +13788,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         signal: workController.signal,
       }),
     emptyMessage: attachments.length
-      ? 'قراءة الصور والـPDF مش متاحة دلوقتي.'
-      : 'الشات مش جاهز دلوقتي، جرّب بعد شوية.',
+      ? 'قراءة الصور والـPDF مش متاحة دلوقتي — مفيش مزوّد بيقرا ملفات شغال حالًا.'
+      : 'مفيش مزوّد شات شغال دلوقتي (الحصة المجانية خلصت أو المفاتيح مش متظبطة). الحصة بترجع بعد نص الليل UTC — ٢ صباحًا بتوقيت القاهرة. مش هخمّن رد مكانه.',
     allFailedMessage: 'تعذّر إكمال الطلب، جرّب تاني',
   }).catch((error) => ({ error }));
 

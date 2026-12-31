@@ -2831,7 +2831,9 @@
           savePending();
           renderFiles();
         }
-        var errRow = addBubble('assistant', 'مقدرتش أرد على الرسالة دي دلوقتي — مش عطل فيك. جرّب تاني، ولو حصل كذا مرة قوللي.', { error: true });
+        // لو السيرفر قال سبب واضح (حصة خلصت، مفيش مزوّد، ملف مش مقروء) بنقوله زي ما هو.
+        var serverSaid = (err && err.message && err.message.length > 12 && !/Failed to fetch|NetworkError|Load failed|aborted|timeout/i.test(err.message)) ? String(err.message) : '';
+        var errRow = addBubble('assistant', serverSaid || 'مقدرتش أرد على الرسالة دي دلوقتي — مش عطل فيك. جرّب تاني، ولو حصل كذا مرة قوللي.', { error: true });
         try {
           var retryBtn = el('button', 'retry', 'جرّب تاني');
           retryBtn.type = 'button';
