@@ -8620,13 +8620,22 @@ function guardNumbersFromSource(reply, sourceText) {
   if (!out || !sourceText) return out;
   const allowed = numbersInSource(sourceText);
   if (!allowed.size) return out;
-  return out.replace(/\d+(?:\.\d+)?/g, (match) => {
-    const value = String(Number(match));
-    if (allowed.has(value)) return match;
-    // أرقام صغيرة (١-٩) ممكن تكون ترتيب نقط أو عدد عناصر مش مذكور صريح — بنسيبها.
-    if (Number(value) < 10) return match;
-    return 'مش واضح في الملف';
-  });
+  // بنستبدل الجملة كلها مش الرقم: «الميزانية مش واضح في الملف دولار» عربي مكسور.
+  const sentences = out.split(/(?<=[.!؟?\n])/);
+  const rebuilt = sentences.map((sentence) => {
+    const digits = sentence.match(/\d+(?:\.\d+)?/g) || [];
+    // الأرقام الصغيرة (١-٩) مش ادعاء مالي، بنسيبها.
+    const invented = digits.filter((item) => Number(item) >= 10 && !allowed.has(String(Number(item))));
+    if (!invented.length) return sentence;
+    const bullet = (sentence.match(/^\s*(?:[-•*]\s+|\d+[.)]\s+)/) || [''])[0];
+    return bullet + '(الرقم ده مش موجود في الملف)\n';
+  }).join('');
+  // الجملة اللي قبل الاستبدال بتنتهي بنقطة، فمحتاجين سطر جديد قبل العلامة.
+  return rebuilt
+    .replace(/([.!؟?])\s*\(الرقم ده مش موجود في الملف\)/g, '$1\n(الرقم ده مش موجود في الملف)')
+    .replace(/\n\s+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function guardSourceClaims(reply, hadAttachments) {
