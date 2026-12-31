@@ -5707,6 +5707,28 @@ const WEATHER_CODES = {
   95: 'عاصفة رعدية', 96: 'عاصفة رعدية بحبات برد', 99: 'عاصفة رعدية شديدة',
 };
 
+// مصدر تاني للطقس: wttr.in (JSON) — بيستخدم لما open-meteo يقع أو حصته تخلص.
+async function weatherFromWttr(city) {
+  const url = 'https://wttr.in/' + encodeURIComponent(city.name) + '?format=j1&lang=ar';
+  const response = await fetch(url, { headers: { 'User-Agent': 'miki-weather/1.0' }, signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error('wttr status ' + response.status);
+  const data = await response.json().catch(() => null);
+  const cur = data && data.current_condition && data.current_condition[0];
+  if (!cur || cur.temp_C === undefined) throw new Error('wttr payload');
+  const arabic = Array.isArray(cur.lang_ar) && cur.lang_ar[0] && cur.lang_ar[0].value;
+  const desc = arabic || (cur.weatherDesc && cur.weatherDesc[0] && cur.weatherDesc[0].value) || 'حالة جوية غير معروفة';
+  const today = data.weather && data.weather[0];
+  const max = today && today.maxtempC;
+  const min = today && today.mintempC;
+  return {
+    reply: 'الطقس في ' + city.name + ' دلوقتي: ' + desc + '، الحرارة ' + Math.round(Number(cur.temp_C)) + '°' +
+      (max !== undefined && min !== undefined ? ' (النهاردة من ' + Math.round(Number(min)) + '° لـ' + Math.round(Number(max)) + '°)' : '') +
+      '، الرطوبة ' + Math.round(Number(cur.humidity || 0)) + '٪، الرياح ' + Math.round(Number(cur.windspeedKmph || 0)) + ' كم/س.\n' +
+      'المصدر: https://wttr.in (بيانات طقس مباشرة)',
+    source: 'https://wttr.in',
+  };
+}
+
 // لو المصدر وقع، منضربوش تاني على كل رسالة فيها كلمة «الجو» — بنفتكره ٥ دقايق.
 let weatherFailUntil = 0;
 const WEATHER_FAIL_REPLY = { reply: 'مش قادر أجيب الطقس دلوقتي (مصدر الطقس مردّش). جرّب بعد شوية.' };
@@ -5726,9 +5748,17 @@ async function weatherAnswer(text) {
     const cur = data && data.current;
     if (!cur || typeof cur.temperature_2m !== 'number') {
       try { console.log('[weather] bad payload status=' + response.status + ' body=' + raw.slice(0, 160)); } catch (_) {}
-      weatherFailUntil = Date.now() + 5 * 60 * 1000;
-      // بنقول الحقيقة بدل ما السؤال يسقط على «أكمّل البحث؟» وكأنه سؤال ويب.
-      return WEATHER_FAIL_REPLY;
+      // مصدر تاني قبل ما نستسلم.
+      try {
+        const alt = await weatherFromWttr(city);
+        try { console.log('[weather] answered by fallback source'); } catch (_) {}
+        return alt;
+      } catch (fallbackError) {
+        try { console.log('[weather] fallback failed: ' + String((fallbackError && fallbackError.message) || fallbackError).slice(0, 100)); } catch (_) {}
+        weatherFailUntil = Date.now() + 5 * 60 * 1000;
+        // بنقول الحقيقة بدل ما السؤال يسقط على «أكمّل البحث؟» وكأنه سؤال ويب.
+        return WEATHER_FAIL_REPLY;
+      }
     }
     const desc = WEATHER_CODES[cur.weather_code] || 'حالة جوية غير معروفة';
     const max = data.daily && data.daily.temperature_2m_max && data.daily.temperature_2m_max[0];
@@ -5742,8 +5772,15 @@ async function weatherAnswer(text) {
     };
   } catch (error) {
     try { console.log('[weather] failed: ' + String((error && error.message) || error).slice(0, 120)); } catch (_) {}
-    weatherFailUntil = Date.now() + 5 * 60 * 1000;
-    return WEATHER_FAIL_REPLY;
+    try {
+      const alt = await weatherFromWttr(city);
+      try { console.log('[weather] answered by fallback source'); } catch (_) {}
+      return alt;
+    } catch (fallbackError) {
+      try { console.log('[weather] fallback failed: ' + String((fallbackError && fallbackError.message) || fallbackError).slice(0, 100)); } catch (_) {}
+      weatherFailUntil = Date.now() + 5 * 60 * 1000;
+      return WEATHER_FAIL_REPLY;
+    }
   }
 }
 
