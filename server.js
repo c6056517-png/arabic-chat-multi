@@ -10371,7 +10371,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // أي فرع جديد يتضاف هنا في نفس اللحظة، وإلا هيروح للموديل كسؤال عام.
   const specializedIntent = !!(conceptMapIntent(lastUserText) || blankMapIntent(lastUserText) || explicitCommandText(lastUserText) || explicitDisplayCommand(lastUserText) || projectStepIntent(lastUserText) || hookCritiqueIntent(lastUserText) || deviceOpenIntent(lastUserText)
     || gradeIntent(lastUserText) || presStart(lastUserText) || studyPlanIntent(lastUserText) || examPaperIntent(lastUserText) || quizIntent(lastUserText) || cardsIntent(lastUserText) || planIntent(lastUserText)
-    || techErrorIntent(lastUserText) || debateIntent(lastUserText) || shootTableIntent(lastUserText) || twoWaysIntent(lastUserText) || teachMeIntent(lastUserText));
+    || techErrorIntent(lastUserText) || debateIntent(lastUserText) || shootTableIntent(lastUserText) || twoWaysIntent(lastUserText) || teachMeIntent(lastUserText)
+    // الطقس ليه فرعه اللي بيتجاوب من مصدر مجاني — كان المسار العام بيرد عليه من الموديل بجملة مبهمة.
+    || /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText)));
   if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !specializedIntent) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
