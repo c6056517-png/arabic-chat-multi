@@ -1015,7 +1015,7 @@ async function checkQuota(owner, kind) {
 async function countUsage(owner, kind) {
   if (!store.enabled()) return;
   try {
-    await withStoreTimeout(store.bumpUsage(owner, kind), 5000, 'bumpUsage(' + kind + ')');
+    await withStoreTimeout(store.bumpUsage(owner, kind), 6000, 'bumpUsage(' + kind + ')');
   } catch (error) {
     try {
       console.log('[store] bumpUsage FAILED kind=' + kind + ' owner=' + String(owner).slice(0, 24) +
@@ -9375,11 +9375,11 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   let userCountry = '';
   if (store.enabled()) {
     const [loadedMemory, profile] = await Promise.all([
-      withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(chat)')
+      withStoreTimeout(store.getMemory(store.ownerOf(req)), 6000, 'getMemory(chat)')
         .then((value) => value || { name: '', notes: [] })
         .catch(() => ({ name: '', notes: [] })),
       req.mikiUser && req.mikiUser.sub
-        ? withStoreTimeout(store.getUser(req.mikiUser.sub), 4000, 'getUser(chat)').catch(() => null)
+        ? withStoreTimeout(store.getUser(req.mikiUser.sub), 6000, 'getUser(chat)').catch(() => null)
         : Promise.resolve(null),
     ]);
     memory = loadedMemory;
@@ -9917,7 +9917,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   try {
     const bareMsg = reminders.normalize(String(lastUserText || '')).replace(/[؟?!.،]/g, ' ').replace(/\s+/g, ' ').trim();
     if (bareMsg && bareMsg.split(' ').length <= 3 && store.enabled()) {
-      const shortcutMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(shortcut)').catch(() => null);
+      const shortcutMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 6000, 'getMemory(shortcut)').catch(() => null);
       const shortcutNotes = ((shortcutMemory && shortcutMemory.notes) || []).map((note) => String(note)).filter((note) => note.indexOf('اختصار:') === 0);
       const hitShortcut = shortcutNotes.find((note) => {
         const parts = note.replace(/^اختصار:\s*/, '').split('=>');
@@ -10448,7 +10448,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     try { plainPrefs = (req.body && req.body.settings) || {}; } catch (_) {}
     let plainMemory = { name: '', notes: [] };
     try {
-      const loadedMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 4000, 'getMemory(plain)');
+      const loadedMemory = await withStoreTimeout(store.getMemory(store.ownerOf(req)), 6000, 'getMemory(plain)');
       if (loadedMemory && typeof loadedMemory === 'object') plainMemory = loadedMemory;
     } catch (_) {}
     let plain = null;
