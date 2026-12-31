@@ -172,34 +172,43 @@ function withStoreTimeout(promise, ms, label) {
     return Promise.resolve(null);
   }
   const startedAt = Date.now();
-  return Promise.race([
-    Promise.resolve(promise).then((value) => {
-      storeTimeoutStreak = 0;
-      dbWarm = true;
-      // بنسجّل الزمن الحقيقي: من غيره مش بنعرف إذا القاعدة بطيئة ولا المهل قصيرة.
-      try {
-        const spent = Date.now() - startedAt;
-        if (spent > 800) console.log('[store] ' + (label || 'call') + ' slow ' + spent + 'ms');
-      } catch (_) {}
-      return value;
-    }).catch((error) => {
-      console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
-      return null;
-    }),
-    new Promise((resolve) => setTimeout(() => {
+  // الباج اللي كان بيضرب التخزين كله: مؤقت المهلة كان بيكمل ويسجّل «timed out»
+  // حتى لو النداء رجع في نفس اللحظة، وكان بيزوّد عدّاد الفشل ويفتح القاطع.
+  // فالمكالمة كانت ناجحة واللوج بيقول فشلت — وبعد ٦ مرات القاطع يقفل التخزين كله.
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
       console.warn('[store] ' + (label || 'call') + ' timed out after ' + limit + 'ms');
       try { if (typeof store.logDbBlockers === 'function') store.logDbBlockers(label); } catch (_) {}
       storeTimeoutStreak += 1;
       if (storeTimeoutStreak >= 6) {
         storeBreakerUntil = Date.now() + 8000;
         storeTimeoutStreak = 0;
-        console.warn('[store] breaker open for 30s');
-        // ملاحظة: قفل البول هنا كان بيقطع الطلبات الشغالة ويسبّب سلسلة timeouts،
-        // فاتشال. قفل البول بقى بس في حالة اتصال ميت مؤكد (healthyQuery).
+        console.warn('[store] breaker open for 8s');
       }
       resolve(null);
-    }, limit)),
-  ]);
+    }, limit);
+    Promise.resolve(promise).then((value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      storeTimeoutStreak = 0;
+      dbWarm = true;
+      try {
+        const spent = Date.now() - startedAt;
+        if (spent > 800) console.log('[store] ' + (label || 'call') + ' slow ' + spent + 'ms');
+      } catch (_) {}
+      resolve(value);
+    }, (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      console.warn('[store] ' + (label || 'call') + ' failed:', error && error.message);
+      resolve(null);
+    });
+  });
 }
 
 // كتابة على قاعدة البيانات بمحاولتين: قاعدة الفري تير بتتلكع، ومحاولة واحدة معناها
