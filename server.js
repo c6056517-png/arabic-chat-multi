@@ -7134,9 +7134,29 @@ function wantsVoiceReplyText(text) {
 }
 
 // لو المستخدم طلب صورة بالكلام والموديل مردّش بصورة، نولّدها بنفسنا.
+// طلب مقاس ستوري/شورت/ثمبنيل طولي.
+function wantsStorySize(text) {
+  return /(ستوري|ستورى|شورت|شورتس|ريلز|ريل|reel|shorts|story|ثمبنيل|thumbnail|طولي|طوليه|طويلة|٩:١٦|9:16)/i.test(String(text || ''));
+}
+
 function looksLikeImageRequest(text) {
   const value = String(text || '');
   return /(ارسم|ارسمل|ارسملي|صمم|صممل|اعمل(?:ي|لي)?\s*(?:لي)?\s*صور|اعملي\s*صور|عايز\s*صور|عاوز\s*صور|محتاج\s*صور|ولّد\s*صور|ولد\s*صور|generate\s+an?\s+image|draw\s+me|make\s+an?\s+image)/i.test(value);
+}
+
+// الشورتس والثمبنيلز عندنا ١٠٨٠×١٩٢٠. موديل الصور بيرجّع ١٠٢٤×١٠٢٤ وبيعترض على
+// width/height، فبنلفّها في إطار بالمقاس المطلوب بعد التوليد (cover، من غير تشويه).
+function storyFrameHtml(dataUrl) {
+  return '<!doctype html><html><head><meta charset="utf-8"><style>'
+    + 'html,body{margin:0;padding:0;width:1080px;height:1920px;overflow:hidden;background:#0f172a}'
+    + 'div{width:1080px;height:1920px;background-image:url("' + String(dataUrl) + '");'
+    + 'background-size:cover;background-position:center;background-repeat:no-repeat}'
+    + '</style></head><body><div></div></body></html>';
+}
+
+async function toStorySize(dataUrl) {
+  const png = await files.htmlToImage(storyFrameHtml(dataUrl), { width: 1080 });
+  return 'data:image/png;base64,' + Buffer.from(png).toString('base64');
 }
 
 async function generateImage(prompt, options) {
@@ -7208,14 +7228,27 @@ async function generateImage(prompt, options) {
     console.log('[image] provider=' + outcome.provider + ' attempts=' + JSON.stringify(outcome.attempts || []).slice(0, 600));
   } catch (_) {}
 
+  // مقاس الستوري ١٠٨٠×١٩٢٠: الموديل بيرجّع مربع وبيعترض على width/height،
+  // فبنلفّ الصورة في إطار بالمقاس الصح بعد التوليد.
+  let imageUrl = outcome.result.url || outcome.result.dataUrl;
+  let imageMime = outcome.result.mime;
+  if (wanted === 'story' && imageUrl) {
+    try {
+      imageUrl = await toStorySize(imageUrl);
+      imageMime = 'image/png';
+    } catch (error) {
+      try { console.warn('[image] story frame failed: ' + String((error && error.message) || error).slice(0, 100)); } catch (_) {}
+    }
+  }
   return {
-    image: outcome.result.url || outcome.result.dataUrl,
+    image: imageUrl,
     prompt: clean,
     translatedPrompt: englishPrompt,
-    mimeType: outcome.result.mime,
+    mimeType: imageMime,
     provider: outcome.provider,
     provider_name: outcome.providerName,
     attempts: outcome.attempts,
+    size: wanted === 'story' ? '1080x1920' : undefined,
   };
 }
 
@@ -9592,7 +9625,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const actionPrompt = extractActionPrompt(outcome.result);
   if (actionPrompt) {
     try {
-      const generated = await generateImage(actionPrompt);
+      const generated = await generateImage(actionPrompt, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
       return res.json({
         reply: 'دي الصورة اللي طلبتها.',
         image: generated.image,
@@ -9615,7 +9648,7 @@ app.post('/api/chat', asyncRoute(async (req, res) => {
   const split = splitReaction(outcome.result);
   if (looksLikeImageRequest(lastUserText)) {
     try {
-      const generated = await generateImage(lastUserText);
+      const generated = await generateImage(lastUserText, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
       return res.json({
         reply: split.reply || 'دي الصورة اللي طلبتها.',
         reaction: split.reaction,
@@ -10411,7 +10444,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (aiIntent && aiIntent.action === 'صور' && !attachments.length) {
     send({ status: 'بجهز الصورة…' });
     try {
-      const generated = await generateImage(lastUserText);
+      const generated = await generateImage(lastUserText, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
       return finish({
         done: true,
         reply: 'دي الصورة اللي طلبتها.',
@@ -13816,7 +13849,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (actionPrompt) {
     send({ status: 'بجهز الصورة…' });
     try {
-      const generated = await generateImage(actionPrompt);
+      const generated = await generateImage(actionPrompt, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
       return finish({
         done: true,
         reply: 'دي الصورة اللي طلبتها.',
@@ -13848,7 +13881,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   if (looksLikeImageRequest(lastUserText)) {
     send({ status: 'بجهز الصورة…' });
     try {
-      const generated = await generateImage(lastUserText);
+      const generated = await generateImage(lastUserText, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
       return finish({
         done: true,
         reply: split.reply || 'دي الصورة اللي طلبتها.',
