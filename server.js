@@ -10246,7 +10246,8 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // مساحة المشاريع: أوامر واضحة بتتنفذ فورًا وبتتحفظ في قاعدة البيانات.
-  const projectCmd = store.enabled() ? projectCommand(lastUserText) : null;
+  // «عايز أتدرب على العرض بتاعي» مش أمر مساحة مشاريع، حتى لو فيه كلمة «مشروع».
+  const projectCmd = store.enabled() && !presStart(lastUserText) ? projectCommand(lastUserText) : null;
   if (projectCmd) {
     const owner = store.ownerOf(req);
     try {
