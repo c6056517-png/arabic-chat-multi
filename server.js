@@ -10489,6 +10489,45 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     }
   }
 
+  // جلسة التدريب لازم تتشاف قبل المسار العام: الإجابة على سؤال اللجنة كلام عادي،
+  // فلو المسار العام سبقها بياخدها ويرد عليها بنفسه (والتلميح ومخرج الجلسة ميظهروش).
+  // جلسة تدريب العرض: أي رسالة جوه الجلسة بتتعامل كإجابة على اللجنة.
+  try {
+    const session = presentations.get(store.ownerOf(req));
+    if (session && Date.now() - session.at < 90 * 60 * 1000) {
+      if (PRES_STOP.test(reminders.normalize(lastUserText))) {
+        presentations.delete(store.ownerOf(req));
+        return finish({ done: true, reply: 'خلصنا التدريب. جامد إنك جربت، وكل مرة هتبقى أسهل.', provider: 'ميكي', provider_name: 'ميكي' });
+      }
+      // أمر صريح (امتحان/كويز/كروت/خطة…) بيكسر جلسة التدريب ويروح لفرعه،
+      // بدل ما يتحسب إجابة على اللجنة — ده اللي كان بيبلع ٣ أوامر من الكوربس.
+      if (String(lastUserText).trim().length > 8 && !specializedIntent) {
+        const turn = await presTurn(session.topic, '', lastUserText, session.q);
+        if (turn) {
+          session.q += 1;
+          session.at = Date.now();
+          if (session.q > PRES_MAX) {
+            presentations.delete(store.ownerOf(req));
+            return finish({
+              done: true,
+              reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'كده خلصنا ' + PRES_MAX + ' أسئلة. عايز جولة تانية؟' + PRES_HINT,
+              provider: 'ميكي',
+              provider_name: 'ميكي',
+            });
+          }
+          presentations.set(store.ownerOf(req), session);
+  capMap(presentations, MAP_LIMITS.presentations);
+          return finish({
+            done: true,
+            reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'السؤال ' + session.q + ': ' + turn.question + PRES_HINT,
+            provider: 'ميكي',
+            provider_name: 'ميكي',
+          });
+        }
+      }
+    }
+  } catch (_) {}
+
   // الكلام العادي هو الأصل: أي كلام مفهوم بيروح للموديل مباشرة، من غير فورم ولا قالب.
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
   // كل فرع متخصص بيتمسك بعد المسار ده، فمن غير الاستثناءات دي المسار العام بيبلع رسالته.
@@ -10975,43 +11014,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     countedOnce = true;
     countUsage(store.ownerOf(req), 'messages');
   };
-
-  // جلسة تدريب العرض: أي رسالة جوه الجلسة بتتعامل كإجابة على اللجنة.
-  try {
-    const session = presentations.get(store.ownerOf(req));
-    if (session && Date.now() - session.at < 90 * 60 * 1000) {
-      if (PRES_STOP.test(reminders.normalize(lastUserText))) {
-        presentations.delete(store.ownerOf(req));
-        return finish({ done: true, reply: 'خلصنا التدريب. جامد إنك جربت، وكل مرة هتبقى أسهل.', provider: 'ميكي', provider_name: 'ميكي' });
-      }
-      // أمر صريح (امتحان/كويز/كروت/خطة…) بيكسر جلسة التدريب ويروح لفرعه،
-      // بدل ما يتحسب إجابة على اللجنة — ده اللي كان بيبلع ٣ أوامر من الكوربس.
-      if (String(lastUserText).trim().length > 8 && !specializedIntent) {
-        const turn = await presTurn(session.topic, '', lastUserText, session.q);
-        if (turn) {
-          session.q += 1;
-          session.at = Date.now();
-          if (session.q > PRES_MAX) {
-            presentations.delete(store.ownerOf(req));
-            return finish({
-              done: true,
-              reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'كده خلصنا ' + PRES_MAX + ' أسئلة. عايز جولة تانية؟' + PRES_HINT,
-              provider: 'ميكي',
-              provider_name: 'ميكي',
-            });
-          }
-          presentations.set(store.ownerOf(req), session);
-  capMap(presentations, MAP_LIMITS.presentations);
-          return finish({
-            done: true,
-            reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'السؤال ' + session.q + ': ' + turn.question + PRES_HINT,
-            provider: 'ميكي',
-            provider_name: 'ميكي',
-          });
-        }
-      }
-    }
-  } catch (_) {}
 
   if (asksAboutCapabilities(lastUserText)) {
     return finish({
