@@ -10982,7 +10982,9 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
         presentations.delete(store.ownerOf(req));
         return finish({ done: true, reply: 'خلصنا التدريب. جامد إنك جربت، وكل مرة هتبقى أسهل.', provider: 'ميكي', provider_name: 'ميكي' });
       }
-      if (String(lastUserText).trim().length > 8) {
+      // أمر صريح (امتحان/كويز/كروت/خطة…) بيكسر جلسة التدريب ويروح لفرعه،
+      // بدل ما يتحسب إجابة على اللجنة — ده اللي كان بيبلع ٣ أوامر من الكوربس.
+      if (String(lastUserText).trim().length > 8 && !specializedIntent) {
         const turn = await presTurn(session.topic, '', lastUserText, session.q);
         if (turn) {
           session.q += 1;
