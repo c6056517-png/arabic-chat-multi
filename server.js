@@ -2673,6 +2673,8 @@ function recallReply(owner) {
 const presentations = new Map();
 const PRES_START = /(درّبني علي العرض|دربني علي العرض|دربني على العرض|تدريب علي العرض|تدريب على العرض|اسألني زي اللجنه|اسألني زي اللجنة|امتحنّي شفوي|امتحني شفوي|اتدرب علي العرض|اتدرب على العرض|اتمرن علي العرض|اتمرن على العرض|مناقشه المشروع|مناقشة المشروع|هيئني للمناقشه|هيئني للمناقشة)/;
 const PRES_STOP = /(خلص التدريب|خلصنا|كفايه كده|كفاية كده|وقف التدريب|انهي التدريب|أنهي التدريب)/;
+// سطر تلميح ثابت جوه الجلسة: صفر إزعاج، واليوزر شايف إن فيه مخرج.
+const PRES_HINT = '\n\n(اكتب «خلص التدريب» في أي وقت تخرج.)';
 const PRES_MAX = 6;
 
 function presStart(text) {
@@ -10993,7 +10995,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
             presentations.delete(store.ownerOf(req));
             return finish({
               done: true,
-              reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'كده خلصنا ' + PRES_MAX + ' أسئلة. عايز جولة تانية؟',
+              reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'كده خلصنا ' + PRES_MAX + ' أسئلة. عايز جولة تانية؟' + PRES_HINT,
               provider: 'ميكي',
               provider_name: 'ميكي',
             });
@@ -11002,7 +11004,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   capMap(presentations, MAP_LIMITS.presentations);
           return finish({
             done: true,
-            reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'السؤال ' + session.q + ': ' + turn.question,
+            reply: (turn.feedback ? 'نقدي: ' + turn.feedback + '\n\n' : '') + 'السؤال ' + session.q + ': ' + turn.question + PRES_HINT,
             provider: 'ميكي',
             provider_name: 'ميكي',
           });
