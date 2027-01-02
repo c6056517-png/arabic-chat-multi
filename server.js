@@ -9958,6 +9958,13 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     return finish({ error: 'تعذّر إكمال الطلب، جرّب تاني' });
   }
   let lastUserText = usable[usable.length - 1].content;
+  // أمر صريح؟ بنحسبه هنا بدري عشان أي فرع عام (خريطة/قصة/صور/كلام عادي) ميبقاش
+  // قادر يبلع أمر متخصص جاي بعده. الترتيب: الأمر الصريح الأول دايمًا.
+  const specializedIntent = !!(conceptMapIntent(lastUserText) || blankMapIntent(lastUserText) || explicitCommandText(lastUserText) || explicitDisplayCommand(lastUserText) || projectStepIntent(lastUserText) || hookCritiqueIntent(lastUserText) || deviceOpenIntent(lastUserText)
+    || gradeIntent(lastUserText) || presStart(lastUserText) || studyPlanIntent(lastUserText) || examPaperIntent(lastUserText) || quizIntent(lastUserText) || cardsIntent(lastUserText) || planIntent(lastUserText)
+    || techErrorIntent(lastUserText) || debateIntent(lastUserText) || shootTableIntent(lastUserText) || twoWaysIntent(lastUserText) || teachMeIntent(lastUserText)
+    // الطقس ليه فرعه اللي بيتجاوب من مصدر مجاني — كان المسار العام بيرد عليه من الموديل بجملة مبهمة.
+    || /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText)));
   // اختصار محفوظ: الكلمة لوحدها بتتنفذ. لازم يتشاف هنا بدري، لأن فرع الهوية
   // وأي فرع تاني كان بياخد الكلمة القصيرة الغريبة قبل ما توصل لفرع الاختصارات.
   try {
@@ -10170,7 +10177,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // مساعد الراب: تحليل قافية حقيقي من الكلام نفسه، وبعده اقتراحات من الموديل.
-  const rapReq = conceptMapIntent(lastUserText) ? null : rapIntent(lastUserText);
+  const rapReq = specializedIntent || conceptMapIntent(lastUserText) ? null : rapIntent(lastUserText);
   if (rapReq) {
     const rapLines = String(rapReq.text || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
     if (rapLines.length < 2) {
@@ -10409,7 +10416,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   }
 
   // فيديو من مشاهد: نفس المسار، بس هنا الرد بيتبعت كإيفنت والواجهة بتسأل عن الحالة.
-  const storyTopicStream = attachments.length === 0 ? videoStoryTopic(lastUserText) : '';
+  const storyTopicStream = attachments.length === 0 && !specializedIntent ? videoStoryTopic(lastUserText) : '';
   if (storyTopicStream) {
     const storyProviderStream = candidatesFor(registry, 'video')[0];
     if (!storyProviderStream || storyProviderStream.kind !== 'json2video') {
@@ -10442,7 +10449,7 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
     aiIntent = Object.assign({}, aiIntent, { action: 'سؤال_عام' });
   }
   // طلب صورة: بنولّدها على طول. ممنوع أسئلة توضيحية عن «لصالح مين» أو الحجم أو المستثنى.
-  if (aiIntent && aiIntent.action === 'صور' && !attachments.length) {
+  if (aiIntent && aiIntent.action === 'صور' && !attachments.length && !specializedIntent) {
     send({ status: 'بجهز الصورة…' });
     try {
       const generated = await generateImage(lastUserText, { size: wantsStorySize(lastUserText) ? 'story' : undefined });
@@ -10484,11 +10491,6 @@ app.post('/api/chat/stream', asyncRoute(async (req, res) => {
   // الخريطة مش سؤال عام: ليها فرعها اللي بيرسمها.
   // كل فرع متخصص بيتمسك بعد المسار ده، فمن غير الاستثناءات دي المسار العام بيبلع رسالته.
   // أي فرع جديد يتضاف هنا في نفس اللحظة، وإلا هيروح للموديل كسؤال عام.
-  const specializedIntent = !!(conceptMapIntent(lastUserText) || blankMapIntent(lastUserText) || explicitCommandText(lastUserText) || explicitDisplayCommand(lastUserText) || projectStepIntent(lastUserText) || hookCritiqueIntent(lastUserText) || deviceOpenIntent(lastUserText)
-    || gradeIntent(lastUserText) || presStart(lastUserText) || studyPlanIntent(lastUserText) || examPaperIntent(lastUserText) || quizIntent(lastUserText) || cardsIntent(lastUserText) || planIntent(lastUserText)
-    || techErrorIntent(lastUserText) || debateIntent(lastUserText) || shootTableIntent(lastUserText) || twoWaysIntent(lastUserText) || teachMeIntent(lastUserText)
-    // الطقس ليه فرعه اللي بيتجاوب من مصدر مجاني — كان المسار العام بيرد عليه من الموديل بجملة مبهمة.
-    || /(طقس|الجو|حراره|حرارة|امطار|أمطار|رطوبه|رطوبة)/.test(reminders.normalize(lastUserText)));
   if (aiIntent && aiIntent.action === 'سؤال_عام' && !attachments.length && !specializedIntent) {
     // userPrefs/memory بيتبنوا بعد كده في المسار، فممنوع نستخدمهم هنا (كان بيطلع خطأ TDZ ورد فاضي).
     let plainPrefs = {};
